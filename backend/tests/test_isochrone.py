@@ -48,3 +48,34 @@ def test_bands_are_nested():
 
 def test_empty_input():
     assert compute_isochrones([], [60]) == {}
+
+
+def test_outline_does_not_spin_on_junctions():
+    """回归：捏点（度4顶点）处环拼接不能沿已走过的边打转。
+
+    曾经 _outline 在 options[0] 盲选时会在分叉处来回震荡，凑到 100 万步上限
+    才停 —— 表现为等时圈计算 100% CPU 空转几十分钟（上海 3 小时档复现）。
+    """
+    import math
+    import random
+    import time
+
+    from app.geo.isochrone import compute_isochrones
+
+    random.seed(42)
+    ox, oy = 121.47, 31.23
+    pts = [(ox, oy, 0.0)]
+    for _ in range(72):  # 上海规模：72 站 / 半径约 8.5°（≈941km）
+        ang = random.uniform(math.pi * 0.5, math.pi * 1.5)
+        r = random.uniform(0.5, 8.5)
+        pts.append((ox + r * math.cos(ang), oy + r * math.sin(ang) * 0.8, random.uniform(30, 180)))
+
+    t0 = time.time()
+    out = compute_isochrones(pts, [60, 120, 180, 240])
+    elapsed = time.time() - t0
+
+    assert elapsed < 10, f"72 点四档等时圈耗时 {elapsed:.1f}s，疑似环拼接死循环"
+    # 每个环的顶点数必须是正常的，不能是 100 万那种被打断的残次环
+    for band, polys in out.items():
+        for poly in polys:
+            assert len(poly) < 10000, f"{band} 档出现异常巨大的环（{len(poly)} 顶点）"

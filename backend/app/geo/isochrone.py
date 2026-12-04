@@ -84,18 +84,26 @@ def _outline(cov: list[list[int]]) -> list[list[tuple[float, float]]]:
         if nxt is None:
             continue
         ring = [start]
-        cur, nxt_cur = start, nxt
+        cur = start
+        nxt_cur = nxt
+        steps = 0
         while True:
             visited.add(frozenset((cur, nxt_cur)))
             ring.append(nxt_cur)
+            steps += 1
             if nxt_cur == start:
-                break
+                break  # 回到起点，闭合
+            # 关键修复：优先选还没走过的边。度 4 的捏点处若盲目取 options[0]，
+            # 会沿已走过的边来回打转，直到上限才停 —— 这才是 100% CPU
+            # 空转几十分钟的真正原因（跟 Douglas-Peucker / 海岸线都无关）。
             options = [p for p in adj[nxt_cur] if p != cur]
-            if not options:
+            fresh = [p for p in options if frozenset((nxt_cur, p)) not in visited]
+            pick = fresh[0] if fresh else (options[0] if options else None)
+            if pick is None:
                 break
-            cur, nxt_cur = nxt_cur, options[0]
-            if len(ring) > 1_000_000:
-                break
+            cur, nxt_cur = nxt_cur, pick
+            if steps > len(adj) * 4 + 16:
+                break  # 防御性上限：正常环不可能超过顶点数
         if len(ring) >= 4:
             rings.append(ring)
     return rings
