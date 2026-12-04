@@ -100,6 +100,20 @@ python backend/scripts/build_queue.py            # 跑一轮
 python backend/scripts/build_queue.py --dry-run  # 只说要跑哪座城市
 ```
 
+## 发版
+
+一条命令搞定构建、打包、算校验和、写清单：
+
+```bash
+python tools/make_release.py 0.2.1
+```
+
+产物是 `release/ThePassenger-v0.2.1-win64.zip` 和更新后的 `version.json`。提交推送后，
+在 Gitee 建同号 tag 的 Release 并把 zip 传上去即可 —— 老用户下次打开会在左下角收到更新提示。
+
+客户端只读仓库里的 `version.json`（raw 地址直读），不打 API、不受限流；下载后校验 SHA256，
+替换交给一个独立脚本在退出后执行（exe 自己被锁着，不能原地覆盖）。
+
 > 快照文件约 20MB（存的是原始响应，便于解析器升级后零网络重算），因此不进 Git 仓库。
 > 本地构建后放在 `backend/data/snapshot.db`，打包时会被一并收进 exe。
 
