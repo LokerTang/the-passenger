@@ -19,7 +19,7 @@ import time
 import httpx
 
 from app.core.config import Settings
-from app.core.errors import UpstreamBlocked, UpstreamError
+from app.core.errors import BudgetExhausted, UpstreamBlocked, UpstreamError
 from app.crawler.session import BASE, TwelveSession, _EndpointStale, _to_path, classify_response
 
 log = logging.getLogger(__name__)
@@ -65,7 +65,12 @@ class TwelveClient:
         self._consecutive_failures = 0
         self._blocked_until = 0.0
         self._strikes = 0
+        self._sent = 0
         self.stats = {"ok": 0, "empty": 0, "error": 0, "blocked": 0}
+
+    @property
+    def sent(self) -> int:
+        return self._sent
 
     # ---------------------------------------------------------------- #
     @property
@@ -81,6 +86,8 @@ class TwelveClient:
     async def fetch_od(self, from_code: str, to_code: str, date: str) -> list[str]:
         if self.blocked:
             raise UpstreamBlocked("处于冷却期，暂停查询")
+        if self.settings.max_requests_per_run and self._sent >= self.settings.max_requests_per_run:
+            raise BudgetExhausted(f"已达到本轮上限 {self.settings.max_requests_per_run} 次")
 
         params = {
             "leftTicketDTO.train_date": date,
@@ -93,6 +100,7 @@ class TwelveClient:
         for attempt in range(self.settings.max_retries + 1):
             async with self._sem:
                 await self.limiter.acquire()
+                self._sent += 1
                 try:
                     return await self._do_query(params)
                 except _EndpointStale as stale:

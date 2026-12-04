@@ -62,3 +62,14 @@ class UpstreamChanged(AppError):
     code = "upstream_schema_changed"
     http_status = 502
     user_message = "12306 返回的数据结构发生变化，请更新程序"
+
+
+class BudgetExhausted(AppError):
+    """本轮请求预算用尽：主动收工，而不是撞到风控再停。
+
+    有了这条，一次运行能发出的请求数是硬上限，可以安全地"跑一轮、歇一会儿、再跑一轮"。
+    """
+
+    code = "budget_exhausted"
+    http_status = 200
+    user_message = "本轮抓取预算已用完，可稍后继续（已获取的数据已保存）"

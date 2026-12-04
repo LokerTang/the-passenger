@@ -1,12 +1,18 @@
-"""冷启动快照构建：慢速、可续、可中断。
+"""冷启动快照构建：慢速、可续、可中断、按城市逐个交付。
 
 为什么单独一个脚本：12306 的拦截是 IP 级的，一次几百个请求必然踩线。
 所以"全量数据"不能靠用户点一次搜索来跑，而要在后台按很低的速度慢慢攒，
 攒完打包成 snapshot.db 随程序分发，用户第一次打开就能秒出结果。
 
+核心节拍是"跑一轮、歇一会儿、再跑一轮"：
+  --budget 130  表示这一轮最多发 130 个请求，到点主动收工，绝不硬撞风控
+
 用法：
-  python backend/scripts/build_snapshot.py --city 深圳 --hours 3
-  python backend/scripts/build_snapshot.py --city 广州 --hours 3 --rate 0.3 --limit 500
+  # 一轮跑一个城市（推荐）
+  python backend/scripts/build_snapshot.py --cities 深圳 --hours 3 --budget 130
+
+  # 一轮跑多个城市，跑完自动导出快照
+  python backend/scripts/build_snapshot.py --cities 深圳,广州,北京 --hours 3 --budget 130
 
 重复执行会自动跳过已缓存的线路（断点续传）。
 """
@@ -29,13 +35,28 @@ from app.repos.station_repo import get_station_repo  # noqa: E402
 from app.services.reach_service import ReachService  # noqa: E402
 
 
-async def build(city: str, minutes: int, rate: float, limit: int, export: bool) -> None:
+async def build_one(service: ReachService, client: TwelveClient, city: str, minutes: int) -> dict:
+    async def emit(evt: dict) -> None:
+        phase = evt.get("phase")
+        if phase == "querying" and evt.get("done", 0) % 25 == 0:
+            print(f"    {evt.get('message')}", flush=True)
+        elif phase in ("origin", "blocked", "budget", "done"):
+            print(f"    [{phase}] {evt.get('message', '')}", flush=True)
+
+    t0 = time.time()
+    result = await service.search(city, minutes, None, ["G", "D", "C"], True, emit)
+    result["_elapsed"] = round(time.time() - t0, 1)
+    return result
+
+
+async def run(args) -> int:
     settings = Settings(
-        rate_per_sec=rate,
+        rate_per_sec=args.rate,
         burst_size=20,
         pause_seconds=45,
-        max_candidates=limit,
+        max_candidates=args.limit,
         max_concurrency=1,
+        max_requests_per_run=args.budget,
     )
 
     repo = get_station_repo(settings.data_dir)
@@ -43,46 +64,54 @@ async def build(city: str, minutes: int, rate: float, limit: int, export: bool) 
     client = TwelveClient(settings)
     service = ReachService(settings, repo, cache, client)
 
-    async def emit(evt: dict) -> None:
-        if evt.get("phase") in ("querying",) and evt.get("done", 0) % 20 == 0:
-            print(f"  {evt.get('message')}", flush=True)
-        elif evt.get("phase") in ("origin", "blocked", "done", "failed"):
-            print(f"  [{evt.get('phase')}] {evt.get('message', '')}", flush=True)
+    cities = [c.strip() for c in args.cities.replace("，", ",").split(",") if c.strip()]
+    minutes = round(args.hours * 60)
+    budget_text = args.budget if args.budget else "不限"
+    print(f"开始：{len(cities)} 个城市 × {minutes} 分钟，速率 {args.rate}/s，本轮预算 {budget_text}", flush=True)
 
-    print(f"开始构建 {city} {minutes} 分钟内的可达数据（rate={rate}/s, limit={limit}）", flush=True)
-    t0 = time.time()
-    result = await service.search(city, minutes, None, ["G", "D", "C"], True, emit)
-    elapsed = time.time() - t0
-
-    stats = result.get("stats", {})
-    print(
-        f"\n完成：{stats.get('station_count')} 个车站 / {stats.get('county_count')} 个县区，"
-        f"查询 {stats.get('queried')} 条线路（缓存命中 {stats.get('cache_hits')}），"
-        f"耗时 {elapsed / 60:.1f} 分钟"
-    )
-    if stats.get("blocked"):
-        print("注意：本次被限流中断，已获取的部分仍然有效，可稍后重跑续传。")
-
-    if export:
+    stopped = False
+    try:
+        for city in cities:
+            if stopped or client.blocked:
+                print(f"  跳过 {city}（本轮已收工）", flush=True)
+                continue
+            before = client.sent
+            print(f"\n▶ {city}", flush=True)
+            result = await build_one(service, client, city, minutes)
+            stats = result.get("stats", {})
+            print(
+                f"  ✔ {stats.get('station_count')} 站 / {stats.get('county_count')} 县区，"
+                f"查询 {stats.get('queried')} 条（缓存 {stats.get('cache_hits')}），"
+                f"本轮耗费 {client.sent - before} 次请求，用时 {result['_elapsed']}s"
+            )
+            if stats.get("blocked"):
+                print("  ⚠ 被限流中断，已获取的部分仍有效，请过 25 分钟再续")
+                break
+            if stats.get("budget_exhausted"):
+                print("  ⏸ 本轮预算用尽，先收工")
+                stopped = True
+    finally:
         target = settings.data_dir / "snapshot.db"
         cache.export_snapshot(target)
-        print(f"快照已导出：{target} ({target.stat().st_size / 1024:.0f} KB)")
+        print(f"\n快照已导出：{target}（{target.stat().st_size / 1024 / 1024:.1f} MB）")
+        print(f"本次共发出 {client.sent} 次请求；库里累计 {cache.od_count()} 条 OD 记录")
+        await client.close()
+        cache.close()
 
-    await client.close()
-    cache.close()
+    return 0
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--city", default="深圳")
+    ap.add_argument("--cities", default="深圳", help="逗号分隔，如 深圳,广州")
     ap.add_argument("--hours", type=float, default=3.0)
-    ap.add_argument("--rate", type=float, default=0.35, help="每秒请求数，宁小勿大")
-    ap.add_argument("--limit", type=int, default=450, help="候选站上限")
-    ap.add_argument("--no-export", action="store_true")
+    ap.add_argument("--rate", type=float, default=0.22, help="每秒请求数，宁小勿大")
+    ap.add_argument("--limit", type=int, default=600, help="候选站上限")
+    ap.add_argument("--budget", type=int, default=130, help="本轮最多请求数，0 为不限")
     args = ap.parse_args()
 
     setup_logging("WARNING")
-    asyncio.run(build(args.city, round(args.hours * 60), args.rate, args.limit, not args.no_export))
+    sys.exit(asyncio.run(run(args)))
 
 
 if __name__ == "__main__":

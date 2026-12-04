@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     # 命中拦截后先长睡重试，连续 block_retries 次才熔断
     block_retries: int = Field(default=1, ge=0, le=3)
     block_cooldown_seconds: int = Field(default=30, ge=10, le=900)
+    # 单次运行最多发多少个请求（0 = 不限）。冷启动构建用它做"跑一轮歇一会儿"的节拍器
+    max_requests_per_run: int = Field(default=0, ge=0, le=100000)
 
     # 查询
     max_candidates: int = Field(default=600, ge=20, le=2000)

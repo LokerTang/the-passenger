@@ -16,7 +16,7 @@ from datetime import date as date_cls, datetime, timedelta
 from typing import Awaitable, Callable
 
 from app.core.config import Settings
-from app.core.errors import BadRequest, UpstreamBlocked
+from app.core.errors import BadRequest, BudgetExhausted, UpstreamBlocked
 from app.crawler.client import TwelveClient
 from app.crawler.parser import Train, parse_result
 from app.repos.cache_repo import CacheRepo
@@ -144,8 +144,8 @@ class ReachService:
                         continue
                     try:
                         raw = await self._get_od(st.code, hub, travel_date)
-                    except UpstreamBlocked:
-                        # 探测阶段就被限流：不再硬试，直接用现有排名继续（可能返回部分结果）
+                    except (UpstreamBlocked, BudgetExhausted):
+                        # 探测阶段就被限流/超预算：不再硬试，直接用现有排名继续（可能返回部分结果）
                         blocked = True
                         break
                     except Exception:  # noqa: BLE001 探测失败按"无高铁"处理，不影响主流程
@@ -232,7 +232,14 @@ class ReachService:
         emit: Emit,
     ) -> tuple[dict[str, dict], dict]:
         found: dict[str, dict] = {}
-        stats = {"queried": 0, "cache_hits": 0, "errors": 0, "empty": 0, "blocked": False}
+        stats = {
+            "queried": 0,
+            "cache_hits": 0,
+            "errors": 0,
+            "empty": 0,
+            "blocked": False,
+            "budget_exhausted": False,
+        }
         failed: set[str] = set()
         # 服务端会按城市扩展，返回的到达站可能超出粗筛半径，这里再按距离兜一次
         radius_km = (max_minutes / 60.0) * self.settings.avg_speed_kmh * self.settings.distance_factor * 1.15
@@ -253,10 +260,14 @@ class ReachService:
                 from_cache = self.cache.get_od(origin.code, dest.code, travel_date) is not None
                 try:
                     raw = await self._get_od(origin.code, dest.code, travel_date)
-                except UpstreamBlocked:
-                    stats["blocked"] = True
+                except (UpstreamBlocked, BudgetExhausted) as exc:
+                    if isinstance(exc, BudgetExhausted):
+                        stats["budget_exhausted"] = True
+                        await emit({"phase": "budget", "message": "本轮抓取已到上限，先收工"})
+                    else:
+                        stats["blocked"] = True
+                        await emit({"phase": "blocked", "message": "触发访问限制，已停止查询，展示已获取的结果"})
                     stop.set()
-                    await emit({"phase": "blocked", "message": "触发访问限制，已停止查询，展示已获取的结果"})
                     return
                 except Exception as exc:  # noqa: BLE001
                     stats["errors"] += 1
@@ -306,7 +317,7 @@ class ReachService:
         if hsr_codes:
             self.cache.mark_hsr(hsr_codes, True)
         non_hsr = [d.code for _, d, _ in pairs if d.code not in found and d.code not in failed]
-        if non_hsr and not stats["blocked"]:
+        if non_hsr and not stats["blocked"] and not stats["budget_exhausted"]:
             self.cache.mark_hsr(non_hsr[:2000], False)
         return found, stats
 
