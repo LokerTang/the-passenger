@@ -694,7 +694,9 @@ onBeforeUnmount(() => {
                 距出发地 {{ st.distance }} km · {{ st.train_count }} 趟直达
               </span>
             </div>
-            <div style="font-size: 11px; color: var(--muted)">{{ st.precision === 'county' ? '站址在区县中心' : '按城市中心估算' }}</div>
+            <div v-if="st.precision !== 'station'" style="font-size: 11px; color: var(--muted)">
+              {{ st.precision === 'county' ? '站址在区县中心（近似）' : '按城市中心估算（近似）' }}
+            </div>
           </div>
 
           <div class="train-row" v-for="t in st.trains" :key="t.code + t.dep">

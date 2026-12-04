@@ -421,6 +421,25 @@ def main() -> int:
     if unmatched:
         print(f"      无法归属国内行政区（多为境外站）{len(unmatched)} 个，例如：{unmatched[:8]}")
 
+    print("[3.5/5] 用真实站址坐标精修 ...")
+    # station_geo.json 是"站名 -> [lng, lat]"的对照表（源自公开的全国车站坐标数据）。
+    # 区县/城市中心对大城市里的一堆站（北京北/北京南/北京站…）会挤在同一个点，
+    # 用真实站址替换后，等时圈和散点才各就各位。
+    geo_path = DATA_DIR / "station_geo.json"
+    refined = 0
+    if geo_path.exists():
+        station_geo = json.loads(geo_path.read_text(encoding="utf-8"))
+        for row in rows:
+            coord = station_geo.get(row["name"])
+            if coord and len(coord) == 2:
+                row["lng"] = f"{coord[0]:.6f}"
+                row["lat"] = f"{coord[1]:.6f}"
+                row["geo_precision"] = "station"
+                refined += 1
+        print(f"      真实坐标命中 {refined}/{len(rows)}（其余回落到区县/城市中心）")
+    else:
+        print("      未找到 station_geo.json，全部用区县/城市中心")
+
     print("[4/5] 写出 stations.csv / regions.json ...")
     csv_path = DATA_DIR / "stations.csv"
     with csv_path.open("w", encoding="utf-8", newline="") as fh:
