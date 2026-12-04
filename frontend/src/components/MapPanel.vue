@@ -286,7 +286,14 @@ onBeforeUnmount(() => {
   chart.value?.dispose()
 })
 
-defineExpose({ resetView })
+// 导出地图快照（用于分享图），返回 PNG dataURL；没数据时返回 null
+function exportImage(): string | null {
+  const c = chart.value
+  if (!c || !hasData.value) return null
+  return c.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#f7f3ec' })
+}
+
+defineExpose({ resetView, exportImage })
 </script>
 
 <template>

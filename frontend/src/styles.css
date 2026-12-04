@@ -527,6 +527,16 @@ input[type='range']::-webkit-slider-thumb {
   color: #fff;
 }
 
+.sort-tabs button.share-btn {
+  margin-left: 8px;
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+}
+.sort-tabs button.share-btn:hover {
+  background: var(--ink);
+  color: #fff;
+}
+
 .province-block {
   margin-top: 6px;
 }

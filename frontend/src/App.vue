@@ -369,6 +369,85 @@ async function doRestart() {
   }
 }
 
+// ---- 一键分享图 ----
+const mapRef = ref<any>(null)
+
+async function exportShareImage() {
+  if (!result.value) return
+  const mapUrl = mapRef.value?.exportImage?.() || null
+  const q = result.value.query
+  const s = result.value.stats
+
+  const W = 1080
+  const headerH = 180
+  const mapH = 840
+  const statsH = 160
+  const footerH = 90
+  const H = headerH + mapH + statsH + footerH
+
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+
+  ctx.fillStyle = '#f7f3ec'
+  ctx.fillRect(0, 0, W, H)
+
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillStyle = '#221f1b'
+  ctx.font = 'bold 62px "PingFang SC","Microsoft YaHei",sans-serif'
+  ctx.fillText(`${q.origin} · ${Math.round(q.max_minutes / 60)} 小时高铁圈`, W / 2, 92)
+  ctx.font = '28px "PingFang SC","Microsoft YaHei",sans-serif'
+  ctx.fillStyle = '#867e73'
+  ctx.fillText(`共 ${s.county_count ?? 0} 个县市可直达 · ${q.date} 时刻表`, W / 2, 142)
+
+  if (mapUrl) {
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const im = new Image()
+        im.onload = () => resolve(im)
+        im.onerror = reject
+        im.src = mapUrl
+      })
+      const scale = Math.min(mapH / img.height, (W - 40) / img.width)
+      const dw = img.width * scale
+      const dh = img.height * scale
+      ctx.drawImage(img, (W - dw) / 2, headerH + (mapH - dh) / 2, dw, dh)
+    } catch {
+      /* 地图导出失败就只出文字卡片 */
+    }
+  }
+
+  const sy = headerH + mapH
+  const stats: [string, string][] = [
+    [String(s.county_count ?? 0), '可达县市'],
+    [String(s.station_count ?? 0), '直达车站'],
+    [String(s.city_count ?? 0), '覆盖城市'],
+  ]
+  stats.forEach(([v, label], i) => {
+    const x = W * (0.22 + i * 0.28)
+    ctx.fillStyle = '#221f1b'
+    ctx.font = 'bold 54px "PingFang SC","Microsoft YaHei",sans-serif'
+    ctx.fillText(v, x, sy + 72)
+    ctx.fillStyle = '#867e73'
+    ctx.font = '24px "PingFang SC","Microsoft YaHei",sans-serif'
+    ctx.fillText(label, x, sy + 118)
+  })
+
+  ctx.fillStyle = '#867e73'
+  ctx.font = '22px "PingFang SC","Microsoft YaHei",sans-serif'
+  ctx.fillText('高铁旅人 · The Passenger', W / 2, H - 46)
+  ctx.font = '18px "PingFang SC","Microsoft YaHei",sans-serif'
+  ctx.fillText('数据来自 12306 公开查询，仅供出行参考', W / 2, H - 16)
+
+  const a = document.createElement('a')
+  a.download = `高铁旅人-${q.origin}-${Math.round(q.max_minutes / 60)}小时.png`
+  a.href = canvas.toDataURL('image/png')
+  a.click()
+}
+
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     if (settingsOpen.value) closeSettings()
@@ -595,6 +674,7 @@ onBeforeUnmount(() => {
 
       <section class="stage">
         <MapPanel
+          ref="mapRef"
           :points="result?.points || []"
           :origin="originPoint"
           :max-minutes="maxMinutes"
@@ -616,6 +696,7 @@ onBeforeUnmount(() => {
               <button :class="{ on: sortBy === 'time' }" @click="sortBy = 'time'">车程</button>
               <button :class="{ on: sortBy === 'price' }" @click="sortBy = 'price'">票价</button>
               <button :class="{ on: sortBy === 'trains' }" @click="sortBy = 'trains'">车次</button>
+              <button class="share-btn" @click="exportShareImage">分享图</button>
             </div>
           </div>
 
