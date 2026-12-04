@@ -436,8 +436,7 @@ onBeforeUnmount(() => {
                   <span v-if="c.discount" class="badge">{{ (c.discount * 10).toFixed(1) }} 折</span>
                 </div>
                 <div class="sub">
-                  {{ c.city }} · {{ c.stationCount }} 站
-                  <span v-if="c.county !== c.city">/ {{ c.county }}</span>
+                  {{ c.county === c.city ? c.province : c.city }} · {{ c.stationCount }} 站
                 </div>
                 <div class="metrics">
                   <div class="time">{{ fmtMinutes(c.minutes) }}</div>

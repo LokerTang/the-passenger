@@ -72,7 +72,8 @@ class ReachService:
             raise BadRequest(f"时长阈值需在 30–{self.settings.max_minutes_limit} 分钟之间")
 
         city = self.repo.resolve_city(origin)
-        cache_key = f"v1|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
+        # 聚合口径一改就必须升版本号，否则用户会继续命中旧口径的缓存结果
+        cache_key = f"v2|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
 
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
@@ -179,16 +180,21 @@ class ReachService:
             self.settings.distance_factor,
             self.settings.max_candidates,
         )
-        blocked = self.cache.known_non_hsr()
-        filtered = [c for c in cands if c[0].code not in blocked]
-        if len(filtered) < len(cands):
-            log.info("按历史记录筛除 %d 个无高铁站", len(cands) - len(filtered))
-
-        # 一座城市留两个代表站：优先枢纽命名（XX北/南/东/西），再退到最近的站。
-        # 只留一个的话，若恰好是普速站，整座城市的高铁都会被漏掉。
+        non_hsr = self.cache.known_non_hsr()
+        # 只在"整座城市都没有高铁"时才剪掉这座城市。
+        # 如果按单站剪，代表站会因为剪枝而漂移，导致下一次运行又换一批站重新抓 ——
+        # 实测这会凭空多出 50% 的重复请求。
         by_city: dict[str, list[tuple[Station, float]]] = defaultdict(list)
-        for station, dist in filtered:
+        for station, dist in cands:
             by_city[station.city_norm].append((station, dist))
+
+        skipped = 0
+        for name in list(by_city):
+            if all(st.code in non_hsr for st, _ in by_city[name]):
+                by_city.pop(name)
+                skipped += 1
+        if skipped:
+            log.info("按历史记录筛除 %d 个无高铁城市", skipped)
 
         def hub_rank(st: Station) -> int:
             for i, d in enumerate("北南东西"):
@@ -340,9 +346,12 @@ class ReachService:
 
         for code, item in found.items():
             st: Station = item["station"]
-            trains: list[Train] = sorted(item["trains"], key=lambda t: t.minutes)[:MAX_TRAINS_PER_STATION]
+            all_trains: list[Train] = item["trains"]
+            # 最低票价要覆盖全部车次，不能只看最快的几趟
+            all_prices = [p for p in (t.cheapest() for t in all_trains) if p]
+            trains = sorted(all_trains, key=lambda t: t.minutes)[:MAX_TRAINS_PER_STATION]
             best = trains[0]
-            prices = [t.cheapest() for t in trains]
+            prices = [t.cheapest() for t in all_trains]
             prices = [p for p in prices if p]
             min_price = round(min(p["price"] for p in prices), 1) if prices else None
             discounts = [p["discount"] for p in prices if p.get("discount") and p["discount"] < 1]

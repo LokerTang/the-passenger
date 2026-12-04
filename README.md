@@ -79,11 +79,18 @@
 如果你要自己建快照，建议：
 
 ```bash
-# 夜里跑，速度压到 0.15~0.25 次/秒
-python backend/scripts/build_snapshot.py --city 深圳 --hours 3 --rate 0.2 --limit 450
+# 一轮跑一个城市，速率压到 0.22 次/秒，单轮最多 130 个请求
+python backend/scripts/build_snapshot.py --cities 深圳 --hours 3 --budget 130
+
+# 跑完歇 25 分钟再来下一轮，或者换一座城市
+python backend/scripts/build_snapshot.py --cities 广州 --hours 3 --budget 130
+
+# 看现在攒到哪儿了
+python backend/scripts/report_coverage.py
 ```
 
-中途被拦也没关系，已抓到的都在库里，第二天接着跑。
+`--budget` 是这一轮请求数的硬上限：到点主动收工，而不是撞到风控才停。
+中途被拦也没关系，已抓到都在库里，第二天接着跑。
 
 > 快照文件约 20MB（存的是原始响应，便于解析器升级后零网络重算），因此不进 Git 仓库。
 > 本地构建后放在 `backend/data/snapshot.db`，打包时会被一并收进 exe。
@@ -169,10 +176,12 @@ desktop/              pywebview 壳 + PyInstaller 配置
 
 ## 已知限制
 
+- **数据覆盖是逐渐攒出来的**：仓库不附带快照（20MB，且每天有效），需要本地跑 `build_snapshot.py` 生成。当前进度见 [`docs/数据覆盖.md`](docs/数据覆盖.md)
+- 每个目的地城市只查 2 个代表站，少数只在小站停靠的车次可能漏掉
 - 坐标目前用区县/城市中心近似，站址在边界附近时距离会有几十公里误差（不影响可达判定，因为粗筛留了 1.3 倍冗余）
 - 区县归属靠名称匹配，极少数新建站或同名站会落到市级
 - 折扣只做「有无」标记，具体折扣率来自 12306 的浮动票价机制，未逐一复核
-- 首次查询某城市会慢（数百条线路），之后走缓存
+- 首次查询未缓存的城市会慢（深圳 3 小时约 174 次请求、13 分钟），之后走缓存
 
 ## Roadmap
 
