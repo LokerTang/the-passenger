@@ -7,9 +7,13 @@ import {
   createReach,
   downloadUpdate,
   fetchStats,
+  getSettings,
   getUpdateState,
+  restartApp,
+  saveSettings,
   searchCities,
   subscribeTask,
+  type AppSettings,
   type CityHit,
   type ProgressEvent,
   type ReachResult,
@@ -196,6 +200,8 @@ function handleEvent(evt: ProgressEvent) {
       result.value = evt.result
       const s = evt.result.stats
       if (s.blocked) notice.value = '部分线路因访问限制未能查询，结果可能不完整。'
+      else if (s.offline_miss && s.county_count === 0)
+        notice.value = '离线模式下没有这座城市的时刻表数据。请关闭离线模式联网查询，或换一座已缓存的城市。'
       else if (s.cached) notice.value = '本次结果来自本地缓存，可点击「重新查询」获取最新数据。'
       else notice.value = ''
     }
@@ -298,8 +304,93 @@ async function restartToApply() {
   }
 }
 
+// ---- 设置 / 菜单 / 快捷键 / 关于 ----
+const settingsOpen = ref(false)
+const settings = ref<AppSettings | null>(null)
+const settingsError = ref('')
+const dataDirInput = ref('')
+const saving = ref(false)
+const needRestart = ref(false)
+const APP_VERSION = '0.2.1'
+const APP_AUTHOR = 'Loker2077'
+const APP_CONTACT = 'https://gitee.com/loker2077/the-passenger'
+
+async function openSettings() {
+  settingsOpen.value = true
+  settingsError.value = ''
+  try {
+    const s = await getSettings()
+    settings.value = s
+    dataDirInput.value = s.data_dir
+  } catch (e) {
+    settingsError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
+function closeSettings() {
+  settingsOpen.value = false
+  needRestart.value = false
+}
+
+async function applySettings() {
+  if (!settings.value) return
+  saving.value = true
+  settingsError.value = ''
+  try {
+    const patch: Partial<AppSettings> = {
+      auto_update: settings.value.auto_update,
+      offline: settings.value.offline,
+    }
+    if (dataDirInput.value.trim() && dataDirInput.value.trim() !== settings.value.data_dir) {
+      patch.data_dir = dataDirInput.value.trim()
+    }
+    const r = await saveSettings(patch)
+    if (r.restart_required) {
+      needRestart.value = true
+      settingsError.value = ''
+    }
+    settings.value = await getSettings()
+    dataDirInput.value = settings.value.data_dir
+  } catch (e) {
+    settingsError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function doRestart() {
+  try {
+    await restartApp()
+  } catch (e) {
+    settingsError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') closeDrawer()
+  if (e.key === 'Escape') {
+    if (settingsOpen.value) closeSettings()
+    else closeDrawer()
+    return
+  }
+  // 设置面板打开时不触发搜索类快捷键
+  if (settingsOpen.value) return
+
+  if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') {
+    e.preventDefault()
+    document.getElementById('origin-input')?.focus()
+    return
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    e.preventDefault()
+    runSearch(false)
+    return
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && e.shiftKey === false) {
+    const n = Number(e.key)
+    if (n >= 1 && n <= 6) {
+      hours.value = n
+    }
+  }
 }
 
 onMounted(() => {
@@ -335,6 +426,8 @@ onBeforeUnmount(() => {
         <span>车站 {{ dataset.stations }} · 城市 {{ dataset.cities }}</span>
         <span style="color: var(--line-strong)">|</span>
         <span>离线缓存 {{ dataset.od_cache_entries }} 条</span>
+        <span style="color: var(--line-strong)">|</span>
+        <button class="gear" title="设置（快捷键 /）" @click="openSettings">⚙</button>
       </div>
     </header>
 
@@ -344,6 +437,7 @@ onBeforeUnmount(() => {
           <div class="field-label">出发地</div>
           <div class="city-input">
             <input
+              id="origin-input"
               v-model="origin"
               placeholder="城市名，如 深圳"
               @input="onOriginInput"
@@ -617,6 +711,69 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <!-- 设置 / 关于 面板 -->
+    <div v-if="settingsOpen" class="overlay" @click.self="closeSettings">
+      <div class="settings-panel">
+        <div class="sp-head">
+          <h2>设置</h2>
+          <button class="gear" @click="closeSettings">✕</button>
+        </div>
+
+        <div class="sp-section">
+          <div class="sp-title">数据存放位置</div>
+          <div class="sp-desc">默认在系统 AppData 下。换位置会把现有数据库整体迁移过去，原路径不留下任何文件。</div>
+          <input v-model="dataDirInput" class="sp-input" placeholder="输入绝对路径，如 D://AppData//ThePassenger" />
+          <div class="sp-desc" style="color: var(--muted)">当前：{{ settings?.data_dir }}（{{ settings?.db_size_mb }} MB）</div>
+        </div>
+
+        <div class="sp-section" v-if="settings">
+          <div class="sp-title">开关</div>
+          <label class="sp-row">
+            <span>接收更新提示</span>
+            <input type="checkbox" v-model="settings.auto_update" />
+          </label>
+          <label class="sp-row">
+            <span>离线模式（完全依赖本地快照，不联网）</span>
+            <input type="checkbox" v-model="settings.offline" />
+          </label>
+        </div>
+
+        <div class="sp-section">
+          <div class="sp-title">快捷键</div>
+          <table class="sp-keys">
+            <tr><td>/</td><td>聚焦出发地输入框</td></tr>
+            <tr><td>Ctrl + Enter</td><td>立即开始查询</td></tr>
+            <tr><td>1 – 6</td><td>把时长档位设为 1–6 小时</td></tr>
+            <tr><td>Esc</td><td>关闭面板 / 抽屉</td></tr>
+          </table>
+        </div>
+
+        <div class="sp-section">
+          <div class="sp-title">关于</div>
+          <div class="sp-desc">
+            高铁旅人 · The Passenger v{{ APP_VERSION }}<br />
+            作者：{{ APP_AUTHOR }}<br />
+            联系方式：<a :href="APP_CONTACT" target="_blank" style="color: var(--teal)">{{ APP_CONTACT }}</a>
+          </div>
+          <div class="sp-desc" style="margin-top: 8px">
+            时刻表数据来自 12306 公开查询页面，仅供个人出行参考。本应用不提供任何购票、代购、抢票、候补能力。
+          </div>
+        </div>
+
+        <div v-if="settingsError" class="sp-error">{{ settingsError }}</div>
+        <div v-if="needRestart" class="sp-error" style="color: var(--teal)">
+          数据已迁移到新位置，需要重启生效。
+        </div>
+
+        <div class="sp-foot">
+          <button v-if="needRestart" class="update-btn" style="width: auto; padding: 8px 16px" @click="doRestart">重启</button>
+          <button class="update-btn" style="width: auto; padding: 8px 16px" :disabled="saving" @click="applySettings">
+            {{ saving ? '保存中…' : '保存' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -648,4 +805,42 @@ onBeforeUnmount(() => {
   opacity: 0.6;
   cursor: default;
 }
+</style>
+
+<style scoped>
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(34, 31, 27, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 60;
+}
+.settings-panel {
+  width: min(460px, 90vw);
+  max-height: 84vh;
+  overflow: auto;
+  background: #fbf7ef;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  padding: 22px 24px;
+  box-shadow: 0 18px 50px rgba(34, 31, 27, 0.22);
+}
+.sp-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.sp-head h2 { font-size: 17px; margin: 0; }
+.sp-section { margin-top: 18px; }
+.sp-title { font-size: 12px; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 6px; }
+.sp-desc { font-size: 12px; line-height: 1.7; color: var(--ink); }
+.sp-input { width: 100%; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 13px; font-family: inherit; margin-top: 6px; }
+.sp-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; font-size: 13px; cursor: pointer; }
+.sp-row input { width: 18px; height: 18px; accent-color: var(--teal); }
+.sp-keys { width: 100%; border-collapse: collapse; font-size: 12px; }
+.sp-keys td { padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.sp-keys td:first-child { color: var(--accent); font-weight: 600; white-space: nowrap; width: 90px; }
+.sp-error { margin-top: 12px; padding: 8px 10px; border-radius: 8px; background: rgba(196, 85, 45, 0.1); color: var(--accent); font-size: 12px; }
+.sp-foot { margin-top: 18px; display: flex; gap: 10px; justify-content: flex-end; }
+.gear { background: none; border: none; cursor: pointer; font-size: 15px; color: var(--muted); padding: 0 6px; }
+.gear:hover { color: var(--ink); }
+
 </style>

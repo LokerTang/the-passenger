@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- 底板 -->
+  <rect x="16" y="16" width="480" height="480" rx="104" fill="#F6F1E7"/>
+  <rect x="16" y="16" width="480" height="480" rx="104" fill="none" stroke="#E4DCCD" stroke-width="6"/>
+
+  <!-- 小风车的杆 -->
+  <line x1="282" y1="258" x2="300" y2="178" stroke="#B5A488" stroke-width="12" stroke-linecap="round"/>
+
+  <!-- 风车叶片：四片帆形叶片在轴心交汇 -->
+  <g transform="translate(300 172)">
+    <g transform="rotate(10)">
+      <path d="M0 0 L-8 -64 L24 -47 Z" fill="#E0A33C"/>
+    </g>
+    <g transform="rotate(100)">
+      <path d="M0 0 L-8 -64 L24 -47 Z" fill="#C4552D"/>
+    </g>
+    <g transform="rotate(190)">
+      <path d="M0 0 L-8 -64 L24 -47 Z" fill="#4E9B8F"/>
+    </g>
+    <g transform="rotate(280)">
+      <path d="M0 0 L-8 -64 L24 -47 Z" fill="#7B5EA7"/>
+    </g>
+    <circle r="12" fill="#FFFDF8"/>
+    <circle r="12" fill="none" stroke="#221F1B" stroke-width="4" opacity="0.5"/>
+  </g>
+
+  <!-- 车顶 -->
+  <rect x="96" y="252" width="300" height="30" rx="14" fill="#C4552D"/>
+  <!-- 车身 -->
+  <rect x="84" y="272" width="324" height="96" rx="26" fill="#2F6F66"/>
+  <!-- 车窗 -->
+  <rect x="112" y="296" width="58" height="46" rx="12" fill="#F7F3EA"/>
+  <rect x="188" y="296" width="58" height="46" rx="12" fill="#F7F3EA"/>
+  <rect x="264" y="296" width="58" height="46" rx="12" fill="#F7F3EA"/>
+  <!-- 车头灯 -->
+  <circle cx="372" cy="318" r="15" fill="#E0A33C"/>
+
+  <!-- 车轮 -->
+  <circle cx="158" cy="382" r="30" fill="#221F1B"/>
+  <circle cx="158" cy="382" r="11" fill="#F6F1E7"/>
+  <circle cx="332" cy="382" r="30" fill="#221F1B"/>
+  <circle cx="332" cy="382" r="11" fill="#F6F1E7"/>
+
+  <!-- 轨道 -->
+  <rect x="66" y="416" width="360" height="14" rx="7" fill="#B5A488"/>
+</svg>

@@ -60,6 +60,10 @@ class UpdateService:
         return self.settings.update_manifest_url or DEFAULT_MANIFEST
 
     async def check(self) -> dict:
+        if self.settings.offline:
+            return {"ok": False, "current": self.current, "message": "离线模式下不检查更新"}
+        if not self.settings.auto_update:
+            return {"ok": False, "current": self.current, "message": "已关闭更新提示"}
         url = self.manifest_url()
         try:
             async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as cli:

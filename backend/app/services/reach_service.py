@@ -35,6 +35,10 @@ PROBE_STATION_LIMIT = 4
 MAX_TRAINS_PER_STATION = 6
 
 
+class OfflineMiss(Exception):
+    """离线模式下缓存未命中，且不能联网去补。"""
+
+
 class ReachService:
     def __init__(self, settings: Settings, repo: StationRepo, cache: CacheRepo, client: TwelveClient):
         self.settings = settings
@@ -135,6 +139,10 @@ class ReachService:
             return (3, 0, len(s.name))
 
         ranked = sorted(city.stations, key=score)[:PROBE_STATION_LIMIT]
+        if self.settings.offline:
+            # 离线：不做联网探测，直接用最像枢纽的站
+            return ranked[:1]
+
         confirmed: list[Station] = []
         blocked = False
 
@@ -289,6 +297,9 @@ class ReachService:
             payload, source_date = nearby
             return payload, source_date, True
 
+        if self.settings.offline:
+            raise OfflineMiss(f"{from_code}->{to_code} 离线未命中")
+
         raw = await self.client.fetch_od(from_code, to_code, travel_date)
         self.cache.put_od(from_code, to_code, travel_date, raw)
         return raw, None, False
@@ -308,6 +319,7 @@ class ReachService:
             "queried": 0,
             "cache_hits": 0,
             "stale_hits": 0,
+            "offline_miss": 0,
             "errors": 0,
             "empty": 0,
             "foreign": 0,
@@ -344,6 +356,11 @@ class ReachService:
                         await emit({"phase": "blocked", "message": "触发访问限制，已停止查询，展示已获取的结果"})
                     stop.set()
                     return
+                except OfflineMiss:
+                    # 离线且缓存没这份数据：不联网，记一笔，继续下一对
+                    stats["offline_miss"] += 1
+                    failed.add(dest.code)
+                    raw, source_date, from_cache = [], None, True
                 except Exception as exc:  # noqa: BLE001
                     stats["errors"] += 1
                     failed.add(dest.code)

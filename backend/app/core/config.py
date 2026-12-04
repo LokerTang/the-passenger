@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     user_data_dir: Path = Field(default_factory=user_data_dir)
     # 更新清单（仓库里的 version.json，raw 地址可直读）
     update_manifest_url: str = Field(default="")
+    # 用户开关（运行时由 appconfig.json 覆盖）
+    auto_update: bool = True
+    offline: bool = False
 
     @field_validator("log_level")
     @classmethod

@@ -14,7 +14,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import reach, stations, update
+from app.api.routes import reach, settings, stations, update
+from app.core import appconfig
 from app.core.config import get_settings, app_root, user_data_dir
 from app.core.errors import AppError
 from app.core.logging import request_id_ctx, setup_logging
@@ -22,6 +23,7 @@ from app.crawler.client import TwelveClient
 from app.repos.cache_repo import CacheRepo
 from app.repos.station_repo import get_station_repo
 from app.services.reach_service import ReachService
+from app.services.settings_service import SettingsService
 from app.services.update_service import UpdateService
 from app import __version__ as APP_VERSION
 from app.services.task_hub import TaskHub
@@ -41,8 +43,9 @@ def web_dir() -> Path | None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
+    appconfig.apply_to_settings(settings)
     setup_logging(settings.log_level)
-    log.info("启动 The Passenger, 数据目录=%s", settings.data_dir)
+    log.info("启动 The Passenger, 数据目录=%s", settings.user_data_dir)
 
     repo = get_station_repo(settings.data_dir)
     cache = CacheRepo(settings.db_path)
@@ -65,6 +68,7 @@ async def lifespan(app: FastAPI):
     app.state.reach_service = ReachService(settings, repo, cache, client)
     app.state.hub = TaskHub()
     app.state.update_service = UpdateService(settings, APP_VERSION)
+    app.state.settings_service = SettingsService(settings, cache)
 
     yield
 
@@ -119,6 +123,7 @@ def create_app() -> FastAPI:
     app.include_router(reach.router)
     app.include_router(stations.router)
     app.include_router(update.router)
+    app.include_router(settings.router)
 
     dist = web_dir()
     if dist:

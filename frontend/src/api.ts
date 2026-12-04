@@ -215,3 +215,44 @@ export async function applyUpdate(): Promise<{ ok: boolean; restarting?: boolean
   if (!res.ok) throw new Error('应用更新失败')
   return res.json()
 }
+
+// ---------------------------------------------------------------- 设置
+
+export interface AppSettings {
+  data_dir: string
+  default_data_dir: string
+  auto_update: boolean
+  offline: boolean
+  db_size_mb: number
+}
+
+export async function getSettings(): Promise<AppSettings> {
+  const res = await fetch('/api/settings')
+  if (!res.ok) throw new Error('读取设置失败')
+  return res.json()
+}
+
+export async function saveSettings(p: Partial<AppSettings>): Promise<{ ok: boolean; restart_required?: boolean; data_dir?: string }> {
+  const res = await fetch('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(p),
+  })
+  if (!res.ok) throw new Error(await _err(res))
+  return res.json()
+}
+
+export async function restartApp(): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/settings/restart', { method: 'POST' })
+  if (!res.ok) throw new Error('重启失败')
+  return res.json()
+}
+
+async function _err(res: Response): Promise<string> {
+  try {
+    const j = await res.json()
+    return j?.error?.message || res.statusText
+  } catch {
+    return res.statusText
+  }
+}
