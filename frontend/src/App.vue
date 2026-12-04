@@ -101,6 +101,8 @@ const flatCards = computed(() => {
           stationCount: co.stations.length,
           trainCount: co.stations.reduce((s, x) => s + x.train_count, 0),
           stations: co.stations,
+          firstDep: co.stations.map((s: any) => s.first_dep).filter(Boolean).sort()[0] || '',
+          lastDep: co.stations.map((s: any) => s.last_dep).filter(Boolean).sort().slice(-1)[0] || '',
           discount: co.stations.map((s: any) => s.discount).filter(Boolean).sort()[0] || null,
         })
       }
@@ -311,9 +313,10 @@ const settingsError = ref('')
 const dataDirInput = ref('')
 const saving = ref(false)
 const needRestart = ref(false)
-const APP_VERSION = '0.2.1'
-const APP_AUTHOR = 'Loker2077'
+const APP_VERSION = '0.2.2'
+const APP_AUTHOR = '呆呆呆呆带鱼（Loker2077）'
 const APP_CONTACT = 'https://gitee.com/loker2077/the-passenger'
+const APP_EMAIL = '512458803@qq.com'
 
 async function openSettings() {
   settingsOpen.value = true
@@ -596,6 +599,7 @@ onBeforeUnmount(() => {
           :origin="originPoint"
           :max-minutes="maxMinutes"
           :active-place="activePlace"
+          :isochrones="result?.isochrones || []"
           @select="openCard"
         />
 
@@ -644,6 +648,7 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="sub">
                   {{ c.county === c.city ? c.province : c.city }} · {{ c.stationCount }} 站
+                  <span v-if="c.firstDep" class="dep-range">首班 {{ c.firstDep }} · 末班 {{ c.lastDep }}</span>
                 </div>
                 <div class="metrics">
                   <div class="time">{{ fmtMinutes(c.minutes) }}</div>
@@ -754,7 +759,8 @@ onBeforeUnmount(() => {
           <div class="sp-desc">
             高铁旅人 · The Passenger v{{ APP_VERSION }}<br />
             作者：{{ APP_AUTHOR }}<br />
-            联系方式：<a :href="APP_CONTACT" target="_blank" style="color: var(--teal)">{{ APP_CONTACT }}</a>
+            邮箱：{{ APP_EMAIL }}<br />
+            仓库：<a :href="APP_CONTACT" target="_blank" style="color: var(--teal)">{{ APP_CONTACT }}</a>
           </div>
           <div class="sp-desc" style="margin-top: 8px">
             时刻表数据来自 12306 公开查询页面，仅供个人出行参考。本应用不提供任何购票、代购、抢票、候补能力。
@@ -842,5 +848,10 @@ onBeforeUnmount(() => {
 .sp-foot { margin-top: 18px; display: flex; gap: 10px; justify-content: flex-end; }
 .gear { background: none; border: none; cursor: pointer; font-size: 15px; color: var(--muted); padding: 0 6px; }
 .gear:hover { color: var(--ink); }
+.dep-range {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+}
 
 </style>

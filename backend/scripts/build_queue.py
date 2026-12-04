@@ -22,9 +22,8 @@ from app.core.config import Settings  # noqa: E402
 from app.repos.cache_repo import CacheRepo  # noqa: E402
 from app.repos.station_repo import get_station_repo  # noqa: E402
 
-# 优先覆盖的城市：先东南沿海与几个大枢纽，再往内陆铺
+# 优先覆盖的城市：先高频出发城市与省会（用户最可能先查自己所在的城市），再往其余铺
 QUEUE = [
-    "广州",
     "上海",
     "杭州",
     "成都",
@@ -39,6 +38,24 @@ QUEUE = [
     "厦门",
     "昆明",
     "福州",
+    "广州",
+    "合肥",
+    "济南",
+    "南宁",
+    "贵阳",
+    "南昌",
+    "石家庄",
+    "太原",
+    "兰州",
+    "哈尔滨",
+    "长春",
+    "沈阳",
+    "海口",
+    "乌鲁木齐",
+    "呼和浩特",
+    "银川",
+    "西宁",
+    "拉萨",
 ]
 
 

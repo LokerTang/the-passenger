@@ -19,6 +19,7 @@ from app.core.config import Settings
 from app.core.errors import BadRequest, BudgetExhausted, UpstreamBlocked
 from app.crawler.client import TwelveClient
 from app.crawler.parser import Train, parse_result
+from app.geo.isochrone import compute_isochrones
 from app.repos.cache_repo import CacheRepo
 from app.repos.station_repo import City, Station, StationRepo, haversine_km
 
@@ -79,7 +80,7 @@ class ReachService:
 
         city = self.repo.resolve_city(origin)
         # 聚合口径一改就必须升版本号，否则用户会继续命中旧口径的缓存结果
-        cache_key = f"v4|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
+        cache_key = f"v6|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
 
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
@@ -485,6 +486,8 @@ class ReachService:
                 "price": min_price,
                 "discount": round(min(discounts), 2) if discounts else None,
                 "train_count": len(item["trains"]),
+                "first_dep": min(t.dep for t in all_trains),
+                "last_dep": max(t.dep for t in all_trains),
                 "trains": [
                     {
                         "code": t.code,
@@ -510,11 +513,23 @@ class ReachService:
                     "minutes": best.minutes,
                     "price": min_price,
                     "trains": len(item["trains"]),
+                    "first_dep": min(t.dep for t in all_trains),
+                    "last_dep": max(t.dep for t in all_trains),
                 }
             )
 
         stations_out.sort(key=lambda s: s["minutes"])
         points.sort(key=lambda p: p["minutes"])
+
+        # 等时圈：基于真实可达车站做网格化包络（含出发城市本身，0 分钟）
+        iso_points = [(city.lng, city.lat, 0.0)] + [(p["lng"], p["lat"], float(p["minutes"])) for p in points]
+        iso_bands = [b for b in (60, 120, 180, 240) if b <= max_minutes]
+        if not iso_bands and points:
+            iso_bands = [max(30, max_minutes)]
+        isochrones = [
+            {"minutes": b, "rings": rings}
+            for b, rings in sorted(compute_isochrones(iso_points, iso_bands).items())
+        ]
 
         # 省 -> 市 -> 区县
         tree: dict[str, dict[str, dict[str, list[dict]]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
@@ -567,6 +582,7 @@ class ReachService:
             },
             "groups": groups,
             "points": points,
+            "isochrones": isochrones,
         }
 
 

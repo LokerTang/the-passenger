@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import * as echarts from 'echarts'
 import type { ReachResult } from '../api'
 
@@ -8,6 +8,7 @@ const props = defineProps<{
   origin: { name: string; lng: number; lat: number } | null
   maxMinutes: number
   activePlace: string | null
+  isochrones?: ReachResult['isochrones']
 }>()
 
 const emit = defineEmits<{ (e: 'select', place: string): void }>()
@@ -18,6 +19,49 @@ const ready = ref(false)
 const hasData = ref(false)
 
 const COLORS = ['#2f7f6f', '#5f9a63', '#a3ac4c', '#d9a441', '#c4552d']
+
+// 等时圈档位配色：时间越长颜色越深，从内到外由浅入深
+const BAND_COLORS: Record<number, string> = {
+  60: '#2f7f6f',
+  120: '#5f9a63',
+  180: '#c9912e',
+  240: '#c4552d',
+}
+
+// 图例用的档位（由外到内）
+const legendBands = computed(() => {
+  const bands = (props.isochrones || []).map((b) => b.minutes).sort((a, b) => b - a)
+  return bands.map((m) => ({ minutes: m, color: BAND_COLORS[m] || '#c4552d' }))
+})
+
+function isochroneSeries(): any[] {
+  const bands = props.isochrones || []
+  const ordered = [...bands].sort((a, b) => b.minutes - a.minutes)
+  return ordered.map((band) => {
+    const color = BAND_COLORS[band.minutes] || '#c4552d'
+    const ringData = band.rings.map(() => 0) // 每个环一个 data 项，触发一次 renderItem
+    return {
+      type: 'custom',
+      coordinateSystem: 'geo',
+      silent: true,
+      zlevel: 1,
+      data: ringData,
+      renderItem: (_params: any, api: any) => {
+        const polygons = band.rings.map((ring) => ({
+          type: 'polygon',
+          shape: { points: ring.map((pt) => api.coord([pt[0], pt[1]])) },
+          style: {
+            fill: color,
+            opacity: 0.13,
+            stroke: color,
+            lineWidth: 1.2,
+          },
+        }))
+        return { type: 'group', children: polygons }
+      },
+    }
+  })
+}
 
 function buildBounding(): number[][] {
   const ps = props.points
@@ -114,6 +158,7 @@ function render() {
       },
       series: [
         ...originSeries,
+        ...isochroneSeries(),
         {
           name: '可达车站',
           type: 'scatter',
@@ -165,7 +210,7 @@ onMounted(async () => {
   onBeforeUnmount(() => ro.disconnect())
 })
 
-watch(() => [props.points, props.origin, props.maxMinutes], render, { deep: true })
+watch(() => [props.points, props.origin, props.maxMinutes, props.isochrones], render, { deep: true })
 
 onBeforeUnmount(() => {
   chart.value?.dispose()
@@ -184,12 +229,10 @@ defineExpose({ resetView })
     </div>
 
     <div class="map-legend">
-      <div>最短乘车时长</div>
-      <div class="legend-bar"></div>
-      <div class="legend-ticks">
-        <span>0</span>
-        <span>{{ Math.round(maxMinutes / 2) }} 分</span>
-        <span>{{ maxMinutes }} 分</span>
+      <div>可达范围（等时圈）</div>
+      <div v-for="b in legendBands" :key="b.minutes" class="legend-row">
+        <span class="swatch" :style="{ background: b.color }"></span>
+        <span>{{ b.minutes }} 分钟内</span>
       </div>
     </div>
 

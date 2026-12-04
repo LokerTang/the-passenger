@@ -430,6 +430,20 @@ input[type='range']::-webkit-slider-thumb {
   backdrop-filter: blur(6px);
 }
 
+.legend-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 5px;
+}
+
+.swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  flex: none;
+}
+
 .legend-bar {
   height: 6px;
   border-radius: 4px;

@@ -78,6 +78,7 @@ export interface ReachResult {
     price: number | null
     trains: number
   }[]
+  isochrones?: { minutes: number; rings: [number, number][][] }[]
 }
 
 export interface ProgressEvent {
