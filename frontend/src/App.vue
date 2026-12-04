@@ -1,0 +1,508 @@
+<script setup lang="ts">
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import MapPanel from './components/MapPanel.vue'
+import {
+  createReach,
+  fetchStats,
+  searchCities,
+  subscribeTask,
+  type CityHit,
+  type ProgressEvent,
+  type ReachResult,
+} from './api'
+
+const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
+const TYPE_OPTIONS = [
+  { key: 'G', label: 'G 高铁' },
+  { key: 'D', label: 'D 动车' },
+  { key: 'C', label: 'C 城际' },
+]
+
+function tomorrow() {
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  return d.toISOString().slice(0, 10)
+}
+
+const origin = ref('深圳')
+const hours = ref(3)
+const dateStr = ref(tomorrow())
+const types = ref<string[]>(['G', 'D', 'C'])
+
+const busy = ref(false)
+const progress = ref({ done: 0, total: 0, message: '' })
+const result = ref<ReachResult | null>(null)
+const errorMsg = ref('')
+const notice = ref('')
+
+const suggestions = ref<CityHit[]>([])
+const showSuggest = ref(false)
+const activePlace = ref<string | null>(null)
+const drawerPlace = ref<string | null>(null)
+const sortBy = ref<'time' | 'price' | 'trains'>('time')
+const dataset = ref({ stations: 0, cities: 0, od_cache_entries: 0 })
+const showCost = ref(false)
+
+let suggestTimer: number | undefined
+let unsubscribe: (() => void) | null = null
+
+const maxMinutes = computed(() => Math.round(hours.value * 60))
+
+const originPoint = computed(() => {
+  const c = result.value?.query.origin_center
+  if (!c) return null
+  return { name: result.value!.query.origin, lng: c[0], lat: c[1] }
+})
+
+const flatCards = computed(() => {
+  const r = result.value
+  if (!r) return [] as Array<{
+    province: string
+    city: string
+    county: string
+    minutes: number
+    price: number | null
+    stationCount: number
+    trainCount: number
+    stations: any[]
+    discount: number | null
+  }>
+  const out = []
+  for (const g of r.groups) {
+    for (const c of g.cities) {
+      for (const co of c.counties) {
+        const best = co.stations[0]
+        out.push({
+          province: g.province,
+          city: c.city,
+          county: co.county,
+          minutes: co.minutes,
+          price: co.price,
+          stationCount: co.stations.length,
+          trainCount: co.stations.reduce((s, x) => s + x.train_count, 0),
+          stations: co.stations,
+          discount: co.stations.map((s: any) => s.discount).filter(Boolean).sort()[0] || null,
+        })
+      }
+    }
+  }
+  const cmp = {
+    time: (a: any, b: any) => a.minutes - b.minutes,
+    price: (a: any, b: any) => (a.price ?? 1e9) - (b.price ?? 1e9),
+    trains: (a: any, b: any) => b.trainCount - a.trainCount,
+  }[sortBy.value]
+  return out.sort(cmp)
+})
+
+const groupedCards = computed(() => {
+  const map = new Map<string, typeof flatCards.value>()
+  for (const c of flatCards.value) {
+    if (!map.has(c.province)) map.set(c.province, [])
+    map.get(c.province)!.push(c)
+  }
+  return [...map.entries()].map(([province, cards]) => ({ province, cards }))
+})
+
+const drawerCard = computed(() => flatCards.value.find((c) => c.county === drawerPlace.value) || null)
+
+const sliderBg = computed(() => {
+  const pct = ((hours.value - 1) / 5) * 100
+  return `linear-gradient(90deg, var(--accent) ${pct}%, var(--line-strong) ${pct}%)`
+})
+
+const progressPct = computed(() => {
+  if (!progress.value.total) return busy.value ? 6 : 0
+  return Math.min(100, Math.round((progress.value.done / progress.value.total) * 100))
+})
+
+function fmtMinutes(m: number) {
+  if (m < 60) return `${m} 分`
+  const h = Math.floor(m / 60)
+  const mm = m % 60
+  return mm ? `${h} 小时 ${mm} 分` : `${h} 小时`
+}
+
+function onOriginInput() {
+  window.clearTimeout(suggestTimer)
+  const q = origin.value.trim()
+  if (!q) {
+    suggestions.value = []
+    return
+  }
+  suggestTimer = window.setTimeout(async () => {
+    try {
+      const res = await searchCities(q)
+      suggestions.value = res.items
+      showSuggest.value = res.items.length > 0
+    } catch {
+      suggestions.value = []
+    }
+  }, 220)
+}
+
+function pickCity(name: string) {
+  origin.value = name
+  showSuggest.value = false
+}
+
+function toggleType(key: string) {
+  const i = types.value.indexOf(key)
+  if (i >= 0) {
+    if (types.value.length === 1) return
+    types.value.splice(i, 1)
+  } else {
+    types.value.push(key)
+  }
+}
+
+function handleEvent(evt: ProgressEvent) {
+  if (evt.message) progress.value.message = evt.message
+  if (typeof evt.done === 'number') progress.value.done = evt.done
+  if (typeof evt.total === 'number') progress.value.total = evt.total
+  if (evt.phase === 'blocked') {
+    notice.value = '12306 暂时限制了本机访问，已展示已获取的部分结果。建议稍后再试。'
+  }
+  if (evt.phase === 'done' || evt.phase === 'failed') {
+    busy.value = false
+    if (evt.error) {
+      errorMsg.value = evt.error.message
+    }
+    if (evt.result) {
+      result.value = evt.result
+      const s = evt.result.stats
+      if (s.blocked) notice.value = '部分线路因访问限制未能查询，结果可能不完整。'
+      else if (s.cached) notice.value = '本次结果来自本地缓存，可点击「重新查询」获取最新数据。'
+      else notice.value = ''
+    }
+    fetchStats().then((d) => (dataset.value = d)).catch(() => {})
+  }
+}
+
+async function runSearch(force = false) {
+  if (busy.value) return
+  errorMsg.value = ''
+  notice.value = ''
+  showSuggest.value = false
+  busy.value = true
+  progress.value = { done: 0, total: 0, message: '正在建立会话…' }
+  result.value = null
+
+  unsubscribe?.()
+  unsubscribe = null
+
+  try {
+    const { task_id } = await createReach({
+      origin: origin.value.trim(),
+      max_minutes: maxMinutes.value,
+      date: dateStr.value || null,
+      train_types: types.value,
+      force_refresh: force,
+    })
+    unsubscribe = subscribeTask(task_id, handleEvent, (err) => {
+      busy.value = false
+      errorMsg.value = err.message
+    })
+  } catch (e: any) {
+    busy.value = false
+    errorMsg.value = e?.message || '查询失败'
+  }
+}
+
+function openCard(place: string) {
+  activePlace.value = place
+  drawerPlace.value = place
+}
+
+function closeDrawer() {
+  drawerPlace.value = null
+  activePlace.value = null
+}
+
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') closeDrawer()
+}
+
+onMounted(() => {
+  fetchStats().then((d) => (dataset.value = d)).catch(() => {})
+  window.addEventListener('keydown', onKey)
+
+  // 支持 ?q=深圳&h=3&auto=1 这类深链，方便分享具体一次查询
+  const params = new URLSearchParams(location.search)
+  if (params.get('q')) origin.value = params.get('q')!
+  if (params.get('h')) hours.value = Number(params.get('h')) || 3
+  if (params.get('d')) dateStr.value = params.get('d')!
+  if (params.get('auto') === '1') setTimeout(() => runSearch(false), 300)
+})
+
+onBeforeUnmount(() => {
+  unsubscribe?.()
+  window.removeEventListener('keydown', onKey)
+})
+</script>
+
+<template>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1>高铁旅人</h1>
+        <span class="latin">The Passenger</span>
+        <span class="tag">以车程丈量周末，而不是公里</span>
+      </div>
+      <div class="meta-pill">
+        <span class="dot"></span>
+        <span>车站 {{ dataset.stations }} · 城市 {{ dataset.cities }}</span>
+        <span style="color: var(--line-strong)">|</span>
+        <span>离线缓存 {{ dataset.od_cache_entries }} 条</span>
+      </div>
+    </header>
+
+    <div class="main">
+      <aside class="sidebar">
+        <div>
+          <div class="field-label">出发地</div>
+          <div class="city-input">
+            <input
+              v-model="origin"
+              placeholder="城市名，如 深圳"
+              @input="onOriginInput"
+              @focus="showSuggest = suggestions.length > 0"
+              @keyup.enter="runSearch()"
+            />
+            <div v-if="showSuggest" class="suggest">
+              <div
+                v-for="c in suggestions"
+                :key="c.name"
+                class="suggest-item"
+                @mousedown.prevent="pickCity(c.name)"
+              >
+                <span>{{ c.name }}</span>
+                <span class="sub">{{ c.province }} · {{ c.station_count }} 站</span>
+              </div>
+            </div>
+          </div>
+          <div class="quick-cities">
+            <button
+              v-for="c in QUICK"
+              :key="c"
+              class="chip"
+              :class="{ on: origin === c }"
+              @click="pickCity(c)"
+            >
+              {{ c }}
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <div class="field-label">直达时长上限</div>
+          <div class="time-big">
+            <span class="num">{{ hours }}</span>
+            <span class="unit">小时以内</span>
+          </div>
+          <input
+            v-model.number="hours"
+            type="range"
+            min="1"
+            max="6"
+            step="0.5"
+            :style="{ background: sliderBg }"
+          />
+          <div class="time-hint">
+            按「最短直达历时」判定，不是直线距离。{{ hours }} 小时以内 ≈
+            {{ Math.round(hours * 210 * 1.3) }} 公里半径参与筛选。
+          </div>
+        </div>
+
+        <div>
+          <div class="field-label">出发日期</div>
+          <input
+            v-model="dateStr"
+            type="date"
+            style="
+              width: 100%;
+              padding: 8px 10px;
+              border: 1px solid var(--line-strong);
+              border-radius: 9px;
+              background: var(--paper-2);
+              color: var(--ink);
+              font-size: 13px;
+            "
+          />
+          <div class="quick-cities" style="margin-top: 10px">
+            <button
+              v-for="t in TYPE_OPTIONS"
+              :key="t.key"
+              class="chip"
+              :class="{ on: types.includes(t.key) }"
+              @click="toggleType(t.key)"
+            >
+              {{ t.label }}
+            </button>
+          </div>
+        </div>
+
+        <button class="primary-btn" :disabled="busy" @click="runSearch(false)">
+          {{ busy ? '正在沿途打听…' : '看看能去哪儿' }}
+        </button>
+
+        <div v-if="busy" class="progress-box">
+          <div style="display: flex; justify-content: space-between">
+            <span>{{ progress.message || '查询中' }}</span>
+            <span>{{ progressPct }}%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" :style="{ width: progressPct + '%' }"></div>
+          </div>
+          <div style="color: var(--muted)">首次查询需要逐站核对时刻表，之后会走本地缓存。</div>
+        </div>
+
+        <div v-if="errorMsg" class="notice">{{ errorMsg }}</div>
+        <div v-else-if="notice" class="notice">{{ notice }}</div>
+
+        <div v-if="result" class="stat-grid">
+          <div class="stat">
+            <div class="v">{{ result.stats.station_count }}</div>
+            <div class="k">可达车站</div>
+          </div>
+          <div class="stat">
+            <div class="v">{{ result.stats.county_count }}</div>
+            <div class="k">县 / 区</div>
+          </div>
+          <div class="stat">
+            <div class="v">{{ result.query.origin_stations.length }}</div>
+            <div class="k">出发站</div>
+          </div>
+        </div>
+
+        <div v-if="result" style="font-size: 11px; color: var(--muted); line-height: 1.8">
+          <div>出发站：{{ result.query.origin_stations.join('、') }}</div>
+          <div>数据抓取于 {{ result.query.fetched_at.replace('T', ' ') }}</div>
+          <div style="margin-top: 6px">
+            <a href="#" style="color: var(--teal)" @click.prevent="runSearch(true)">重新查询</a>
+          </div>
+        </div>
+      </aside>
+
+      <section class="stage">
+        <MapPanel
+          :points="result?.points || []"
+          :origin="originPoint"
+          :max-minutes="maxMinutes"
+          :active-place="activePlace"
+          @select="openCard"
+        />
+
+        <div class="results">
+          <div class="results-head">
+            <div class="results-title">
+              可以去的县市
+              <span class="count" v-if="result">
+                共 {{ flatCards.length }} 处 · 按
+                {{ sortBy === 'time' ? '车程' : sortBy === 'price' ? '票价' : '车次' }}排列
+              </span>
+            </div>
+            <div class="sort-tabs" v-if="result">
+              <button :class="{ on: sortBy === 'time' }" @click="sortBy = 'time'">车程</button>
+              <button :class="{ on: sortBy === 'price' }" @click="sortBy = 'price'">票价</button>
+              <button :class="{ on: sortBy === 'trains' }" @click="sortBy = 'trains'">车次</button>
+            </div>
+          </div>
+
+          <div v-if="!result && !busy" class="empty-state">
+            <div class="big">周末只有两天，但县城有很多个</div>
+            <div>选个出发地，再选一个能接受的车程，地图会告诉你半径内的县市。</div>
+            <div style="margin-top: 10px; font-size: 12px">
+              试试 <span class="kbd">深圳</span> + <span class="kbd">3 小时</span>
+            </div>
+          </div>
+
+          <div v-if="result && !flatCards.length" class="empty-state">
+            <div class="big">这个时长内没有直达车</div>
+            <div>把滑块往右拉一点，或者换一个出发城市。</div>
+          </div>
+
+          <div v-for="g in groupedCards" :key="g.province" class="province-block">
+            <div class="province-name">{{ g.province }}</div>
+            <div class="cards">
+              <div
+                v-for="c in g.cards"
+                :key="c.county"
+                class="card"
+                :class="{ active: activePlace === c.county }"
+                @click="openCard(c.county)"
+              >
+                <div class="place">
+                  {{ c.county }}
+                  <span v-if="c.discount" class="badge">{{ (c.discount * 10).toFixed(1) }} 折</span>
+                </div>
+                <div class="sub">
+                  {{ c.city }} · {{ c.stationCount }} 站
+                  <span v-if="c.county !== c.city">/ {{ c.county }}</span>
+                </div>
+                <div class="metrics">
+                  <div class="time">{{ fmtMinutes(c.minutes) }}</div>
+                  <div class="price" v-if="c.price">¥<b>{{ c.price }}</b> 起</div>
+                </div>
+                <div class="tag-row">
+                  <span v-for="s in c.stations.slice(0, 3)" :key="s.code" class="mini-tag">
+                    {{ s.station }} · {{ s.train_count }} 趟
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="result && flatCards.length" style="margin: 26px 0 8px; font-size: 11px; color: var(--muted); line-height: 1.9">
+            数据来自 12306 公开查询，仅供出行参考，实时余票与票价请以 12306 官方为准。<br />
+            本站不提供任何购票、代购能力。
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div v-if="drawerCard" class="drawer-mask" @click.self="closeDrawer">
+      <div class="drawer">
+        <div style="display: flex; justify-content: space-between; align-items: start">
+          <div>
+            <h3>{{ drawerCard.county }}</h3>
+            <div class="where">
+              {{ drawerCard.province }} · {{ drawerCard.city }} · 最快
+              {{ fmtMinutes(drawerCard.minutes) }}
+            </div>
+          </div>
+          <button class="ghost-btn" style="padding: 4px 9px; font-size: 12px" @click="closeDrawer">
+            关闭
+          </button>
+        </div>
+
+        <div v-for="st in drawerCard.stations" :key="st.code" style="margin-bottom: 18px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <div style="font-family: var(--serif); font-size: 15px">
+              {{ st.station }}站
+              <span style="font-size: 11px; color: var(--muted); font-family: var(--sans)">
+                距出发地 {{ st.distance }} km · {{ st.train_count }} 趟直达
+              </span>
+            </div>
+            <div style="font-size: 11px; color: var(--muted)">{{ st.precision === 'county' ? '站址在区县中心' : '按城市中心估算' }}</div>
+          </div>
+
+          <div class="train-row" v-for="t in st.trains" :key="t.code + t.dep">
+            <div class="train-code">{{ t.code }}</div>
+            <div class="train-times">
+              {{ t.dep }} → {{ t.arr }}
+              <span class="dur">{{ fmtMinutes(t.minutes) }}</span>
+            </div>
+            <div class="train-price">
+              <div v-if="t.price">¥<b>{{ t.price }}</b></div>
+              <div v-else style="color: var(--muted)">—</div>
+            </div>
+          </div>
+        </div>
+
+        <div style="font-size: 11px; color: var(--muted); line-height: 1.8; margin-top: 14px">
+          仅列出售票中最快的若干趟直达车次，含 G/D/C。余票随时间变化，请以 12306 为准。
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

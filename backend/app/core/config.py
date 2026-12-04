@@ -1,0 +1,82 @@
+"""集中配置：全部来自环境变量，启动时校验，缺失/非法直接 fail-fast。"""
+
+from __future__ import annotations
+
+import os
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def app_root() -> Path:
+    """打包成 exe 后资源根目录是 _MEIPASS，开发态是 backend/。"""
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    return Path(__file__).resolve().parents[2]
+
+
+def user_data_dir() -> Path:
+    """可写的用户数据目录（SQLite、缓存、日志）。"""
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    path = Path(base) / "ThePassenger"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="TP_", env_file=".env", extra="ignore")
+
+    # 服务
+    host: str = "127.0.0.1"
+    port: int = 0  # 0 = 自动挑选空闲端口
+    log_level: str = "INFO"
+
+    # 抓取节流（核心安全参数，宁慢勿封）
+    rate_per_sec: float = Field(default=0.8, ge=0.1, le=10.0)
+    max_concurrency: int = Field(default=2, ge=1, le=8)
+    request_timeout: float = Field(default=18.0, ge=5.0, le=60.0)
+    max_retries: int = Field(default=3, ge=0, le=6)
+    cooldown_seconds: int = Field(default=1800, ge=60)
+    # 占空比：每 burst_size 次请求主动休息 pause_seconds 秒
+    burst_size: int = Field(default=25, ge=5, le=500)
+    pause_seconds: int = Field(default=25, ge=0, le=300)
+    # 命中拦截后先长睡重试，连续 block_retries 次才熔断
+    block_retries: int = Field(default=1, ge=0, le=3)
+    block_cooldown_seconds: int = Field(default=30, ge=10, le=900)
+
+    # 查询
+    max_candidates: int = Field(default=600, ge=20, le=2000)
+    distance_factor: float = Field(default=1.3, ge=1.0, le=2.0)
+    avg_speed_kmh: float = Field(default=210.0, ge=120.0, le=400.0)
+    cache_ttl_minutes: int = Field(default=120, ge=5, le=1440)
+    max_minutes_limit: int = Field(default=360, ge=60, le=720)
+
+    # 路径
+    data_dir: Path = Field(default_factory=lambda: app_root() / "data")
+    db_path: Path = Field(default_factory=lambda: user_data_dir() / "passenger.db")
+
+    @field_validator("log_level")
+    @classmethod
+    def _upper(cls, v: str) -> str:
+        v = v.upper()
+        if v not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
+            raise ValueError("log_level 必须是 DEBUG/INFO/WARNING/ERROR")
+        return v
+
+    @field_validator("data_dir")
+    @classmethod
+    def _data_dir_exists(cls, v: Path) -> Path:
+        if not (v / "stations.csv").exists():
+            raise ValueError(
+                f"缺少车站数据集：{v / 'stations.csv'}。"
+                "请先运行 backend/scripts/build_station_dataset.py"
+            )
+        return v
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

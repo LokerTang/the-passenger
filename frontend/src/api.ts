@@ -1,0 +1,158 @@
+/** 与本地后端通信的极薄封装：同源部署，无 CORS、无硬编码域名。 */
+
+export interface CityHit {
+  name: string
+  province: string
+  lng: number
+  lat: number
+  station_count: number
+  stations: { name: string; code: string; county: string }[]
+}
+
+export interface TrainItem {
+  code: string
+  dep: string
+  arr: string
+  minutes: number
+  price: number | null
+  seats: Record<string, { price: number | null; discount: number | null; left?: string }>
+}
+
+export interface StationItem {
+  station: string
+  code: string
+  city: string
+  county: string
+  province: string
+  lng: number
+  lat: number
+  minutes: number
+  distance: number
+  price: number | null
+  discount: number | null
+  train_count: number
+  trains: TrainItem[]
+}
+
+export interface CountyNode {
+  county: string
+  minutes: number
+  price: number | null
+  stations: StationItem[]
+}
+
+export interface CityNode {
+  city: string
+  minutes: number
+  station_count: number
+  counties: CountyNode[]
+}
+
+export interface ProvinceNode {
+  province: string
+  cities: CityNode[]
+}
+
+export interface ReachResult {
+  query: {
+    origin: string
+    origin_center?: [number, number]
+    origin_stations: string[]
+    max_minutes: number
+    date: string
+    train_types: string[]
+    fetched_at: string
+  }
+  stats: Record<string, number | boolean>
+  groups: ProvinceNode[]
+  points: {
+    name: string
+    place: string
+    city: string
+    province: string
+    lng: number
+    lat: number
+    minutes: number
+    price: number | null
+    trains: number
+  }[]
+}
+
+export interface ProgressEvent {
+  phase: string
+  done?: number
+  total?: number
+  found?: number
+  message?: string
+  result?: ReachResult | null
+  error?: { code: string; message: string } | null
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const resp = await fetch(url, {
+    headers: { 'Content-Type': 'application/json' },
+    ...init,
+  })
+  const text = await resp.text()
+  let body: any = null
+  try {
+    body = text ? JSON.parse(text) : null
+  } catch {
+    throw new Error('服务返回了非 JSON 内容')
+  }
+  if (!resp.ok) {
+    const msg = body?.error?.message || `请求失败（${resp.status}）`
+    throw new Error(msg)
+  }
+  return body as T
+}
+
+export function searchCities(q: string) {
+  return request<{ items: CityHit[] }>(`/api/cities/search?q=${encodeURIComponent(q)}&limit=8`)
+}
+
+export function createReach(payload: {
+  origin: string
+  max_minutes: number
+  date: string | null
+  train_types: string[]
+  force_refresh?: boolean
+}) {
+  return request<{ task_id: string; status: string }>('/api/reach', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function subscribeTask(
+  taskId: string,
+  onEvent: (evt: ProgressEvent) => void,
+  onError: (err: Error) => void,
+): () => void {
+  const es = new EventSource(`/api/reach/${taskId}/stream`)
+  let closed = false
+
+  es.onmessage = (e) => {
+    let evt: ProgressEvent
+    try {
+      evt = JSON.parse(e.data)
+    } catch {
+      return
+    }
+    onEvent(evt)
+    if (evt.phase === 'done' || evt.phase === 'failed') {
+      closed = true
+      es.close()
+    }
+  }
+  es.onerror = () => {
+    if (closed) return
+    es.close()
+    onError(new Error('与本地服务的连接中断'))
+  }
+  return () => es.close()
+}
+
+export function fetchStats() {
+  return request<{ stations: number; cities: number; od_cache_entries: number }>('/api/stats')
+}
