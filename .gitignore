@@ -9,6 +9,8 @@ venv/
 # 前端
 node_modules/
 frontend/dist/
+build2/
+release/
 .vite/
 
 # 打包产物

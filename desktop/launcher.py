@@ -3,24 +3,44 @@
 为什么这样做而不是把后端塞进 UI 线程：
   * 抓取与聚合都是长任务，UI 线程一旦阻塞就是"假死"
   * 前后端分离后，将来做移动端 / Web 版可以直接复用同一套 API
+
+Windows 打包成无控制台程序后，双击启动时 sys.stdout / sys.stderr 都是 None。
+任何往标准输出写日志的库都会当场崩（uvicorn 的默认 logging 配置就会），
+所以这里第一件事是把标准流兜住，第二件事是让 uvicorn 别自己配日志。
 """
 
 from __future__ import annotations
 
-import logging
 import socket
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-
 APP_TITLE = "高铁旅人 · The Passenger"
 
-logging.basicConfig(level=logging.INFO, format="%(message)s")
-log = logging.getLogger("launcher")
+
+def _bootstrap() -> None:
+    backend = Path(__file__).resolve().parents[1] / "backend"
+    if str(backend) not in sys.path:
+        sys.path.insert(0, str(backend))
+
+    from app.core.logging import ensure_console_streams, setup_logging
+
+    ensure_console_streams()  # 必须在任何日志输出之前
+    setup_logging("INFO")
+
+
+def _fatal(message: str) -> None:
+    """窗口程序崩溃时用户什么都看不到，至少要弹个框。"""
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(0, message, f"{APP_TITLE} · 启动失败", 0x10)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def free_port() -> int:
@@ -41,20 +61,25 @@ def wait_ready(port: int, timeout: float = 40.0) -> bool:
 
 
 def main() -> int:
+    import logging
+
     from app.main import app
     import uvicorn
 
+    log = logging.getLogger("launcher")
+
     port = free_port()
-    if "--serve" in sys.argv:
-        if "--port" in sys.argv:
-            try:
-                port = int(sys.argv[sys.argv.index("--port") + 1])
-            except (ValueError, IndexError):
-                pass
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", access_log=False)
+    if "--serve" in sys.argv and "--port" in sys.argv:
+        try:
+            port = int(sys.argv[sys.argv.index("--port") + 1])
+        except (ValueError, IndexError):
+            pass
+
+    # log_config=None：日志交给 app.core.logging 统一处理，
+    # 避免 uvicorn 走自己的 dictConfig（它会去碰 sys.stdout.isatty()）
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None, access_log=False)
     server = uvicorn.Server(config)
 
-    # 冒烟测试用：只起服务不开窗口
     if "--serve" in sys.argv:
         log.info("以纯服务模式启动：http://127.0.0.1:%d/", port)
         server.run()
@@ -66,13 +91,14 @@ def main() -> int:
     url = f"http://127.0.0.1:{port}/"
     if not wait_ready(port):
         log.error("本地服务启动失败")
+        _fatal("本地服务启动失败，请查看 %LOCALAPPDATA%\\ThePassenger\\console.log")
         return 1
     log.info("本地服务已就绪：%s", url)
 
     try:
         import webview
 
-        window = webview.create_window(
+        webview.create_window(
             APP_TITLE,
             url,
             width=1360,
@@ -82,7 +108,6 @@ def main() -> int:
             text_select=True,
         )
         webview.start()
-        _ = window
     except Exception as exc:  # noqa: BLE001
         log.warning("原生窗口不可用（%s），改用默认浏览器打开", exc)
         webbrowser.open(url)
@@ -98,4 +123,21 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        _bootstrap()
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except BaseException:  # noqa: BLE001
+        detail = traceback.format_exc()
+        try:
+            import logging
+
+            logging.getLogger("launcher").error("启动异常:\n%s", detail)
+        except Exception:  # noqa: BLE001
+            pass
+        _fatal(
+            "程序启动失败。\n\n详细信息已写入：\n%LOCALAPPDATA%\\ThePassenger\\console.log\n\n"
+            + detail.strip().splitlines()[-1][:200]
+        )
+        sys.exit(1)

@@ -176,17 +176,40 @@ class CacheRepo:
         return target
 
     def import_snapshot(self, source: Path) -> int:
-        """把随包快照并入本地库；已存在的 OD 以本地较新的为准。"""
+        """把随包快照并入本地库；已存在的 OD 保留本地版本。
+
+        坑：SQLite 不允许在事务里 ATTACH，所以这里临时关掉隐式事务，
+        否则会报 `database snap is locked`（而这个错误又很容易被上层吞掉，
+        表现就是"程序能开，但离线数据一条都没进来"）。
+        """
         if not source.exists():
             return 0
-        with self._lock, self._conn:
-            self._conn.execute("ATTACH DATABASE ? AS snap", (str(source),))
-            cur = self._conn.execute(
-                "INSERT OR IGNORE INTO od_cache SELECT from_code,to_code,travel_date,payload,fetched_at "
-                "FROM snap.od_cache"
-            )
-            moved = cur.rowcount or 0
-            self._conn.execute("DETACH DATABASE snap")
+
+        stamp = f"{source.stat().st_mtime:.0f}-{source.stat().st_size}"
+        if self.get_meta("snapshot_stamp") == stamp:
+            return 0  # 这份快照已经导入过
+
+        with self._lock:
+            previous = self._conn.isolation_level
+            self._conn.isolation_level = None  # 自动提交，ATTACH 才能执行
+            try:
+                self._conn.execute("ATTACH DATABASE ? AS snap", (str(source),))
+                try:
+                    cur = self._conn.execute(
+                        "INSERT OR IGNORE INTO od_cache "
+                        "SELECT from_code,to_code,travel_date,payload,fetched_at FROM snap.od_cache"
+                    )
+                    moved = cur.rowcount or 0
+                    self._conn.execute(
+                        "INSERT OR IGNORE INTO reach_cache SELECT cache_key,result_json,created_at "
+                        "FROM snap.reach_cache"
+                    )
+                finally:
+                    self._conn.execute("DETACH DATABASE snap")
+            finally:
+                self._conn.isolation_level = previous
+
+        self.set_meta("snapshot_stamp", stamp)
         return moved
 
     def purge_expired(self, keep_days: int = 14) -> int:
