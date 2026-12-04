@@ -149,6 +149,12 @@ class CacheRepo:
             rows = self._conn.execute("SELECT code FROM station_hsr WHERE has_hsr=0").fetchall()
         return {r["code"] for r in rows}
 
+    def known_hsr(self) -> set[str]:
+        """已经确认有 G/D/C 停靠的车站 —— 用来挑每座城市的代表站。"""
+        with self._lock:
+            rows = self._conn.execute("SELECT code FROM station_hsr WHERE has_hsr=1").fetchall()
+        return {r["code"] for r in rows}
+
     def get_probe(self, code: str, travel_date: str) -> bool | None:
         with self._lock:
             row = self._conn.execute(

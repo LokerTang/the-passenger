@@ -68,6 +68,7 @@ exe = EXE(
     upx=False,
     console=False,
     disable_windowed_traceback=False,
+    icon=str(SPECDIR / "icon.ico"),
 )
 
 coll = COLLECT(

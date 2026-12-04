@@ -167,11 +167,16 @@ class ReachService:
         return confirmed
 
     def _build_pairs(self, city: City, origins: list[Station], max_minutes: int) -> list[tuple[Station, Station, float]]:
-        """按「目的地城市」构造待查线路。
+        """按「目的地城市」构造待查线路：一城一站。
 
-        12306 的余票接口会把车站扩展成整座城市：查「深圳北→东莞东」，
-        返回的其实是深圳全城 ↔ 东莞全城的车次。所以同一座城市只查一次就够，
-        省下的是成倍的请求量 —— 这正是我们最稀缺的资源。
+        两个事实决定了这个设计：
+          1. 12306 会把车站扩展成整座城市，查「深圳北→东莞东」返回的是
+             深圳全城 ↔ 东莞全城的车次，所以一城一查就够；
+          2. 但代表站必须是真有高铁的站 —— 拿「佛山站」（普速）去查，整座城市
+             的高铁都会被漏掉。
+
+        所以代表站的优先级是：**已确认真有 G/D/C 停靠** > 站名像枢纽 > 距离最近。
+        第一优先用的是我们自己攒下来的 station_hsr，比靠站名猜准得多。
         """
         cands = self.repo.candidates(
             city,
@@ -181,13 +186,13 @@ class ReachService:
             self.settings.max_candidates,
         )
         non_hsr = self.cache.known_non_hsr()
-        # 只在"整座城市都没有高铁"时才剪掉这座城市。
-        # 如果按单站剪，代表站会因为剪枝而漂移，导致下一次运行又换一批站重新抓 ——
-        # 实测这会凭空多出 50% 的重复请求。
+        confirmed_hsr = self.cache.known_hsr()
+
         by_city: dict[str, list[tuple[Station, float]]] = defaultdict(list)
         for station, dist in cands:
             by_city[station.city_norm].append((station, dist))
 
+        # 整座城市都确认没高铁，才剪掉
         skipped = 0
         for name in list(by_city):
             if all(st.code in non_hsr for st, _ in by_city[name]):
@@ -204,8 +209,16 @@ class ReachService:
 
         chosen: list[tuple[Station, float]] = []
         for _, lst in by_city.items():
-            lst.sort(key=lambda x: (hub_rank(x[0]), x[1]))
-            chosen.extend(lst[:2])
+            # 已知无高铁的站不再当代表，但城市本身保留（下一轮会换下一个站去试）
+            usable = [x for x in lst if x[0].code not in non_hsr] or lst
+            usable.sort(
+                key=lambda x: (
+                    0 if x[0].code in confirmed_hsr else 1,
+                    hub_rank(x[0]),
+                    x[1],
+                )
+            )
+            chosen.append(usable[0])
         chosen.sort(key=lambda x: x[1])
 
         pairs: list[tuple[Station, Station, float]] = []

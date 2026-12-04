@@ -41,7 +41,7 @@ def test_budget_zero_means_unlimited():
 
 
 def test_build_pairs_are_city_deduped(tmp_path: Path):
-    """同一座城市最多两个代表站，否则请求量会成倍膨胀。"""
+    """一座城市只查一个代表站：12306 会自动扩展到整座城市。"""
     from app.services.reach_service import ReachService
 
     settings = _settings()
@@ -59,8 +59,33 @@ def test_build_pairs_are_city_deduped(tmp_path: Path):
     for _, dest, _ in pairs:
         per_city[dest.city_norm] = per_city.get(dest.city_norm, 0) + 1
     assert per_city, "应至少构造出一条线路"
-    assert max(per_city.values()) <= 2, f"单城超过 2 个代表站：{per_city}"
+    assert max(per_city.values()) == 1, f"单城不应超过 1 个代表站：{per_city}"
     assert len(pairs) < 400
+
+    cache.close()
+
+
+def test_representative_prefers_confirmed_hsr(tmp_path: Path):
+    """已确认真有高铁的站，应该排在只看名字猜的枢纽站前面。"""
+    from app.services.reach_service import ReachService
+
+    settings = _settings()
+    repo = get_station_repo(settings.data_dir)
+    cache = CacheRepo(tmp_path / "h.db")
+    service = ReachService(settings, repo, cache, TwelveClient(settings))
+
+    city = repo.resolve_city("佛山")
+    origin = repo.get("IOQ")
+    pairs = service._build_pairs(city, [origin], 180)
+    assert pairs, "佛山应在 3 小时范围内"
+
+    plain = service._build_pairs(city, [origin], 180)
+    # 把当前选中的站标记为已确认无高铁，下一轮应换一个站
+    picked = plain[0][1].code
+    cache.mark_hsr([picked], False)
+    again = service._build_pairs(city, [origin], 180)
+    assert again, "换站后仍应有候选"
+    assert again[0][1].code != picked, "已知无高铁的站不应再被选为代表"
 
     cache.close()
 
