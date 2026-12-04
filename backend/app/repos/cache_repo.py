@@ -123,6 +123,16 @@ class CacheRepo:
             )
 
     # ---------------------------------------------------------------- #
+    def get_meta(self, key: str, default: str = "") -> str:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?,?)", (key, value))
+
+    # ---------------------------------------------------------------- #
     def mark_hsr(self, codes: list[str], has_hsr: bool) -> None:
         """记录"某站是否有高铁/动车停靠"，作为后续候选筛除的依据。"""
         if not codes:

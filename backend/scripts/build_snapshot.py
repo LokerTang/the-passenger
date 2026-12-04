@@ -67,6 +67,21 @@ async def run(args) -> int:
     cities = [c.strip() for c in args.cities.replace("，", ",").split(",") if c.strip()]
     minutes = round(args.hours * 60)
     budget_text = args.budget if args.budget else "不限"
+
+    # 冷却闸：上一轮刚跑完就接着跑，几乎是必被拦的（实测隔 6 分钟就 302 了）
+    last = cache.get_meta("last_build_finished_at")
+    if last and not args.force:
+        idle = time.time() - float(last)
+        if idle < args.min_interval * 60:
+            remain = int((args.min_interval * 60 - idle) / 60) + 1
+            print(
+                f"上一轮结束才 {idle / 60:.0f} 分钟，建议再等约 {remain} 分钟。"
+                f"确实要现在跑请加 --force",
+                flush=True,
+            )
+            cache.close()
+            return 3
+
     print(f"开始：{len(cities)} 个城市 × {minutes} 分钟，速率 {args.rate}/s，本轮预算 {budget_text}", flush=True)
 
     stopped = False
@@ -93,8 +108,10 @@ async def run(args) -> int:
     finally:
         target = settings.data_dir / "snapshot.db"
         cache.export_snapshot(target)
+        cache.set_meta("last_build_finished_at", str(time.time()))
         print(f"\n快照已导出：{target}（{target.stat().st_size / 1024 / 1024:.1f} MB）")
         print(f"本次共发出 {client.sent} 次请求；库里累计 {cache.od_count()} 条 OD 记录")
+        print(f"建议 {args.min_interval} 分钟后再跑下一轮，否则很容易触发拦截")
         await client.close()
         cache.close()
 
@@ -108,6 +125,8 @@ def main() -> None:
     ap.add_argument("--rate", type=float, default=0.22, help="每秒请求数，宁小勿大")
     ap.add_argument("--limit", type=int, default=600, help="候选站上限")
     ap.add_argument("--budget", type=int, default=130, help="本轮最多请求数，0 为不限")
+    ap.add_argument("--min-interval", type=int, default=25, help="两轮之间至少间隔多少分钟")
+    ap.add_argument("--force", action="store_true", help="忽略冷却闸，立刻开跑（不推荐）")
     args = ap.parse_args()
 
     setup_logging("WARNING")
