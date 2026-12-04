@@ -28,6 +28,8 @@ Emit = Callable[[dict], Awaitable[None]]
 
 # 用于探测"这个站有没有高铁"的远端枢纽：北京西、上海虹桥、广州南
 PROBE_HUBS = ("BXP", "AOH", "IZQ")
+# 代表站挑选规则版本：改规则就升这里，让旧的记忆作废
+REP_RULE_VERSION = "hub-first-v3"
 ORIGIN_STATION_LIMIT = 1
 PROBE_STATION_LIMIT = 4
 MAX_TRAINS_PER_STATION = 6
@@ -73,7 +75,7 @@ class ReachService:
 
         city = self.repo.resolve_city(origin)
         # 聚合口径一改就必须升版本号，否则用户会继续命中旧口径的缓存结果
-        cache_key = f"v3|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
+        cache_key = f"v4|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
 
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
@@ -137,14 +139,14 @@ class ReachService:
         blocked = False
 
         for st in ranked:
-            cached = self.cache.get_probe(st.code, travel_date)
+            cached = self.cache.get_probe(st.code, travel_date, self.settings.cache_reuse_days)
             if cached is None:
                 cached = False
                 for hub in PROBE_HUBS:
                     if hub == st.code:
                         continue
                     try:
-                        raw = await self._get_od(st.code, hub, travel_date)
+                        raw, _, _ = await self._get_od(st.code, hub, travel_date)
                     except (UpstreamBlocked, BudgetExhausted):
                         # 探测阶段就被限流/超预算：不再硬试，直接用现有排名继续（可能返回部分结果）
                         blocked = True
@@ -208,17 +210,52 @@ class ReachService:
             return 4 if st.name == st.city_norm else 9
 
         chosen: list[tuple[Station, float]] = []
-        for _, lst in by_city.items():
-            # 已知无高铁的站不再当代表，但城市本身保留（下一轮会换下一个站去试）
+        # 挑选规则一改，之前记住的代表站就不能再用了（否则会沿用错的那批）
+        if self.cache.get_meta("rep_rule") != REP_RULE_VERSION:
+            self.cache.clear_reps()
+            # "无高铁"标记曾经被时长过滤误伤，一并清洗后重新学习
+            cleaned = self.cache.clear_non_hsr()
+            if cleaned:
+                log.info("清理 %d 条历史误判的「无高铁」标记", cleaned)
+            self.cache.set_meta("rep_rule", REP_RULE_VERSION)
+
+        remembered = self.cache.get_reps()
+        to_persist: dict[str, str] = {}
+
+        for name, lst in by_city.items():
+            # 已经定过代表站的城市，只要那个站还在库里就继续用 —— 保持缓存键稳定。
+            # 注意不能只在"本轮候选里"找：候选会按距离截断，站名掉出候选就换站，
+            # 缓存键跟着变，前面抓的全白费。
+            picked_code = remembered.get(name)
+            if picked_code and picked_code not in non_hsr:
+                kept = [x for x in lst if x[0].code == picked_code]
+                if kept:
+                    chosen.append(kept[0])
+                    continue
+                st = self.repo.get(picked_code)
+                if st is not None:
+                    chosen.append(
+                        (st, round(haversine_km(city.lng, city.lat, st.lng, st.lat), 1))
+                    )
+                    continue
+
             usable = [x for x in lst if x[0].code not in non_hsr] or lst
             usable.sort(
                 key=lambda x: (
-                    0 if x[0].code in confirmed_hsr else 1,
+                    # 先看像不像枢纽：站名等于城市名或"城市+方位"的，通常是主站。
+                    # 「已知有高铁」只用来做微调 —— 它会被城市扩展污染，
+                    # 任何在结果里出现过的小站都会被记成"有高铁"，
+                    # 让它优先会把代表站选成"双洋""大王滩"这种村级站。
                     hub_rank(x[0]),
+                    0 if x[0].code in confirmed_hsr else 1,
                     x[1],
                 )
             )
             chosen.append(usable[0])
+            to_persist[name] = usable[0][0].code
+
+        if to_persist:
+            self.cache.set_reps(to_persist)
         chosen.sort(key=lambda x: x[1])
 
         pairs: list[tuple[Station, Station, float]] = []
@@ -231,14 +268,30 @@ class ReachService:
         return pairs
 
     # ---------------------------------------------------------------- #
-    async def _get_od(self, from_code: str, to_code: str, travel_date: str) -> list[str]:
-        cached = self.cache.get_od(from_code, to_code, travel_date)
-        # 时刻表当天有效：同日缓存直接复用
-        if cached and time.time() - cached[1] < 12 * 3600:
-            return cached[0]
+    async def _get_od(
+        self, from_code: str, to_code: str, travel_date: str
+    ) -> tuple[list[str], str | None, bool]:
+        """取一对 OD 的时刻数据。
+
+        返回 (原始响应, 参考日期, 是否走了缓存)。
+        参考日期为 None 表示就是当天；否则说明借用了最近几天的时刻表。
+
+        跨日复用的理由：时刻表一周都不会变，变的只是余票和折扣，
+        而本产品判断的是"能不能到、要多久"。严格按日期取缓存的话，
+        用户第二天打开就会全部失效、触发整城重抓 —— 又慢又必定撞风控。
+        """
+        exact = self.cache.get_od(from_code, to_code, travel_date)
+        if exact:
+            return exact[0], None, True
+
+        nearby = self.cache.get_od_nearby(from_code, to_code, travel_date, self.settings.cache_reuse_days)
+        if nearby:
+            payload, source_date = nearby
+            return payload, source_date, True
+
         raw = await self.client.fetch_od(from_code, to_code, travel_date)
         self.cache.put_od(from_code, to_code, travel_date, raw)
-        return raw
+        return raw, None, False
 
     async def _fetch_all(
         self,
@@ -254,12 +307,15 @@ class ReachService:
         stats = {
             "queried": 0,
             "cache_hits": 0,
+            "stale_hits": 0,
             "errors": 0,
             "empty": 0,
             "foreign": 0,
             "blocked": False,
             "budget_exhausted": False,
         }
+        stale_dates: dict[str, int] = {}
+        hsr_dest: set[str] = set()
         failed: set[str] = set()
         # 服务端会按城市扩展，返回的到达站可能超出粗筛半径，这里再按距离兜一次
         radius_km = (max_minutes / 60.0) * self.settings.avg_speed_kmh * self.settings.distance_factor * 1.15
@@ -277,9 +333,8 @@ class ReachService:
                     return
                 if stop.is_set():
                     return
-                from_cache = self.cache.get_od(origin.code, dest.code, travel_date) is not None
                 try:
-                    raw = await self._get_od(origin.code, dest.code, travel_date)
+                    raw, source_date, from_cache = await self._get_od(origin.code, dest.code, travel_date)
                 except (UpstreamBlocked, BudgetExhausted) as exc:
                     if isinstance(exc, BudgetExhausted):
                         stats["budget_exhausted"] = True
@@ -293,13 +348,26 @@ class ReachService:
                     stats["errors"] += 1
                     failed.add(dest.code)
                     log.warning("查询失败 %s->%s: %s", origin.code, dest.code, exc)
-                    raw = []
+                    raw, source_date, from_cache = [], None, False
 
                 async with lock:
                     stats["queried"] += 1
                     if from_cache:
                         stats["cache_hits"] += 1
-                    trains = self._filter(parse_result(raw), types, max_minutes)
+                    if source_date:
+                        stats["stale_hits"] += 1
+                        stale_dates[source_date] = stale_dates.get(source_date, 0) + 1
+
+                    parsed = parse_result(raw)
+                    # 先记下"这批数据里哪些站确实有 G/D/C 停靠"——
+                    # 判定有无高铁必须看原始数据，不能看时长过滤之后的结果。
+                    # 否则深圳→龙岩（4 小时）在 3 小时查询里会被判成"无高铁"，
+                    # 代表站一路退化到漳平这种小站。
+                    for t in parsed:
+                        if t.is_hsr:
+                            hsr_dest.add(t.to_code)
+
+                    trains = self._filter(parsed, types, max_minutes)
                     if trains:
                         # 一次查询返回的是"城市对"的车次，必须按每趟车真实的到达站归集
                         for t in trains:
@@ -339,12 +407,15 @@ class ReachService:
         await asyncio.gather(*workers, return_exceptions=True)
 
         # 沉淀"有无高铁"的结论，供下一次搜索剪枝；查询失败的站不参与判定
-        hsr_codes = list(found.keys())
-        if hsr_codes:
-            self.cache.mark_hsr(hsr_codes, True)
-        non_hsr = [d.code for _, d, _ in pairs if d.code not in found and d.code not in failed]
+        if hsr_dest:
+            self.cache.mark_hsr(sorted(hsr_dest), True)
+        non_hsr = [d.code for _, d, _ in pairs if d.code not in hsr_dest and d.code not in failed]
         if non_hsr and not stats["blocked"] and not stats["budget_exhausted"]:
             self.cache.mark_hsr(non_hsr[:2000], False)
+
+        if stale_dates:
+            # 借用的是哪一天的时刻表，如实告诉用户，别让人以为是当天数据
+            stats["reference_date"] = max(stale_dates, key=lambda k: stale_dates[k])
         return found, stats
 
     def _filter(self, trains: list[Train], types: list[str], max_minutes: int) -> list[Train]:
@@ -468,6 +539,8 @@ class ReachService:
                 "date": travel_date,
                 "train_types": types,
                 "fetched_at": datetime.now().isoformat(timespec="seconds"),
+                # 时刻表借用了哪一天的数据（跨日复用），为空表示就是当天的
+                "reference_date": stats.get("reference_date"),
             },
             "stats": {
                 **stats,

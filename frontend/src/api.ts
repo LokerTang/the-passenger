@@ -63,6 +63,7 @@ export interface ReachResult {
     date: string
     train_types: string[]
     fetched_at: string
+    reference_date?: string | null
   }
   stats: Record<string, number | boolean>
   groups: ProvinceNode[]

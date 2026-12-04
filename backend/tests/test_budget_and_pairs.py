@@ -113,7 +113,7 @@ def test_reach_cache_key_bumps_with_schema(tmp_path: Path):
     with pytest.raises(Stop):
         asyncio.run(service.search("深圳", 60, "2026-12-05", ["G"], False, _noop))
 
-    assert captured and captured[0].startswith("v3|"), captured
+    assert captured and captured[0].startswith("v4|"), captured
     cache.close()
 
 

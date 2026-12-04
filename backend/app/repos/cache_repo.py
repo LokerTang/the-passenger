@@ -66,6 +66,11 @@ class CacheRepo:
                     updated_at INTEGER NOT NULL,
                     PRIMARY KEY (code, travel_date)
                 );
+                CREATE TABLE IF NOT EXISTS city_rep (
+                    city       TEXT PRIMARY KEY,
+                    code       TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
                 """
             )
             self._conn.execute(
@@ -95,6 +100,32 @@ class CacheRepo:
                 "VALUES(?,?,?,?,?)",
                 (from_code, to_code, travel_date, json.dumps(payload, ensure_ascii=False), int(time.time())),
             )
+
+    def get_od_nearby(
+        self, from_code: str, to_code: str, travel_date: str, max_days: int
+    ) -> tuple[list[str], str] | None:
+        """取最近若干天内、同一对起终站的数据（跨日复用）。
+
+        为什么要这个：时刻表一周都不会变，变的只是余票和折扣；而本产品判断的是
+        「能不能到、要多久」。如果严格按日期查缓存，用户第二天打开就会全部失效，
+        触发整城重抓 —— 既慢又必定撞风控。
+        """
+        if max_days <= 0:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT travel_date, payload FROM od_cache "
+                "WHERE from_code=? AND to_code=? "
+                "AND ABS(julianday(travel_date) - julianday(?)) <= ? "
+                "ORDER BY ABS(julianday(travel_date) - julianday(?)) ASC, fetched_at DESC LIMIT 1",
+                (from_code, to_code, travel_date, max_days, travel_date),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            return json.loads(row["payload"]), row["travel_date"]
+        except json.JSONDecodeError:
+            return None
 
     def od_count(self) -> int:
         with self._lock:
@@ -155,10 +186,50 @@ class CacheRepo:
             rows = self._conn.execute("SELECT code FROM station_hsr WHERE has_hsr=1").fetchall()
         return {r["code"] for r in rows}
 
-    def get_probe(self, code: str, travel_date: str) -> bool | None:
+    def get_reps(self) -> dict[str, str]:
+        """每座城市已选定的代表站。记住它，避免"学到新高铁站→换站→缓存全丢"的漂移。"""
+        with self._lock:
+            rows = self._conn.execute("SELECT city, code FROM city_rep").fetchall()
+        return {r["city"]: r["code"] for r in rows}
+
+    def set_reps(self, mapping: dict[str, str]) -> None:
+        if not mapping:
+            return
+        now = int(time.time())
+        with self._lock, self._conn:
+            self._conn.executemany(
+                "INSERT OR REPLACE INTO city_rep(city, code, updated_at) VALUES(?,?,?)",
+                [(c, code, now) for c, code in mapping.items()],
+            )
+
+    def forget_rep(self, city: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM city_rep WHERE city=?", (city,))
+
+    def clear_reps(self) -> int:
+        """挑选规则变更后，之前记住的代表站要作废重选。"""
+        with self._lock, self._conn:
+            cur = self._conn.execute("DELETE FROM city_rep")
+            return cur.rowcount or 0
+
+    def clear_non_hsr(self) -> int:
+        """清掉"无高铁"的标记。
+
+        这个标记曾经会被误判写脏：某个站在当前时长阈值内没有车次，就被当成"没有高铁"，
+        于是代表站一路退化到小站。清空后重新学习。
+        """
+        with self._lock, self._conn:
+            cur = self._conn.execute("DELETE FROM station_hsr WHERE has_hsr=0")
+            return cur.rowcount or 0
+
+    def get_probe(self, code: str, travel_date: str, max_days: int = 0) -> bool | None:
+        """探测结果同样跨日复用：一座城市有没有高铁，不会因为日期变了就变。"""
         with self._lock:
             row = self._conn.execute(
-                "SELECT has_hsr FROM probe_cache WHERE code=? AND travel_date=?", (code, travel_date)
+                "SELECT has_hsr FROM probe_cache "
+                "WHERE code=? AND ABS(julianday(travel_date) - julianday(?)) <= ? "
+                "ORDER BY ABS(julianday(travel_date) - julianday(?)) ASC, updated_at DESC LIMIT 1",
+                (code, travel_date, max_days, travel_date),
             ).fetchone()
         return None if not row else bool(row["has_hsr"])
 

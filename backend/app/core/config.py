@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     distance_factor: float = Field(default=1.3, ge=1.0, le=2.0)
     avg_speed_kmh: float = Field(default=210.0, ge=120.0, le=400.0)
     cache_ttl_minutes: int = Field(default=120, ge=5, le=1440)
+    # 时刻表跨日复用窗口：时刻表一周都不变，没必要每天把整城重抓一遍
+    cache_reuse_days: int = Field(default=30, ge=0, le=120)
     max_minutes_limit: int = Field(default=360, ge=60, le=720)
 
     # 路径

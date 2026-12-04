@@ -27,6 +27,15 @@ function tomorrow() {
 const origin = ref('深圳')
 const hours = ref(3)
 const dateStr = ref(tomorrow())
+
+// 12306 只预售 15 天内车票，日期控件提前卡住，免得用户白等一次失败
+const isoDay = (offset: number) => {
+  const d = new Date()
+  d.setDate(d.getDate() + offset)
+  return d.toISOString().slice(0, 10)
+}
+const dateMin = isoDay(0)
+const dateMax = isoDay(14)
 const types = ref<string[]>(['G', 'D', 'C'])
 
 const busy = ref(false)
@@ -331,6 +340,8 @@ onBeforeUnmount(() => {
           <input
             v-model="dateStr"
             type="date"
+            :min="dateMin"
+            :max="dateMax"
             style="
               width: 100%;
               padding: 8px 10px;
@@ -393,6 +404,9 @@ onBeforeUnmount(() => {
         <div v-if="result" style="font-size: 11px; color: var(--muted); line-height: 1.8">
           <div>出发站：{{ result.query.origin_stations.join('、') }}</div>
           <div>数据抓取于 {{ result.query.fetched_at.replace('T', ' ') }}</div>
+          <div v-if="result.query.reference_date">
+            时刻表参考 {{ result.query.reference_date }}（跨日复用，车次可能微调）
+          </div>
           <div style="margin-top: 6px">
             <a href="#" style="color: var(--teal)" @click.prevent="runSearch(true)">重新查询</a>
           </div>
