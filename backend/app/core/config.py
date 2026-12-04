@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     # 路径
     data_dir: Path = Field(default_factory=lambda: app_root() / "data")
     db_path: Path = Field(default_factory=lambda: user_data_dir() / "passenger.db")
+    user_data_dir: Path = Field(default_factory=user_data_dir)
+    # 更新清单（仓库里的 version.json，raw 地址可直读）
+    update_manifest_url: str = Field(default="")
 
     @field_validator("log_level")
     @classmethod

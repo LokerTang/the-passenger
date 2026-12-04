@@ -161,3 +161,57 @@ export function subscribeTask(
 export function fetchStats() {
   return request<{ stations: number; cities: number; od_cache_entries: number }>('/api/stats')
 }
+
+// ---------------------------------------------------------------- 在线更新
+
+export interface UpdatePackage {
+  name?: string
+  url?: string
+  size?: number
+  sha256?: string
+}
+
+export interface UpdateInfo {
+  ok: boolean
+  current: string
+  latest?: string
+  has_update?: boolean
+  released_at?: string
+  notes?: string[]
+  package?: UpdatePackage
+  page?: string
+  message?: string
+}
+
+export interface UpdateState {
+  status: 'idle' | 'downloading' | 'ready' | 'failed'
+  progress: number
+  error: string
+  path: string
+}
+
+export async function checkUpdate(): Promise<UpdateInfo> {
+  const res = await fetch('/api/update/check')
+  if (!res.ok) throw new Error('检查更新失败')
+  return res.json()
+}
+
+export async function downloadUpdate(pkg: UpdatePackage): Promise<void> {
+  const res = await fetch('/api/update/download', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ package: pkg }),
+  })
+  if (!res.ok) throw new Error('下载更新失败')
+}
+
+export async function getUpdateState(): Promise<UpdateState> {
+  const res = await fetch('/api/update/state')
+  return res.json()
+}
+
+export async function applyUpdate(): Promise<{ ok: boolean; restarting?: boolean }> {
+  const res = await fetch('/api/update/apply', { method: 'POST' })
+  if (!res.ok) throw new Error('应用更新失败')
+  return res.json()
+}

@@ -2,13 +2,18 @@
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import MapPanel from './components/MapPanel.vue'
 import {
+  applyUpdate,
+  checkUpdate,
   createReach,
+  downloadUpdate,
   fetchStats,
+  getUpdateState,
   searchCities,
   subscribeTask,
   type CityHit,
   type ProgressEvent,
   type ReachResult,
+  type UpdateInfo,
 } from './api'
 
 const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
@@ -240,12 +245,66 @@ function closeDrawer() {
   activePlace.value = null
 }
 
+// ---- 在线更新 ----
+const updateInfo = ref<UpdateInfo | null>(null)
+const updateOpen = ref(false)
+const updateStatus = ref<'idle' | 'downloading' | 'ready' | 'failed'>('idle')
+const updateProgress = ref(0)
+const updateError = ref('')
+const applying = ref(false)
+let updateTimer = 0
+
+async function probeUpdate() {
+  try {
+    const info = await checkUpdate()
+    if (info.ok && info.has_update) updateInfo.value = info
+  } catch {
+    /* 检查失败不打扰用户 */
+  }
+}
+
+async function startUpdate() {
+  const pkg = updateInfo.value?.package
+  updateOpen.value = true
+  updateError.value = ''
+  if (!pkg?.url) return
+  if (updateStatus.value === 'downloading') return
+  try {
+    updateStatus.value = 'downloading'
+    updateProgress.value = 0
+    await downloadUpdate(pkg)
+    updateTimer = window.setInterval(async () => {
+      const st = await getUpdateState()
+      updateProgress.value = st.progress
+      if (st.status === 'ready' || st.status === 'failed') {
+        window.clearInterval(updateTimer)
+        updateStatus.value = st.status
+        updateError.value = st.error
+      }
+    }, 400)
+  } catch (e) {
+    updateStatus.value = 'failed'
+    updateError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
+async function restartToApply() {
+  applying.value = true
+  try {
+    await applyUpdate()
+  } catch (e) {
+    applying.value = false
+    updateError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') closeDrawer()
 }
 
 onMounted(() => {
   fetchStats().then((d) => (dataset.value = d)).catch(() => {})
+  setTimeout(probeUpdate, 1500)
   window.addEventListener('keydown', onKey)
 
   // 支持 ?q=深圳&h=3&auto=1 这类深链，方便分享具体一次查询
@@ -257,6 +316,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (updateTimer) window.clearInterval(updateTimer)
   unsubscribe?.()
   window.removeEventListener('keydown', onKey)
 })
@@ -411,6 +471,29 @@ onBeforeUnmount(() => {
             <a href="#" style="color: var(--teal)" @click.prevent="runSearch(true)">重新查询</a>
           </div>
         </div>
+
+        <!-- 在线更新：查到新版本才出现，不打扰 -->
+        <div v-if="updateInfo" class="update-card">
+          <template v-if="!updateOpen">
+            <div class="update-title">有新版本 v{{ updateInfo.latest }}</div>
+            <button class="update-btn" @click="startUpdate">立即更新</button>
+          </template>
+          <template v-else>
+            <div class="update-title">
+              {{ updateStatus === 'ready' ? '已下载完成' : updateStatus === 'failed' ? '更新失败' : '正在下载…' }}
+            </div>
+            <div class="progress-track" style="margin: 8px 0">
+              <div class="progress-fill" :style="{ width: Math.round(updateProgress * 100) + '%' }"></div>
+            </div>
+            <div v-if="updateError" style="color: var(--accent); font-size: 11px">{{ updateError }}</div>
+            <button v-if="updateStatus === 'ready'" class="update-btn" :disabled="applying" @click="restartToApply">
+              {{ applying ? '正在重启…' : '重启以完成更新' }}
+            </button>
+            <div v-if="updateStatus === 'ready'" style="font-size: 11px; color: var(--muted); margin-top: 6px">
+              会关闭当前窗口，几秒后自动重新打开
+            </div>
+          </template>
+        </div>
       </aside>
 
       <section class="stage">
@@ -536,3 +619,33 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.update-card {
+  margin-top: 18px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.5);
+}
+.update-title {
+  font-size: 12px;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+.update-btn {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--ink);
+  color: #fdf9f0;
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.update-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+</style>

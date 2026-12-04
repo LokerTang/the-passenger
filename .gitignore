@@ -33,3 +33,5 @@ backend/data/raw/
 .vscode/
 .DS_Store
 Thumbs.db
+release_out/
+build_release/

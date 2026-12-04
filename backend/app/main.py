@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import reach, stations
+from app.api.routes import reach, stations, update
 from app.core.config import get_settings, app_root, user_data_dir
 from app.core.errors import AppError
 from app.core.logging import request_id_ctx, setup_logging
@@ -22,6 +22,8 @@ from app.crawler.client import TwelveClient
 from app.repos.cache_repo import CacheRepo
 from app.repos.station_repo import get_station_repo
 from app.services.reach_service import ReachService
+from app.services.update_service import UpdateService
+from app import __version__ as APP_VERSION
 from app.services.task_hub import TaskHub
 
 log = logging.getLogger(__name__)
@@ -62,6 +64,7 @@ async def lifespan(app: FastAPI):
     app.state.client = client
     app.state.reach_service = ReachService(settings, repo, cache, client)
     app.state.hub = TaskHub()
+    app.state.update_service = UpdateService(settings, APP_VERSION)
 
     yield
 
@@ -115,6 +118,7 @@ def create_app() -> FastAPI:
 
     app.include_router(reach.router)
     app.include_router(stations.router)
+    app.include_router(update.router)
 
     dist = web_dir()
     if dist:
