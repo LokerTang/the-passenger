@@ -302,7 +302,7 @@ onBeforeUnmount(() => {
           <input
             v-model.number="hours"
             type="range"
-            min="1"
+            min="0.5"
             max="6"
             step="0.5"
             :style="{ background: sliderBg }"

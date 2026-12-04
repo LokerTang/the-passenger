@@ -73,10 +73,14 @@ class TaskHub:
 
                 logging.getLogger(__name__).exception("任务异常: %s", exc)
             finally:
+                # 终结事件必须把结果/错误一起带上：前端以"收到 result"作为结束依据，
+                # 若只发一个空的 done，客户端会提前关闭流，结果就丢了。
                 await state.emit(
                     {
                         "phase": state.status,
                         "message": (state.error or {}).get("message", "完成"),
+                        "result": state.result,
+                        "error": state.error,
                     }
                 )
 

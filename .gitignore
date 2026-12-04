@@ -21,7 +21,6 @@ desktop/dist/
 # 本地数据（可再生成，但不含隐私）
 backend/data/raw/
 *.db
-!backend/data/snapshot.db
 
 # 环境与日志
 .env

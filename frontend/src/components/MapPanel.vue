@@ -30,8 +30,9 @@ function buildBounding(): number[][] {
   }
   const lngs = ps.map((p) => p.lng).concat(props.origin.lng)
   const lats = ps.map((p) => p.lat).concat(props.origin.lat)
-  const padX = Math.max((Math.max(...lngs) - Math.min(...lngs)) * 0.12, 1.2)
-  const padY = Math.max((Math.max(...lats) - Math.min(...lats)) * 0.12, 1.2)
+  // 留足参照：太贴边会让人分不清这是哪一块地图
+  const padX = Math.max((Math.max(...lngs) - Math.min(...lngs)) * 0.18, 2.6)
+  const padY = Math.max((Math.max(...lats) - Math.min(...lats)) * 0.18, 2.2)
   return [
     [Math.min(...lngs) - padX, Math.min(...lats) - padY],
     [Math.max(...lngs) + padX, Math.max(...lats) + padY],

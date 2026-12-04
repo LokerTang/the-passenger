@@ -49,6 +49,8 @@ class Settings(BaseSettings):
 
     # 查询
     max_candidates: int = Field(default=600, ge=20, le=2000)
+    # 单次查询最多发多少条线路请求（按距离由近到远取），是"首次查询耗时"的硬上限
+    max_pairs: int = Field(default=400, ge=40, le=2000)
     distance_factor: float = Field(default=1.3, ge=1.0, le=2.0)
     avg_speed_kmh: float = Field(default=210.0, ge=120.0, le=400.0)
     cache_ttl_minutes: int = Field(default=120, ge=5, le=1440)

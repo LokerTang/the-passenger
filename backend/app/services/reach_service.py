@@ -28,8 +28,8 @@ Emit = Callable[[dict], Awaitable[None]]
 
 # 用于探测"这个站有没有高铁"的远端枢纽：北京西、上海虹桥、广州南
 PROBE_HUBS = ("BXP", "AOH", "IZQ")
-ORIGIN_STATION_LIMIT = 2
-PROBE_STATION_LIMIT = 6
+ORIGIN_STATION_LIMIT = 1
+PROBE_STATION_LIMIT = 4
 MAX_TRAINS_PER_STATION = 6
 
 
@@ -77,7 +77,9 @@ class ReachService:
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
             if hit:
-                await emit({"phase": "done", "done": 1, "total": 1, "message": "命中本地缓存"})
+                # 注意：这里不能用 done —— done 是"任务终结"相位，前端收到就会关闭流，
+                # 结果事件反而收不到了。
+                await emit({"phase": "cache", "done": 1, "total": 1, "message": "命中本地缓存"})
                 hit["stats"]["cached"] = True
                 hit["stats"]["elapsed"] = round(time.perf_counter() - started, 2)
                 return hit
@@ -101,7 +103,7 @@ class ReachService:
         )
 
         # 3) 并发抓取
-        found, stats = await self._fetch_all(pairs, travel_date, types, max_minutes, total, emit)
+        found, stats = await self._fetch_all(city, pairs, travel_date, types, max_minutes, total, emit)
 
         # 4) 聚合
         payload = self._aggregate(city, max_minutes, travel_date, types, found, stats, origins)
@@ -164,6 +166,12 @@ class ReachService:
         return confirmed
 
     def _build_pairs(self, city: City, origins: list[Station], max_minutes: int) -> list[tuple[Station, Station, float]]:
+        """按「目的地城市」构造待查线路。
+
+        12306 的余票接口会把车站扩展成整座城市：查「深圳北→东莞东」，
+        返回的其实是深圳全城 ↔ 东莞全城的车次。所以同一座城市只查一次就够，
+        省下的是成倍的请求量 —— 这正是我们最稀缺的资源。
+        """
         cands = self.repo.candidates(
             city,
             max_minutes,
@@ -175,7 +183,33 @@ class ReachService:
         filtered = [c for c in cands if c[0].code not in blocked]
         if len(filtered) < len(cands):
             log.info("按历史记录筛除 %d 个无高铁站", len(cands) - len(filtered))
-        return [(o, s, d) for o, (s, d) in ((o, c) for c in filtered for o in origins)]
+
+        # 一座城市留两个代表站：优先枢纽命名（XX北/南/东/西），再退到最近的站。
+        # 只留一个的话，若恰好是普速站，整座城市的高铁都会被漏掉。
+        by_city: dict[str, list[tuple[Station, float]]] = defaultdict(list)
+        for station, dist in filtered:
+            by_city[station.city_norm].append((station, dist))
+
+        def hub_rank(st: Station) -> int:
+            for i, d in enumerate("北南东西"):
+                if st.name == f"{st.city_norm}{d}":
+                    return i
+            return 4 if st.name == st.city_norm else 9
+
+        chosen: list[tuple[Station, float]] = []
+        for _, lst in by_city.items():
+            lst.sort(key=lambda x: (hub_rank(x[0]), x[1]))
+            chosen.extend(lst[:2])
+        chosen.sort(key=lambda x: x[1])
+
+        pairs: list[tuple[Station, Station, float]] = []
+        for station, dist in chosen:
+            for origin in origins:
+                if len(pairs) >= self.settings.max_pairs:
+                    log.info("触及线路预算 %d，按距离截断", self.settings.max_pairs)
+                    return pairs
+                pairs.append((origin, station, dist))
+        return pairs
 
     # ---------------------------------------------------------------- #
     async def _get_od(self, from_code: str, to_code: str, travel_date: str) -> list[str]:
@@ -189,6 +223,7 @@ class ReachService:
 
     async def _fetch_all(
         self,
+        city: City,
         pairs: list[tuple[Station, Station, float]],
         travel_date: str,
         types: list[str],
@@ -199,6 +234,8 @@ class ReachService:
         found: dict[str, dict] = {}
         stats = {"queried": 0, "cache_hits": 0, "errors": 0, "empty": 0, "blocked": False}
         failed: set[str] = set()
+        # 服务端会按城市扩展，返回的到达站可能超出粗筛半径，这里再按距离兜一次
+        radius_km = (max_minutes / 60.0) * self.settings.avg_speed_kmh * self.settings.distance_factor * 1.15
         queue: asyncio.Queue = asyncio.Queue()
         for item in pairs:
             queue.put_nowait(item)
@@ -233,9 +270,19 @@ class ReachService:
                         stats["cache_hits"] += 1
                     trains = self._filter(parse_result(raw), types, max_minutes)
                     if trains:
-                        prev = found.get(dest.code)
-                        merged = _merge_trains(prev["trains"] if prev else [], trains)
-                        found[dest.code] = {"station": dest, "distance": dist, "trains": merged}
+                        # 一次查询返回的是"城市对"的车次，必须按每趟车真实的到达站归集
+                        for t in trains:
+                            dest_station = self.repo.get(t.to_code)
+                            if dest_station is None:
+                                continue
+                            dist_km = round(haversine_km(city.lng, city.lat, dest_station.lng, dest_station.lat), 1)
+                            if dist_km > radius_km:
+                                continue
+                            entry = found.setdefault(
+                                t.to_code,
+                                {"station": dest_station, "distance": dist_km, "trains": []},
+                            )
+                            entry["trains"].append(t)
                     elif not raw:
                         stats["empty"] += 1
 
@@ -305,6 +352,7 @@ class ReachService:
                 "trains": [
                     {
                         "code": t.code,
+                        "from": (self.repo.get(t.from_code).name if self.repo.get(t.from_code) else ""),
                         "dep": t.dep,
                         "arr": t.arr,
                         "minutes": t.minutes,

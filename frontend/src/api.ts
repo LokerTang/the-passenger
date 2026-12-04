@@ -140,7 +140,10 @@ export function subscribeTask(
       return
     }
     onEvent(evt)
-    if (evt.phase === 'done' || evt.phase === 'failed') {
+    // 只有拿到结果或错误才算真正结束；单纯收到 done 相位时服务端可能还会补发结果
+    const terminal =
+      evt.phase === 'failed' || (evt.phase === 'done' && (evt.result !== undefined || evt.error !== undefined))
+    if (terminal) {
       closed = true
       es.close()
     }
