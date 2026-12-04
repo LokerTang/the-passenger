@@ -488,6 +488,7 @@ onBeforeUnmount(() => {
           <div class="train-row" v-for="t in st.trains" :key="t.code + t.dep">
             <div class="train-code">{{ t.code }}</div>
             <div class="train-times">
+              <span v-if="t.from" style="color: var(--muted)">{{ t.from }}</span>
               {{ t.dep }} → {{ t.arr }}
               <span class="dur">{{ fmtMinutes(t.minutes) }}</span>
             </div>

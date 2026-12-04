@@ -11,6 +11,7 @@ export interface CityHit {
 
 export interface TrainItem {
   code: string
+  from?: string
   dep: string
   arr: string
   minutes: number

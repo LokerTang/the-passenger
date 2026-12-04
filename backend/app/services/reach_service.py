@@ -73,7 +73,7 @@ class ReachService:
 
         city = self.repo.resolve_city(origin)
         # 聚合口径一改就必须升版本号，否则用户会继续命中旧口径的缓存结果
-        cache_key = f"v2|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
+        cache_key = f"v3|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
 
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
@@ -348,12 +348,20 @@ class ReachService:
             st: Station = item["station"]
             all_trains: list[Train] = item["trains"]
             # 最低票价要覆盖全部车次，不能只看最快的几趟
-            all_prices = [p for p in (t.cheapest() for t in all_trains) if p]
-            trains = sorted(all_trains, key=lambda t: t.minutes)[:MAX_TRAINS_PER_STATION]
+            priced_all = [(t, t.cheapest()) for t in all_trains]
+            priced_all = [(t, p) for t, p in priced_all if p]
+            min_price = round(min((p["price"] for _, p in priced_all), default=0), 1) if priced_all else None
+
+            # 展示列表 = 最快的几趟 + 最便宜的那趟，保证卡片上的价格能在详情里对上
+            fastest = sorted(all_trains, key=lambda t: t.minutes)[: MAX_TRAINS_PER_STATION - 1]
+            chosen_trains = list(fastest)
+            if priced_all:
+                cheapest_train = min(priced_all, key=lambda x: x[1]["price"])[0]
+                if all(cheapest_train.code != t.code or cheapest_train.dep != t.dep for t in chosen_trains):
+                    chosen_trains.append(cheapest_train)
+            trains = sorted(chosen_trains, key=lambda t: t.minutes)
             best = trains[0]
-            prices = [t.cheapest() for t in all_trains]
-            prices = [p for p in prices if p]
-            min_price = round(min(p["price"] for p in prices), 1) if prices else None
+            prices = [p for _, p in priced_all]
             discounts = [p["discount"] for p in prices if p.get("discount") and p["discount"] < 1]
             entry = {
                 "station": st.name,
