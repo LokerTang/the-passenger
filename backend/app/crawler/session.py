@@ -78,7 +78,8 @@ class TwelveSession:
             return
         if time.monotonic() - self._born_at > self.SESSION_TTL:
             log.info("会话老化，主动续期")
-            await self.client().aclose()
+            cli = await self.client()  # 注意：client() 是协程，必须 await 后才能 aclose
+            await cli.aclose()
             self._client = None
             await self.warmup()
 
