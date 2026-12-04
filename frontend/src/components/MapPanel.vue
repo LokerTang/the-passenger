@@ -18,6 +18,10 @@ const chart = shallowRef<echarts.ECharts | null>(null)
 const ready = ref(false)
 const hasData = ref(false)
 
+// 合规要素：十段线（南海断续线 + 台湾东部线）与重要岛屿标注
+const tenDashLine = ref<[number, number][][]>([])
+const islands = ref<{ name: string; coord: [number, number] }[]>([])
+
 const COLORS = ['#2f7f6f', '#5f9a63', '#a3ac4c', '#d9a441', '#c4552d']
 
 // 等时圈档位配色：时间越长颜色越深，从内到外由浅入深
@@ -96,7 +100,7 @@ function render() {
     province: p.province,
     price: p.price,
     trains: p.trains,
-    symbolSize: Math.min(22, 7 + Math.log2(p.trains + 1) * 2.4),
+    symbolSize: Math.min(16, 5 + Math.log2(p.trains + 1) * 2.2),
   }))
 
   const originSeries = props.origin
@@ -105,8 +109,8 @@ function render() {
           type: 'effectScatter',
           coordinateSystem: 'geo',
           data: [[props.origin.lng, props.origin.lat]],
-          rippleEffect: { scale: 3.2, brushType: 'stroke', period: 4 },
-          symbolSize: 11,
+          rippleEffect: { scale: 2, brushType: 'stroke', period: 5 },
+          symbolSize: 8,
           itemStyle: { color: '#b4552d', borderColor: '#fff', borderWidth: 2 },
           zlevel: 3,
           tooltip: { show: false },
@@ -118,19 +122,34 @@ function render() {
     {
       backgroundColor: 'transparent',
       animationDuration: 500,
-      geo: {
-        map: 'china',
-        roam: true,
-        silent: false,
-        aspectScale: 0.9,
-        boundingCoords: buildBounding(),
-        itemStyle: { areaColor: '#ece3d1', borderColor: '#c9b99b', borderWidth: 0.8 },
-        emphasis: {
-          itemStyle: { areaColor: '#e2d6bf' },
-          label: { show: false },
+      geo: [
+        {
+          map: 'china',
+          roam: true,
+          silent: false,
+          aspectScale: 0.9,
+          boundingCoords: buildBounding(),
+          itemStyle: { areaColor: '#ece3d1', borderColor: '#c9b99b', borderWidth: 0.8 },
+          emphasis: {
+            itemStyle: { areaColor: '#e2d6bf' },
+            label: { show: false },
+          },
+          select: { disabled: true },
         },
-        select: { disabled: true },
-      },
+        // 南海诸岛附图（右下角）：十段线 + 岛屿，单独一个 geo 缩放到南海范围
+        {
+          map: 'china',
+          roam: false,
+          silent: true,
+          aspectScale: 1.0,
+          boundingCoords: [[104, 2], [124, 24]],
+          layoutCenter: ['88%', '80%'],
+          layoutSize: '16%',
+          itemStyle: { areaColor: '#ece3d1', borderColor: '#c9b99b', borderWidth: 0.8 },
+          label: { show: false },
+          select: { disabled: true },
+        },
+      ],
       visualMap: {
         show: false,
         min: 0,
@@ -159,6 +178,7 @@ function render() {
       series: [
         ...originSeries,
         ...isochroneSeries(),
+        ...complianceSeries(),
         {
           name: '可达车站',
           type: 'scatter',
@@ -178,22 +198,72 @@ function render() {
           zlevel: 2,
         },
       ],
+      // 南海诸岛附图标题（与 geoIndex 1 的小框对齐）
+      graphic: [
+        {
+          type: 'text',
+          left: '82%',
+          top: '60%',
+          style: { text: '南海诸岛', fill: '#6b6154', fontSize: 12, fontWeight: 'bold' },
+        },
+      ],
     },
     { notMerge: true },
   )
+}
+
+// 合规要素：十段线 + 重要岛屿，画在南海诸岛附图（geoIndex 1）上
+function complianceSeries(): any[] {
+  const series: any[] = []
+  if (tenDashLine.value.length) {
+    series.push({
+      type: 'lines',
+      coordinateSystem: 'geo',
+      geoIndex: 1,
+      silent: true,
+      zlevel: 1,
+      data: tenDashLine.value.map((seg) => ({ coords: seg })),
+      lineStyle: { color: '#a99674', width: 1, opacity: 0.75 },
+    })
+  }
+  if (islands.value.length) {
+    series.push({
+      type: 'scatter',
+      coordinateSystem: 'geo',
+      geoIndex: 1,
+      silent: true,
+      zlevel: 2,
+      symbolSize: 4,
+      data: islands.value.map((i) => ({ name: i.name, value: i.coord })),
+      itemStyle: { color: '#8a7a5c', borderColor: '#fff', borderWidth: 0.5 },
+      label: {
+        show: true,
+        position: 'right',
+        color: '#867e73',
+        fontSize: 9,
+        formatter: '{b}',
+      },
+    })
+  }
+  return series
 }
 
 function resetView() {
   const c = chart.value
   if (!c) return
   const b = buildBounding()
-  c.setOption({ geo: { boundingCoords: b } } as any)
+  c.setOption({ geo: [{ boundingCoords: b }, {}] } as any)
 }
 
 onMounted(async () => {
-  const resp = await fetch('/maps/china.json')
-  const geo = await resp.json()
+  const [geo, tenDash, islandsData] = await Promise.all([
+    fetch('/maps/china.json').then((r) => r.json()),
+    fetch('/maps/ten-dash-line.json').then((r) => r.json()),
+    fetch('/maps/islands.json').then((r) => r.json()),
+  ])
   echarts.registerMap('china', geo)
+  tenDashLine.value = tenDash
+  islands.value = islandsData
   ready.value = true
 
   if (!el.value) return

@@ -14,10 +14,10 @@ from __future__ import annotations
 
 import math
 
-# 网格 0.06°（≈6.5km），缓冲 0.15°（≈16km）：更细的网格 + 更宽的缓冲，
-# 让轮廓更平滑、邻近车站更容易连成片
+# 网格 0.06°（≈6.5km），缓冲 0.24°（≈26km）：车站周边约半小时公共交通/接驳的范围，
+# 邻近车站的缓冲互相重叠，连成连续的"可达区域"而不是孤零零的点
 DEFAULT_CELL = 0.06
-DEFAULT_BUFFER = 0.15
+DEFAULT_BUFFER = 0.24
 
 
 def _dilate8(cov: list[list[int]]) -> list[list[int]]:
