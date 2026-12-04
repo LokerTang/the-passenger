@@ -257,3 +257,21 @@ async function _err(res: Response): Promise<string> {
     return res.statusText
   }
 }
+
+// ---------------------------------------------------------------- 分享图
+
+export async function saveShareImage(image: string, filename: string): Promise<{ ok: boolean; path: string; dir: string }> {
+  const res = await fetch('/api/share/image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image, filename }),
+  })
+  if (!res.ok) throw new Error(await _err(res))
+  return res.json()
+}
+
+export async function openShareFolder(): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/share/open-folder', { method: 'POST' })
+  if (!res.ok) throw new Error('打开文件夹失败')
+  return res.json()
+}

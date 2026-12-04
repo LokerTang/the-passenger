@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import reach, settings, stations, update
+from app.api.routes import reach, settings, share, stations, update
 from app.core import appconfig
 from app.core.config import get_settings, app_root, user_data_dir
 from app.core.errors import AppError
@@ -124,6 +124,7 @@ def create_app() -> FastAPI:
     app.include_router(stations.router)
     app.include_router(update.router)
     app.include_router(settings.router)
+    app.include_router(share.router)
 
     dist = web_dir()
     if dist:

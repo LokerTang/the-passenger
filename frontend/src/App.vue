@@ -9,8 +9,10 @@ import {
   fetchStats,
   getSettings,
   getUpdateState,
+  openShareFolder,
   restartApp,
   saveSettings,
+  saveShareImage,
   searchCities,
   subscribeTask,
   type AppSettings,
@@ -54,6 +56,7 @@ let startedAt = 0
 const result = ref<ReachResult | null>(null)
 const errorMsg = ref('')
 const notice = ref('')
+const sharePath = ref('')
 
 const suggestions = ref<CityHit[]>([])
 const showSuggest = ref(false)
@@ -215,6 +218,7 @@ async function runSearch(force = false) {
   if (busy.value) return
   errorMsg.value = ''
   notice.value = ''
+  sharePath.value = ''
   showSuggest.value = false
   busy.value = true
   startedAt = Date.now()
@@ -372,6 +376,14 @@ async function doRestart() {
 // ---- 一键分享图 ----
 const mapRef = ref<any>(null)
 
+async function openFolder() {
+  try {
+    await openShareFolder()
+  } catch (e) {
+    notice.value = e instanceof Error ? e.message : '打开文件夹失败'
+  }
+}
+
 async function exportShareImage() {
   if (!result.value) return
   const mapUrl = mapRef.value?.exportImage?.() || null
@@ -442,10 +454,21 @@ async function exportShareImage() {
   ctx.font = '18px "PingFang SC","Microsoft YaHei",sans-serif'
   ctx.fillText('数据来自 12306 公开查询，仅供出行参考', W / 2, H - 16)
 
-  const a = document.createElement('a')
-  a.download = `高铁旅人-${q.origin}-${Math.round(q.max_minutes / 60)}小时.png`
-  a.href = canvas.toDataURL('image/png')
-  a.click()
+  const dataUrl = canvas.toDataURL('image/png')
+  const filename = `高铁旅人-${q.origin}-${Math.round(q.max_minutes / 60)}小时.png`
+
+  try {
+    const saved = await saveShareImage(dataUrl, filename)
+    sharePath.value = saved.path
+    notice.value = `分享图已保存到 ${saved.path}`
+  } catch {
+    // 后端保存失败（例如纯浏览器调试），退回 <a download>
+    const a = document.createElement('a')
+    a.download = filename
+    a.href = dataUrl
+    a.click()
+    notice.value = '分享图已生成，请查看浏览器下载目录'
+  }
 }
 
 function onKey(e: KeyboardEvent) {
@@ -620,7 +643,10 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="errorMsg" class="notice">{{ errorMsg }}</div>
-        <div v-else-if="notice" class="notice">{{ notice }}</div>
+        <div v-else-if="notice" class="notice">
+          {{ notice }}
+          <button v-if="sharePath" class="notice-link" @click="openFolder">打开文件夹</button>
+        </div>
 
         <div v-if="result" class="stat-grid">
           <div class="stat">
@@ -935,6 +961,16 @@ onBeforeUnmount(() => {
   color: var(--muted);
   font-size: 11px;
   letter-spacing: 0.01em;
+}
+.notice-link {
+  margin-left: 8px;
+  background: none;
+  border: none;
+  color: var(--teal);
+  cursor: pointer;
+  text-decoration: underline;
+  font-size: 12px;
+  padding: 0;
 }
 
 </style>
