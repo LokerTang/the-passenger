@@ -1,0 +1,108 @@
+"""冷启动队列：每次运行自动挑"当前数据最薄"的一座城市，跑一轮就收工。
+
+配合定时任务使用，例如每 3 小时跑一次 —— 一天 8 轮、约 1000 次请求，
+和一个人正常刷票的量级差不多，不会把 IP 跑废。
+
+  python backend/scripts/build_queue.py            # 跑一轮
+  python backend/scripts/build_queue.py --dry-run   # 只说要跑哪座城市
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
+
+from app.core.config import Settings  # noqa: E402
+from app.repos.cache_repo import CacheRepo  # noqa: E402
+from app.repos.station_repo import get_station_repo  # noqa: E402
+
+# 优先覆盖的城市：先东南沿海与几个大枢纽，再往内陆铺
+QUEUE = [
+    "广州",
+    "上海",
+    "杭州",
+    "成都",
+    "武汉",
+    "南京",
+    "西安",
+    "重庆",
+    "长沙",
+    "郑州",
+    "天津",
+    "青岛",
+    "厦门",
+    "昆明",
+    "福州",
+]
+
+
+def coverage() -> dict[str, int]:
+    settings = Settings()
+    repo = get_station_repo(settings.data_dir)
+    cache = CacheRepo(settings.db_path)
+    counts: dict[str, int] = defaultdict(int)
+    import sqlite3
+
+    con = sqlite3.connect(settings.db_path)
+    try:
+        for (code,) in con.execute("SELECT from_code FROM od_cache"):
+            st = repo.get(code)
+            if st:
+                counts[st.city] += 1
+    finally:
+        con.close()
+        cache.close()
+    return counts
+
+
+def pick(counts: dict[str, int], threshold: int) -> str | None:
+    for city in QUEUE:
+        # 城市名与数据集里的全称对不上，做一次宽松匹配
+        hit = sum(v for k, v in counts.items() if k.startswith(city))
+        if hit < threshold:
+            return city
+    return None
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--threshold", type=int, default=110, help="少于多少条线路算「还没跑够」")
+    ap.add_argument("--budget", type=int, default=120)
+    ap.add_argument("--hours", type=float, default=3.0)
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    counts = coverage()
+    city = pick(counts, args.threshold)
+    if city is None:
+        print("队列里的城市都已达到阈值，没有要跑的了")
+        return 0
+
+    hit = sum(v for k, v in counts.items() if k.startswith(city))
+    print(f"下一座：{city}（当前 {hit} 条线路）")
+
+    if args.dry_run:
+        return 0
+
+    cmd = [
+        sys.executable,
+        str(BACKEND / "scripts" / "build_snapshot.py"),
+        "--cities",
+        city,
+        "--hours",
+        str(args.hours),
+        "--budget",
+        str(args.budget),
+    ]
+    proc = subprocess.run(cmd, cwd=str(BACKEND.parent))
+    return proc.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

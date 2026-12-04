@@ -92,6 +92,14 @@ python backend/scripts/report_coverage.py
 `--budget` 是这一轮请求数的硬上限：到点主动收工，而不是撞到风控才停。
 中途被拦也没关系，已抓到都在库里，第二天接着跑。
 
+**让它自己跑**：`build_queue.py` 每次自动挑"当前数据最薄"的一座城市跑一轮。
+配合系统定时任务（建议每 3 小时一次，一天 8 轮约 1000 次请求），几天就能覆盖主要城市：
+
+```bash
+python backend/scripts/build_queue.py            # 跑一轮
+python backend/scripts/build_queue.py --dry-run  # 只说要跑哪座城市
+```
+
 > 快照文件约 20MB（存的是原始响应，便于解析器升级后零网络重算），因此不进 Git 仓库。
 > 本地构建后放在 `backend/data/snapshot.db`，打包时会被一并收进 exe。
 
