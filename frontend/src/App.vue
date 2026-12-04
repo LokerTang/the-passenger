@@ -31,6 +31,8 @@ const types = ref<string[]>(['G', 'D', 'C'])
 
 const busy = ref(false)
 const progress = ref({ done: 0, total: 0, message: '' })
+const etaSeconds = ref(0)
+let startedAt = 0
 const result = ref<ReachResult | null>(null)
 const errorMsg = ref('')
 const notice = ref('')
@@ -159,6 +161,15 @@ function handleEvent(evt: ProgressEvent) {
   if (evt.message) progress.value.message = evt.message
   if (typeof evt.done === 'number') progress.value.done = evt.done
   if (typeof evt.total === 'number') progress.value.total = evt.total
+
+  // 用"已用时间 / 已完成数"推算剩余，比固定文案诚实得多
+  const { done, total } = progress.value
+  if (done >= 3 && total > done) {
+    const perItem = (Date.now() - startedAt) / 1000 / done
+    etaSeconds.value = Math.round(perItem * (total - done))
+  } else {
+    etaSeconds.value = 0
+  }
   if (evt.phase === 'blocked') {
     notice.value = '12306 暂时限制了本机访问，已展示已获取的部分结果。建议稍后再试。'
   }
@@ -184,6 +195,8 @@ async function runSearch(force = false) {
   notice.value = ''
   showSuggest.value = false
   busy.value = true
+  startedAt = Date.now()
+  etaSeconds.value = 0
   progress.value = { done: 0, total: 0, message: '正在建立会话…' }
   result.value = null
 
@@ -353,7 +366,10 @@ onBeforeUnmount(() => {
           <div class="progress-track">
             <div class="progress-fill" :style="{ width: progressPct + '%' }"></div>
           </div>
-          <div style="color: var(--muted)">首次查询需要逐站核对时刻表，之后会走本地缓存。</div>
+          <div style="color: var(--muted)">
+            <span v-if="etaSeconds > 0">预计还需 {{ fmtMinutes(Math.ceil(etaSeconds / 60)) }} · </span>
+            首次查询某座城市需要逐城核对时刻表，之后会走本地缓存。
+          </div>
         </div>
 
         <div v-if="errorMsg" class="notice">{{ errorMsg }}</div>

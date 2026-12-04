@@ -73,9 +73,10 @@ async def run(args) -> int:
     if last and not args.force:
         idle = time.time() - float(last)
         if idle < args.min_interval * 60:
-            remain = int((args.min_interval * 60 - idle) / 60) + 1
+            remain = args.min_interval * 60 - idle
+            remain_text = f"{remain / 60:.0f} 分钟" if remain >= 60 else f"{remain:.0f} 秒"
             print(
-                f"上一轮结束才 {idle / 60:.0f} 分钟，建议再等约 {remain} 分钟。"
+                f"上一轮结束才 {idle / 60:.0f} 分钟，建议再等约 {remain_text}。"
                 f"确实要现在跑请加 --force",
                 flush=True,
             )
