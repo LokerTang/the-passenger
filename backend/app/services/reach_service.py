@@ -243,6 +243,7 @@ class ReachService:
             "cache_hits": 0,
             "errors": 0,
             "empty": 0,
+            "foreign": 0,
             "blocked": False,
             "budget_exhausted": False,
         }
@@ -289,6 +290,12 @@ class ReachService:
                     if trains:
                         # 一次查询返回的是"城市对"的车次，必须按每趟车真实的到达站归集
                         for t in trains:
+                            # 防御性校验：城市扩展理论上只会返回出发城市内的车站，
+                            # 但一旦 12306 改了扩展规则，混进来的异地车次会让"可达"变成假话
+                            frm = self.repo.get(t.from_code)
+                            if frm is None or frm.city_norm != city.short:
+                                stats["foreign"] += 1
+                                continue
                             dest_station = self.repo.get(t.to_code)
                             if dest_station is None:
                                 continue
