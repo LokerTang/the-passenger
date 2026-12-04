@@ -9,10 +9,18 @@ AttributeError: 'NoneType' object has no attribute 'isatty'，程序当场退出
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
+import pytest
 import uvicorn
 
 from app.core.logging import ensure_console_streams, setup_logging
+
+
+@pytest.fixture(autouse=True)
+def isolated_log_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """把日志目录指到临时路径，别把测试日志写进用户真实的 console.log。"""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
 
 
 def test_streams_are_restored_without_console(monkeypatch):

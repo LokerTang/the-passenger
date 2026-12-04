@@ -22,6 +22,16 @@ from pathlib import Path
 APP_TITLE = "高铁旅人 · The Passenger"
 
 
+def _app_title() -> str:
+    """标题里带上版本号——被问"你装的是哪个版本"时能一眼看出来。"""
+    try:
+        from app import __version__
+
+        return f"{APP_TITLE} v{__version__}"
+    except Exception:  # noqa: BLE001
+        return APP_TITLE
+
+
 def _bootstrap() -> None:
     backend = Path(__file__).resolve().parents[1] / "backend"
     if str(backend) not in sys.path:
@@ -67,6 +77,7 @@ def main() -> int:
     import uvicorn
 
     log = logging.getLogger("launcher")
+    log.info("启动 %s", _app_title())
 
     port = free_port()
     if "--serve" in sys.argv and "--port" in sys.argv:
@@ -99,7 +110,7 @@ def main() -> int:
         import webview
 
         webview.create_window(
-            APP_TITLE,
+            _app_title(),
             url,
             width=1360,
             height=880,
