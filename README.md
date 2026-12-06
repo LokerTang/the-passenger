@@ -102,14 +102,22 @@ python backend/scripts/build_queue.py --dry-run  # 只说要跑哪座城市
 
 ## 发版
 
-一条命令搞定构建、打包、算校验和、写清单：
-
 ```bash
-python tools/make_release.py 0.2.3
+export GITEE_TOKEN=xxxx          # 去 gitee.com/profile/personal_access_tokens 建，勾 projects
+
+python tools/make_release.py 0.2.6             # 只构建：出 zip + 更新 version.json
+python tools/make_release.py 0.2.6 --upload    # 构建 + 提交打 tag + 建 Release 传附件（不推 main）
+python tools/make_release.py 0.2.6 --publish   # 一条命令发完：上面全做 + 推送 main
 ```
 
-产物是 `release/ThePassenger-v0.2.3-win64.zip` 和更新后的 `version.json`。提交推送后，
-在 Gitee 建同号 tag 的 Release 并把 zip 传上去即可 —— 老用户下次打开会在左下角收到更新提示。
+产物是 `release/ThePassenger-v0.2.6-win64.zip`。`--publish` 的顺序是刻意这样排的：
+
+1. 提交并推 **tag**（tag 不会触发客户端更新）
+2. 建 Release、上传 zip、验证下载地址返回 200
+3. 最后才推 **main** —— `version.json` 一上线，老用户立刻就能看到新版本
+
+反过来先推 main 的话，会出现"用户看到更新、点下载却 404"的空窗。同理，重试上传用
+`--upload --skip-build`，复用已有 zip，不重新构建。
 
 客户端只读仓库里的 `version.json`（raw 地址直读），不打 API、不受限流；下载后校验 SHA256，
 替换交给一个独立脚本在退出后执行（exe 自己被锁着，不能原地覆盖）。
