@@ -79,3 +79,36 @@ def test_outline_does_not_spin_on_junctions():
     for band, polys in out.items():
         for poly in polys:
             assert len(poly) < 10000, f"{band} 档出现异常巨大的环（{len(poly)} 顶点）"
+
+
+def test_wide_spread_4h_does_not_spin():
+    """回归：深圳 4 小时档（半径≈1100km，点铺满 11°×7.5°）曾把旧实现拖死。
+
+    这是用户实际踩到的那个 bug：3h / 3.5h 正常，一换成 4h 就卡在 90%。
+    旧实现对「没有未访问边的捏点」会退回走已访问边，单环成本退化成 O(顶点数)；
+    4h 的点又散又远，捏点暴增，四档依次跑就是几十分钟 100% CPU。
+    本用例的数据规模与真实 4h 结果一致，且不依赖本地缓存。
+    """
+    import math
+    import random
+    import time
+
+    from app.geo.isochrone import compute_isochrones
+
+    random.seed(7)
+    ox, oy = 114.06, 22.55  # 深圳
+    pts = [(ox, oy, 0.0)]
+    for _ in range(81):  # 真实 4h 结果约 81 站
+        ang = random.uniform(0, 2 * math.pi)
+        r = random.uniform(0.3, 5.6)
+        pts.append((ox + r * math.cos(ang), oy + r * math.sin(ang) * 0.72, random.uniform(40, 238)))
+
+    t0 = time.time()
+    out = compute_isochrones(pts, [60, 120, 180, 240])
+    elapsed = time.time() - t0
+
+    assert elapsed < 5, f"4 小时档等时圈耗时 {elapsed:.1f}s，疑似环拼接再次退化"
+    # 档位越长时间圈越大，环数不应塌成 1（塌陷说明轮廓被拼断了）
+    counts = [len(out[b]) for b in (60, 120, 180, 240)]
+    assert counts == sorted(counts), f"各档环数应随时长单调不减，实际 {counts}"
+    assert counts[-1] >= 8, f"240 档只有 {counts[-1]} 个环，疑似轮廓被切碎"

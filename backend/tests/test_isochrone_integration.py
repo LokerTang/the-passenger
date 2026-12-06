@@ -30,7 +30,8 @@ def test_search_includes_isochrones_offline(tmp_path: Path):
         service.search(
             origin="深圳",
             max_minutes=180,
-            date="2026-12-05",
+            # 不能写死日期：normalize_date 只接受「今天起 14 天内」，写死会随日子过期
+            date=None,
             train_types=["G", "D", "C"],
             force_refresh=False,
             emit=_noop,

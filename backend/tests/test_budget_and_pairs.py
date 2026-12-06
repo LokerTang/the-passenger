@@ -111,7 +111,8 @@ def test_reach_cache_key_bumps_with_schema(tmp_path: Path):
     cache.get_reach = fake_get_reach  # type: ignore[assignment]
 
     with pytest.raises(Stop):
-        asyncio.run(service.search("深圳", 60, "2026-12-05", ["G"], False, _noop))
+        # 日期留空 = 明天，避免写死日期后随日子过期（normalize_date 只认 14 天内）
+        asyncio.run(service.search("深圳", 60, None, ["G"], False, _noop))
 
     assert captured and captured[0].startswith("v7|"), captured
     cache.close()

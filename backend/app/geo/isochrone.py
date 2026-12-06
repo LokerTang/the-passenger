@@ -98,9 +98,13 @@ def _outline(cov: list[list[int]]) -> list[list[tuple[float, float]]]:
             # 空转几十分钟的真正原因（跟 Douglas-Peucker / 海岸线都无关）。
             options = [p for p in adj[nxt_cur] if p != cur]
             fresh = [p for p in options if frozenset((nxt_cur, p)) not in visited]
-            pick = fresh[0] if fresh else (options[0] if options else None)
-            if pick is None:
+            # 只走没走过的边：宁可提前收环，也绝不回头踩已访问的边。
+            # 12-04 的死循环就是「没新边时退回 options[0]」造成的 —— 那会沿已走过的边
+            # 来回震荡，把单环成本抬到 O(顶点数)，四档叠加就是几十分钟的 CPU 空转。
+            # 改为直接收环后，每条边全程最多走一次，整体严格 O(E)。
+            if not fresh:
                 break
+            pick = fresh[0]
             cur, nxt_cur = nxt_cur, pick
             if steps > len(adj) * 4 + 16:
                 break  # 防御性上限：正常环不可能超过顶点数
