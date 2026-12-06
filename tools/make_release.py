@@ -246,16 +246,25 @@ def verify_download(url: str) -> bool:
 # ------------------------------------------------------------------ #
 # git
 # ------------------------------------------------------------------ #
-def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+def git(*args: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    return subprocess.run(["git", *args], cwd=str(ROOT), check=check, env=env)
+    return subprocess.run(
+        ["git", *args],
+        cwd=str(ROOT),
+        check=check,
+        env=env,
+        capture_output=capture,
+        text=capture,
+    )
 
 
 def tag_exists(version: str) -> bool:
-    local = git("tag", "--list", f"v{version}", check=False).stdout.strip()
+    local = (git("tag", "--list", f"v{version}", check=False, capture=True).stdout or "").strip()
     if local:
         return True
-    remote = git("ls-remote", "--tags", "origin", f"refs/tags/v{version}", check=False).stdout.strip()
+    remote = (
+        git("ls-remote", "--tags", "origin", f"refs/tags/v{version}", check=False, capture=True).stdout or ""
+    ).strip()
     return bool(remote)
 
 
