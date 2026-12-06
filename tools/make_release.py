@@ -70,7 +70,9 @@ def build(version: str) -> Path:
 
     # 2) 构建
     run(["npx", "vite", "build"], ROOT / "frontend")
-    out = ROOT / "release_out"
+    # 每个版本单独一个子目录：直接 rmtree 整个 release_out 在 Windows 上常被
+    # 杀软/索引器锁住而报「访问被拒绝」，按版本隔离就只需删自己那一份。
+    out = ROOT / "release_out" / f"v{version}"
     if out.exists():
         shutil.rmtree(out)
     run(

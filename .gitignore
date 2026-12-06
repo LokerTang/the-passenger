@@ -37,3 +37,5 @@ backend/data/raw/
 Thumbs.db
 release_out/
 build_release/
+release_out/
+build_release/
