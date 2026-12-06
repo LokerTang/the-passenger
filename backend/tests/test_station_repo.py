@@ -54,3 +54,40 @@ def test_county_assignment_quality():
         hit = next((s for s in r._stations if s.name == station), None)
         assert hit is not None, f"数据集缺少 {station}"
         assert hit.county == county, f"{station} 应归属 {county}，实际 {hit.county}"
+
+
+def test_station_coords_stay_near_own_region():
+    """站址必须落在自己区县/城市附近，防止同名站串位。
+
+    station_geo.json 是按**站名**匹配的，全国重名站极多（东升、先锋、兴安、绥阳…），
+    查回来的坐标可能落在几千里外同名的那一个。曾经有 200 个站因此跑到了别的省份，
+    把距离粗筛彻底带偏 —— 昆明 3 小时圈里冒出哈尔滨、徐州、兰州。
+    这条测试盯的是数据本身，生成脚本再出问题会当场红。
+    """
+    import json
+
+    from app.repos.station_repo import haversine_km
+
+    data = json.loads((DATA / "regions.json").read_text(encoding="utf-8"))
+    city_center = {c["adcode"]: c["center"] for p in data for c in p["cities"]}
+    county_center = {}
+    for prov in data:
+        for c in prov["cities"]:
+            for k in c.get("counties") or []:
+                county_center[(c["adcode"], k["name"])] = k.get("center")
+
+    bad: list[str] = []
+    for s in repo()._stations:
+        kc = county_center.get((s.city_adcode, s.county)) if s.county else None
+        cc = city_center.get(s.city_adcode)
+        if kc:
+            anchor, limit = kc, 120.0
+        elif cc:
+            anchor, limit = cc, 300.0
+        else:
+            continue
+        d = haversine_km(s.lng, s.lat, anchor[0], anchor[1])
+        if d > limit:
+            bad.append(f"{s.name}({s.city}) 偏 {d:.0f}km")
+
+    assert not bad, f"{len(bad)} 个站坐标离所属区县过远，疑似同名站串位：{bad[:8]}"

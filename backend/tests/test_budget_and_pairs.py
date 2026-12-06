@@ -114,9 +114,34 @@ def test_reach_cache_key_bumps_with_schema(tmp_path: Path):
         # 日期留空 = 明天，避免写死日期后随日子过期（normalize_date 只认 14 天内）
         asyncio.run(service.search("深圳", 60, None, ["G"], False, _noop))
 
-    assert captured and captured[0].startswith("v7|"), captured
+    assert captured and captured[0].startswith("v8|"), captured
     cache.close()
 
 
 async def _noop(_event: dict) -> None:
     return None
+
+
+def test_prefecture_rep_is_seat_station(tmp_path: Path):
+    """自治州的城市键是全称（「大理白族」），主站却叫「大理」。
+
+    hub_rank 早先只认「站名 == 城市键」或「城市键+方位」，主站因此掉到最低档，
+    被州里的乡镇站（小湾东，只有 2 趟车、205 分钟）抢走代表位，
+    整个大理方向被判成不可达 —— 昆明 3 小时只剩 12 个站。
+    """
+    from app.services.reach_service import ReachService
+
+    settings = _settings()
+    repo = get_station_repo(settings.data_dir)
+    cache = CacheRepo(tmp_path / "rep.db")
+    service = ReachService(settings, repo, cache, TwelveClient(settings))
+
+    city = repo.resolve_city("昆明")
+    origin = repo.get("KOM")  # 昆明南
+    assert origin is not None
+    pairs = service._build_pairs(city, [origin], 180)
+    reps = {dest.city_norm: dest.name for _, dest, _ in pairs}
+
+    assert reps.get("大理白族") == "大理", f"大理白族的代表站应为大理站，实际 {reps.get('大理白族')}"
+
+    cache.close()

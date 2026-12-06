@@ -30,7 +30,7 @@ Emit = Callable[[dict], Awaitable[None]]
 # 用于探测"这个站有没有高铁"的远端枢纽：北京西、上海虹桥、广州南
 PROBE_HUBS = ("BXP", "AOH", "IZQ")
 # 代表站挑选规则版本：改规则就升这里，让旧的记忆作废
-REP_RULE_VERSION = "hub-first-v3"
+REP_RULE_VERSION = "hub-first-v4"
 ORIGIN_STATION_LIMIT = 1
 PROBE_STATION_LIMIT = 4
 MAX_TRAINS_PER_STATION = 6
@@ -80,7 +80,7 @@ class ReachService:
 
         city = self.repo.resolve_city(origin)
         # 聚合口径一改就必须升版本号，否则用户会继续命中旧口径的缓存结果
-        cache_key = f"v7|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
+        cache_key = f"v8|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
 
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
@@ -216,7 +216,15 @@ class ReachService:
             for i, d in enumerate("北南东西"):
                 if st.name == f"{st.city_norm}{d}":
                     return i
-            return 4 if st.name == st.city_norm else 9
+            if st.name == st.city_norm:
+                return 4
+            # 自治州 / 地区用全称做城市键（「大理白族」「恩施土家族苗族」），
+            # 但主站叫「大理」「恩施」—— 只看全等匹配的话，主站会掉到最低档，
+            # 然后被州里的乡镇站（比如「小湾东」，只有 2 趟车）抢走代表位，
+            # 整个方向就被判成不可达。站名是城市键的前缀就按主站算。
+            if len(st.name) >= 2 and st.city_norm.startswith(st.name):
+                return 4
+            return 9
 
         chosen: list[tuple[Station, float]] = []
         # 挑选规则一改，之前记住的代表站就不能再用了（否则会沿用错的那批）

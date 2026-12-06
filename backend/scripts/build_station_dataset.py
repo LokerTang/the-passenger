@@ -348,6 +348,8 @@ def main() -> int:
     overrides = load_overrides()
     rows: list[dict] = []
     unmatched: list[str] = []
+    # 车站码 -> (锚点坐标, 允许偏离半径)。后面用真实站址精修时拿它做校验。
+    region_anchor: dict[str, tuple[tuple[float, float], float]] = {}
     county_hit = 0
 
     for st in stations:
@@ -398,9 +400,11 @@ def main() -> int:
         if district is not None and district.center:
             lng, lat = f"{district.center[0]:.6f}", f"{district.center[1]:.6f}"
             precision = "county"
+            region_anchor[st.code] = ((district.center[0], district.center[1]), 120.0)
         elif city.center:
             lng, lat = f"{city.center[0]:.6f}", f"{city.center[1]:.6f}"
             precision = "city"
+            region_anchor[st.code] = ((city.center[0], city.center[1]), 300.0)
         rows.append(
             {
                 "code": st.code,
@@ -425,18 +429,35 @@ def main() -> int:
     # station_geo.json 是"站名 -> [lng, lat]"的对照表（源自公开的全国车站坐标数据）。
     # 区县/城市中心对大城市里的一堆站（北京北/北京南/北京站…）会挤在同一个点，
     # 用真实站址替换后，等时圈和散点才各就各位。
+    #
+    # 但这张表是按**站名**匹配的，全国重名站极多（东升、先锋、兴安、绥阳…），
+    # 查回来的可能是几千公里外同名的那一个。曾经就有 200 个站因此落到别的省份，
+    # 把距离粗筛彻底带偏（昆明 3 小时圈里冒出哈尔滨、徐州）。所以替换前必须校验：
+    # 落在「区县中心 120km」或（没有区县时）「城市中心 300km」之外的一律拒绝，
+    # 保留原有的区县/城市中心。阈值取宽，是因为敦煌、满洲里、漠河这类站本来就离
+    # 市區很远 —— 用区县中心当锚点能把它们和真正串位的站区分开。
     geo_path = DATA_DIR / "station_geo.json"
     refined = 0
+    rejected: list[str] = []
     if geo_path.exists():
         station_geo = json.loads(geo_path.read_text(encoding="utf-8"))
         for row in rows:
             coord = station_geo.get(row["name"])
-            if coord and len(coord) == 2:
-                row["lng"] = f"{coord[0]:.6f}"
-                row["lat"] = f"{coord[1]:.6f}"
-                row["geo_precision"] = "station"
-                refined += 1
+            if not coord or len(coord) != 2:
+                continue
+            anchor = region_anchor.get(row["code"])
+            if anchor is not None:
+                d = haversine(coord[0], coord[1], anchor[0][0], anchor[0][1])
+                if d > anchor[1]:
+                    rejected.append(f"{row['name']}({row['city']},偏{d:.0f}km)")
+                    continue
+            row["lng"] = f"{coord[0]:.6f}"
+            row["lat"] = f"{coord[1]:.6f}"
+            row["geo_precision"] = "station"
+            refined += 1
         print(f"      真实坐标命中 {refined}/{len(rows)}（其余回落到区县/城市中心）")
+        if rejected:
+            print(f"      按站名校验后拒绝 {len(rejected)} 个（疑似同名站串位），例如：{rejected[:5]}")
     else:
         print("      未找到 station_geo.json，全部用区县/城市中心")
 
