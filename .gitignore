@@ -9,6 +9,8 @@ venv/
 # 前端
 node_modules/
 frontend/dist/
+# npm 缓存定向到仓库目录（避免写 C 盘），不入库
+.npm-cache/
 build2/
 release/
 .vite/
