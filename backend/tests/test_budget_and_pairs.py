@@ -114,7 +114,9 @@ def test_reach_cache_key_bumps_with_schema(tmp_path: Path):
         # 日期留空 = 明天，避免写死日期后随日子过期（normalize_date 只认 14 天内）
         asyncio.run(service.search("深圳", 60, None, ["G"], False, _noop))
 
-    assert captured and captured[0].startswith("v9|"), captured
+    # v10：聚合结果新增 query.departures（实际出发站统计）。
+    # 这个断言故意写死版本号，改口径时必须显式改这里，避免悄悄命中旧结构的结果。
+    assert captured and captured[0].startswith("v10|"), captured
     cache.close()
 
 

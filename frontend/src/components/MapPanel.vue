@@ -356,11 +356,25 @@ onMounted(async () => {
     }
   })
 
-  // 悬停站点 → 父级展开侧边栏显示该县天气。hover 抖动交给父级去抖。
+  // 悬停站点 → 父级展开侧边栏显示该县天气。
+  //
+  // 这里必须过滤「假悬停」：抽屉是覆盖在地图上的，关闭抽屉后指针位置没变，
+  // 浏览器会把 mousemove 重新派发给 canvas，zrender 判定命中了红点 → 又弹抽屉，
+  // 于是出现「关掉一个又跳出一个」。判据是鼠标是否真的移动过。
+  let lastHoverAt = 0
+  let lastHoverPos = { x: -999, y: -999 }
   chart.value.on('mouseover', (params: any) => {
-    if (params.seriesType === 'scatter' && params.data?.place) {
-      emit('hover', params.data.place)
-    }
+    if (params.seriesType !== 'scatter' || !params.data?.place) return
+    const ev = params.event?.event
+    const x = Number(ev?.offsetX ?? 0)
+    const y = Number(ev?.offsetY ?? 0)
+    const moved = Math.hypot(x - lastHoverPos.x, y - lastHoverPos.y)
+    const now = Date.now()
+    // 450ms 内且几乎没移动 → 视为遮挡解除后的重复命中，不是用户想看
+    if (now - lastHoverAt < 450 && moved < 12) return
+    lastHoverAt = now
+    lastHoverPos = { x, y }
+    emit('hover', params.data.place)
   })
   // 明细态的漫游限制：拖动/缩放后把中心点夹回可达包围盒，避免拖出到空白区
   chart.value.on('georoam', () => {

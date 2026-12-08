@@ -40,7 +40,8 @@ const sortLabel = { time: '车程', price: '票价', trains: '车次' } as const
 
 <template>
   <div class="results">
-    <div class="results-head">
+    <!-- 没有结果时不占标题栏，把空间让给引导语 -->
+    <div v-if="hasResult" class="results-head">
       <div class="results-title">
         可以去的县市
         <span class="count" v-if="hasResult">

@@ -116,6 +116,13 @@ let unsubscribe: (() => void) | null = null
 
 const maxMinutes = computed(() => Math.round(hours.value * 60))
 
+/** 实际出发站数：12306 按城市返回，一个代表站能带出同城多站的车次 */
+const departureCount = computed(() => {
+  const q = result.value?.query as any
+  if (q?.departures?.length) return q.departures.length
+  return q?.origin_stations?.length ?? 0
+})
+
 const originPoint = computed(() => {
   const c = result.value?.query.origin_center
   if (!c) return null
@@ -358,8 +365,11 @@ async function runSearch(force = false) {
 
 // 悬停站点：去抖后打开侧边栏（避免鼠标划过时抽屉疯狂切换）
 let hoverTimer: number | undefined
+// 关闭抽屉后短暂冷却：关闭按钮压在地图上方，解除遮罩的瞬间很容易再次命中红点
+let hoverCooldownUntil = 0
 function onStationHover(place: string) {
   if (!place || place === drawerPlace.value) return
+  if (Date.now() < hoverCooldownUntil) return
   window.clearTimeout(hoverTimer)
   hoverTimer = window.setTimeout(() => openCard(place), 120)
 }
@@ -372,6 +382,8 @@ function openCard(place: string) {
 function closeDrawer() {
   drawerPlace.value = null
   activePlace.value = null
+  hoverCooldownUntil = Date.now() + 400
+  window.clearTimeout(hoverTimer)
 }
 
 // ---- 在线更新 ----
@@ -874,13 +886,16 @@ onBeforeUnmount(() => {
             <div class="k">县 / 区</div>
           </div>
           <div class="stat">
-            <div class="v">{{ result.query.origin_stations.length }}</div>
+            <div class="v">{{ departureCount }}</div>
             <div class="k">出发站</div>
           </div>
         </div>
 
         <div v-if="result" style="font-size: 11px; color: var(--muted); line-height: 1.8">
-          <div>出发站：{{ result.query.origin_stations.join('、') }}</div>
+          <div v-if="result.query.departures?.length">
+            实际出发站：{{ result.query.departures.map((d: any) => d.name).join('、') }}
+          </div>
+          <div v-else>出发站：{{ result.query.origin_stations.join('、') }}</div>
           <div>数据抓取于 {{ result.query.fetched_at.replace('T', ' ') }}</div>
           <div v-if="result.query.reference_date">
             时刻表参考 {{ result.query.reference_date }}（跨日复用，车次可能微调）

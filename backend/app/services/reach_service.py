@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date as date_cls, datetime, timedelta
 from typing import Awaitable, Callable
 
@@ -80,7 +80,9 @@ class ReachService:
 
         city = self.repo.resolve_city(origin)
         # 聚合口径一改就必须升版本号，否则用户会继续命中旧口径的缓存结果
-        cache_key = f"v9|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
+        # 版本前缀：结果结构有变就升，让旧缓存失效（重算只读 od_cache，不联网）
+        # v10: query 增加 departures（实际出发站统计）
+        cache_key = f"v10|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
 
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
@@ -490,10 +492,17 @@ class ReachService:
     ) -> dict:
         stations_out: list[dict] = []
         points: list[dict] = []
+        # 实际出发站统计：我们只拿一个代表站去查，但 12306 会按城市返回，
+        # 结果里其实混着同城其它站的车次（深圳北/深圳/福田…）。只显示"1"会让人
+        # 误以为漏查了，这里按真实车次来源统计。
+        dep_counter: Counter[str] = Counter()
 
         for code, item in found.items():
             st: Station = item["station"]
             all_trains: list[Train] = item["trains"]
+            for t in all_trains:
+                if t.from_code:
+                    dep_counter[t.from_code] += 1
             # 最低票价要覆盖全部车次，不能只看最快的几趟
             priced_all = [(t, t.cheapest()) for t in all_trains]
             priced_all = [(t, p) for t, p in priced_all if p]
@@ -605,6 +614,10 @@ class ReachService:
                 "origin": city.name,
                 "origin_center": [city.lng, city.lat],
                 "origin_stations": [o.name for o in origins],
+                "departures": [
+                    {"name": (self.repo.get(code).name if self.repo.get(code) else code), "trains": n}
+                    for code, n in dep_counter.most_common(12)
+                ],
                 "max_minutes": max_minutes,
                 "date": travel_date,
                 "train_types": types,
