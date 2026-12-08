@@ -79,7 +79,7 @@ async def lifespan(app: FastAPI):
     app.state.reach_service = ReachService(settings, repo, cache, client)
     app.state.hub = TaskHub()
     app.state.update_service = UpdateService(settings, APP_VERSION)
-    app.state.settings_service = SettingsService(settings, cache)
+    app.state.settings_service = SettingsService(settings, cache, APP_VERSION)
 
     yield
 

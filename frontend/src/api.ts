@@ -225,6 +225,7 @@ export interface AppSettings {
   auto_update: boolean
   offline: boolean
   db_size_mb: number
+  cache?: { od_cache: number; reach_cache: number; station_hsr: number }
 }
 
 export async function getSettings(): Promise<AppSettings> {
@@ -239,6 +240,22 @@ export async function saveSettings(p: Partial<AppSettings>): Promise<{ ok: boole
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(p),
   })
+  if (!res.ok) throw new Error(await _err(res))
+  return res.json()
+}
+
+export async function clearCache(scope: 'results' | 'all'): Promise<{ ok: boolean; deleted: number; db_size_mb: number }> {
+  const res = await fetch('/api/settings/clear-cache', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scope }),
+  })
+  if (!res.ok) throw new Error(await _err(res))
+  return res.json()
+}
+
+export async function exportDiagnostics(): Promise<{ ok: boolean; path: string }> {
+  const res = await fetch('/api/settings/diagnostics', { method: 'POST' })
   if (!res.ok) throw new Error(await _err(res))
   return res.json()
 }

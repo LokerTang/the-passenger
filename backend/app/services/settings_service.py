@@ -22,9 +22,10 @@ OWNED_DIRS = ("updates",)
 
 
 class SettingsService:
-    def __init__(self, settings, cache):
+    def __init__(self, settings, cache, app_version: str = "unknown"):
         self.settings = settings
         self.cache = cache
+        self.app_version = app_version
 
     # ---------------------------------------------------------------- #
     def current(self) -> dict:
@@ -34,7 +35,89 @@ class SettingsService:
             "auto_update": bool(self.settings.auto_update),
             "offline": bool(self.settings.offline),
             "db_size_mb": round(_db_size(self.settings.db_path) / 1024 / 1024, 1),
+            "cache": self.cache.stats(),
         }
+
+    # ---------------------------------------------------------------- #
+    def clear_cache(self, scope: str) -> dict:
+        """清缓存自救：results 只清派生结果，all 连原始数据一起清。"""
+        if scope == "results":
+            n = self.cache.clear_results()
+        elif scope == "all":
+            n = self.cache.clear_all()
+        else:
+            raise BadRequest("scope 只能是 results 或 all")
+        log.info("用户清空缓存 scope=%s，删除 %d 条", scope, n)
+        return {"ok": True, "deleted": n, "db_size_mb": round(_db_size(self.settings.db_path) / 1024 / 1024, 1)}
+
+    # ---------------------------------------------------------------- #
+    def export_diagnostics(self) -> dict:
+        """把版本、环境、库统计、配置和日志尾部打包成一个 txt 交给用户反馈问题。
+
+        绝不包含任何用户隐私内容（本项目本来就不采集），只有运行状态。
+        """
+        import platform
+
+        data_dir = Path(self.settings.user_data_dir)
+        lines: list[str] = []
+        add = lines.append
+
+        add("高铁旅人 · 诊断信息")
+        add("=" * 40)
+        add(f"生成时间: {time.strftime('%Y-%m-%d %H:%M:%S')}")
+        add(f"应用版本: {self.app_version}")
+        add(f"平台: {platform.platform()}")
+        add(f"Python: {platform.python_version()}")
+        add(f"打包运行: {bool(getattr(sys, 'frozen', False))}")
+        add("")
+        add("-- 数据位置 --")
+        add(f"数据目录: {data_dir}")
+        add(f"数据库: {self.settings.db_path}")
+        add(f"库体积: {round(_db_size(self.settings.db_path) / 1024 / 1024, 1)} MB")
+        add("")
+        add("-- 缓存统计 --")
+        for k, v in self.cache.stats().items():
+            add(f"{k}: {v}")
+        add("")
+        add("-- 运行参数 --")
+        for key in (
+            "rate_per_sec",
+            "max_concurrency",
+            "burst_size",
+            "pause_seconds",
+            "cache_reuse_days",
+            "cache_retain_days",
+            "cache_max_mb",
+            "offline",
+            "auto_update",
+        ):
+            add(f"{key}: {getattr(self.settings, key, 'n/a')}")
+        add("")
+        add("-- 配置文件 --")
+        try:
+            cfg = appconfig.load()
+            for k, v in cfg.items():
+                # 只留路径类与开关，避免把任何潜在敏感值带出去
+                if k in ("data_dir", "auto_update", "offline"):
+                    add(f"{k}: {v}")
+        except Exception as exc:  # noqa: BLE001
+            add(f"读取失败: {exc}")
+        add("")
+        add("-- 日志尾部 --")
+        log_file = appconfig.config_dir() / "app.log"
+        if log_file.exists():
+            try:
+                tail = log_file.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]
+                lines.extend(tail)
+            except Exception as exc:  # noqa: BLE001
+                add(f"读取日志失败: {exc}")
+        else:
+            add("（无日志文件：开发模式下日志只输出到控制台）")
+
+        out = data_dir / f"diagnostics-{time.strftime('%Y%m%d-%H%M%S')}.txt"
+        out.write_text("\n".join(lines), encoding="utf-8")
+        log.info("已导出诊断文件 %s", out)
+        return {"ok": True, "path": str(out)}
 
     # ---------------------------------------------------------------- #
     def update(self, payload: dict) -> dict:

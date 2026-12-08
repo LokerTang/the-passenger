@@ -366,6 +366,47 @@ class CacheRepo:
             log.info("本地库超过 %d MB，按最久未用清理 %d 条 OD 记录", max_mb, deleted)
         return deleted
 
+    def clear_results(self) -> int:
+        """清空派生结果缓存（reach_cache）。od_cache 保留，下次查询本地重算。"""
+        with self._lock, self._conn:
+            cur = self._conn.execute("DELETE FROM reach_cache")
+            n = cur.rowcount or 0
+        self._truncate_wal()
+        return n
+
+    def clear_all(self) -> int:
+        """清空全部缓存（结果 + 原始 OD + 探测结论），相当于"重新攒数据"。"""
+        with self._lock, self._conn:
+            n = 0
+            for table in ("reach_cache", "od_cache", "station_hsr"):
+                cur = self._conn.execute(f"DELETE FROM {table}")
+                n += cur.rowcount or 0
+        self._truncate_wal()
+        with self._lock:
+            prev = self._conn.isolation_level
+            self._conn.isolation_level = None
+            try:
+                self._conn.execute("VACUUM")
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                self._conn.isolation_level = prev
+        return n
+
+    def stats(self) -> dict:
+        """诊断用的表级统计。"""
+        with self._lock:
+            def count(table: str) -> int:
+                try:
+                    return self._conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                except sqlite3.Error:
+                    return -1
+
+            return {
+                "od_cache": count("od_cache"),
+                "reach_cache": count("reach_cache"),
+                "station_hsr": count("station_hsr"),
+            }
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()

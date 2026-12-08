@@ -18,6 +18,10 @@ class SettingsUpdate(BaseModel):
     offline: bool | None = None
 
 
+class ClearCacheReq(BaseModel):
+    scope: str = Field(default="results", description="results=只清结果缓存；all=连原始数据一起清")
+
+
 @router.get("")
 async def get_settings(request: Request) -> dict:
     return _svc(request).current()
@@ -32,3 +36,13 @@ async def update_settings(req: SettingsUpdate, request: Request) -> dict:
 @router.post("/restart")
 async def restart(request: Request) -> dict:
     return _svc(request).restart()
+
+
+@router.post("/clear-cache")
+async def clear_cache(req: ClearCacheReq, request: Request) -> dict:
+    return _svc(request).clear_cache(req.scope)
+
+
+@router.post("/diagnostics")
+async def diagnostics(request: Request) -> dict:
+    return _svc(request).export_diagnostics()

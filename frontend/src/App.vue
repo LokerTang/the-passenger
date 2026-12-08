@@ -3,13 +3,16 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import MapPanel from './components/MapPanel.vue'
 import CountyDrawer from './components/CountyDrawer.vue'
 import ResultList from './components/ResultList.vue'
+import SettingsPanel from './components/SettingsPanel.vue'
 import { loadStaticIndex, loadStaticResult, type StaticIndex } from './staticdata'
 import { loadKeys, loadLastQuery, placeKey, saveKeys, saveLastQuery } from './storage'
 import {
   applyUpdate,
   checkUpdate,
+  clearCache,
   createReach,
   downloadUpdate,
+  exportDiagnostics,
   fetchStats,
   getSettings,
   getUpdateState,
@@ -398,11 +401,14 @@ async function restartToApply() {
 // ---- 设置 / 菜单 / 快捷键 / 关于 ----
 const settingsOpen = ref(false)
 const settings = ref<AppSettings | null>(null)
+const clearing = ref(false)
+const exporting = ref(false)
 const settingsError = ref('')
 const dataDirInput = ref('')
 const saving = ref(false)
 const needRestart = ref(false)
-const APP_VERSION = '0.2.2'
+// 版本由 vite.config.ts 从根目录 version.json 注入，避免写死不同步
+const APP_VERSION = __APP_VERSION__
 const APP_AUTHOR = '呆呆呆呆带鱼（Loker2077）'
 const APP_CONTACT = 'https://gitee.com/loker2077/the-passenger'
 const APP_EMAIL = '512458803@qq.com'
@@ -422,6 +428,37 @@ async function openSettings() {
 function closeSettings() {
   settingsOpen.value = false
   needRestart.value = false
+}
+
+async function onClearCache(scope: 'results' | 'all') {
+  clearing.value = true
+  settingsError.value = ''
+  try {
+    const r = await clearCache(scope)
+    settings.value = await getSettings()
+    notice.value =
+      scope === 'all'
+        ? `已清空全部缓存（${r.deleted} 条），下次查询需要重新联网搜集`
+        : `已清空结果缓存（${r.deleted} 条），时刻表仍保留`
+    result.value = null
+  } catch (e) {
+    settingsError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    clearing.value = false
+  }
+}
+
+async function onExportDiagnostics() {
+  exporting.value = true
+  settingsError.value = ''
+  try {
+    const r = await exportDiagnostics()
+    notice.value = `诊断文件已保存到 ${r.path}`
+  } catch (e) {
+    settingsError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    exporting.value = false
+  }
 }
 
 async function applySettings() {
@@ -855,69 +892,28 @@ onBeforeUnmount(() => {
       @toggle-visited="toggleVisited(drawerCard)"
     />
 
-    <!-- 设置 / 关于 面板 -->
-    <div v-if="settingsOpen" class="overlay" @click.self="closeSettings">
-      <div class="settings-panel">
-        <div class="sp-head">
-          <h2>设置</h2>
-          <button class="gear" @click="closeSettings">✕</button>
-        </div>
-
-        <div class="sp-section">
-          <div class="sp-title">数据存放位置</div>
-          <div class="sp-desc">默认在系统 AppData 下。换位置会把现有数据库整体迁移过去，原路径不留下任何文件。</div>
-          <input v-model="dataDirInput" class="sp-input" placeholder="输入绝对路径，如 D://AppData//ThePassenger" />
-          <div class="sp-desc" style="color: var(--muted)">当前：{{ settings?.data_dir }}（{{ settings?.db_size_mb }} MB）</div>
-        </div>
-
-        <div class="sp-section" v-if="settings">
-          <div class="sp-title">开关</div>
-          <label class="sp-row">
-            <span>接收更新提示</span>
-            <input type="checkbox" v-model="settings.auto_update" />
-          </label>
-          <label class="sp-row">
-            <span>离线模式（完全依赖本地快照，不联网）</span>
-            <input type="checkbox" v-model="settings.offline" />
-          </label>
-        </div>
-
-        <div class="sp-section">
-          <div class="sp-title">快捷键</div>
-          <table class="sp-keys">
-            <tr><td>/</td><td>聚焦出发地输入框</td></tr>
-            <tr><td>Ctrl + Enter</td><td>立即开始查询</td></tr>
-            <tr><td>1 – 5</td><td>把时长档位设为 1–5 小时</td></tr>
-            <tr><td>Esc</td><td>关闭面板 / 抽屉</td></tr>
-          </table>
-        </div>
-
-        <div class="sp-section">
-          <div class="sp-title">关于</div>
-          <div class="sp-desc">
-            高铁旅人 · The Passenger v{{ APP_VERSION }}<br />
-            作者：{{ APP_AUTHOR }}<br />
-            邮箱：{{ APP_EMAIL }}<br />
-            仓库：<a :href="APP_CONTACT" target="_blank" style="color: var(--teal)">{{ APP_CONTACT }}</a>
-          </div>
-          <div class="sp-desc" style="margin-top: 8px">
-            时刻表数据来自 12306 公开查询页面，仅供个人出行参考。本应用不提供任何购票、代购、抢票、候补能力。
-          </div>
-        </div>
-
-        <div v-if="settingsError" class="sp-error">{{ settingsError }}</div>
-        <div v-if="needRestart" class="sp-error" style="color: var(--teal)">
-          数据已迁移到新位置，需要重启生效。
-        </div>
-
-        <div class="sp-foot">
-          <button v-if="needRestart" class="update-btn" style="width: auto; padding: 8px 16px" @click="doRestart">重启</button>
-          <button class="update-btn" style="width: auto; padding: 8px 16px" :disabled="saving" @click="applySettings">
-            {{ saving ? '保存中…' : '保存' }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <SettingsPanel
+      v-if="settingsOpen"
+      :settings="settings"
+      :data-dir="dataDirInput"
+      :saving="saving"
+      :error="settingsError"
+      :need-restart="needRestart"
+      :version="APP_VERSION"
+      :author="APP_AUTHOR"
+      :email="APP_EMAIL"
+      :repo="APP_CONTACT"
+      :clearing="clearing"
+      :exporting="exporting"
+      @close="closeSettings"
+      @update:data-dir="dataDirInput = $event"
+      @update:auto-update="settings && (settings.auto_update = $event)"
+      @update:offline="settings && (settings.offline = $event)"
+      @save="applySettings"
+      @restart="doRestart"
+      @clear-cache="onClearCache"
+      @export-diagnostics="onExportDiagnostics"
+    />
   </div>
 </template>
 
@@ -952,40 +948,6 @@ onBeforeUnmount(() => {
 </style>
 
 <style scoped>
-.overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(34, 31, 27, 0.35);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 60;
-}
-.settings-panel {
-  width: min(460px, 90vw);
-  max-height: 84vh;
-  overflow: auto;
-  background: #fbf7ef;
-  border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  padding: 22px 24px;
-  box-shadow: 0 18px 50px rgba(34, 31, 27, 0.22);
-}
-.sp-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-.sp-head h2 { font-size: 17px; margin: 0; }
-.sp-section { margin-top: 18px; }
-.sp-title { font-size: 12px; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 6px; }
-.sp-desc { font-size: 12px; line-height: 1.7; color: var(--ink); }
-.sp-input { width: 100%; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 13px; font-family: inherit; margin-top: 6px; }
-.sp-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; font-size: 13px; cursor: pointer; }
-.sp-row input { width: 18px; height: 18px; accent-color: var(--teal); }
-.sp-keys { width: 100%; border-collapse: collapse; font-size: 12px; }
-.sp-keys td { padding: 4px 6px; border-bottom: 1px solid var(--line); }
-.sp-keys td:first-child { color: var(--accent); font-weight: 600; white-space: nowrap; width: 90px; }
-.sp-error { margin-top: 12px; padding: 8px 10px; border-radius: 8px; background: rgba(196, 85, 45, 0.1); color: var(--accent); font-size: 12px; }
-.sp-foot { margin-top: 18px; display: flex; gap: 10px; justify-content: flex-end; }
-.gear { background: none; border: none; cursor: pointer; font-size: 15px; color: var(--muted); padding: 0 6px; }
-.gear:hover { color: var(--ink); }
 .dep-range {
   color: var(--muted);
   font-size: 11px;
