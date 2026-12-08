@@ -439,6 +439,29 @@ def main() -> int:
     geo_path = DATA_DIR / "station_geo.json"
     refined = 0
     rejected: list[str] = []
+
+    # 省 -> 该省所有中心点（地级市 + 区县），用于「本省距离」校验。
+    # 阈值 140km：香樟路（自称湖南，坐标在武汉，离湖南最近中心 147km）会被拦，
+    # 而石梯（四川达州真站，离最近中心 127km）这类真·偏远站会保留。
+    prov_centers: dict[str, list[tuple[float, float]]] = {}
+    for p in provinces:
+        pts: list[tuple[float, float]] = []
+        for c in p.children or []:
+            if c.center:
+                pts.append((c.center[0], c.center[1]))
+            for d in c.children or []:
+                if d.center:
+                    pts.append((d.center[0], d.center[1]))
+        prov_centers[p.name] = pts
+
+    def _min_dist_in_province(prov: str, lng: float, lat: float) -> float:
+        best = float("inf")
+        for plng, plat in prov_centers.get(prov, ()):
+            d = haversine(lng, lat, plng, plat)
+            if d < best:
+                best = d
+        return best
+
     if geo_path.exists():
         station_geo = json.loads(geo_path.read_text(encoding="utf-8"))
         for row in rows:
@@ -450,6 +473,14 @@ def main() -> int:
                 d = haversine(coord[0], coord[1], anchor[0][0], anchor[0][1])
                 if d > anchor[1]:
                     rejected.append(f"{row['name']}({row['city']},偏{d:.0f}km)")
+                    continue
+            # 第二道：离「本省任何中心」都超过 140km，说明坐标落到了别的省，
+            # 属于同名站串位（如香樟路：自称长沙，坐标却在武汉）。
+            own_prov = row.get("province") or ""
+            if own_prov and prov_centers.get(own_prov):
+                dp = _min_dist_in_province(own_prov, coord[0], coord[1])
+                if dp > 140.0:
+                    rejected.append(f"{row['name']}({row['city']},跨省{dp:.0f}km)")
                     continue
             row["lng"] = f"{coord[0]:.6f}"
             row["lat"] = f"{coord[1]:.6f}"

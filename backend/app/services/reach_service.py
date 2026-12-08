@@ -80,7 +80,7 @@ class ReachService:
 
         city = self.repo.resolve_city(origin)
         # 聚合口径一改就必须升版本号，否则用户会继续命中旧口径的缓存结果
-        cache_key = f"v8|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
+        cache_key = f"v9|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
 
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
