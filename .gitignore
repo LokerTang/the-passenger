@@ -37,5 +37,7 @@ backend/data/raw/
 Thumbs.db
 release_out/
 build_release/
-release_out/
-build_release/
+
+# 开发工具内部状态（记忆/自动化执行记录统一放 memory/，工具自己的目录不入库）
+.workbuddy/
+
