@@ -849,10 +849,35 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div v-if="!result && !busy" class="empty-state">
+          <div v-if="!result && !busy" class="empty-state onboard">
             <div class="big">周末只有两天，但县城有很多个</div>
-            <div>选个出发地，再选一个能接受的车程，地图会告诉你半径内的县市。</div>
-            <div style="margin-top: 10px; font-size: 12px">
+            <div>它不卖票，只回答一个问题：这个周末，我能去哪些没去过的地方。</div>
+
+            <div class="steps">
+              <div class="step">
+                <span class="num">1</span>
+                <div>
+                  <b>选出发地</b>
+                  <div>输入你所在的城市，或点下面的快捷城市</div>
+                </div>
+              </div>
+              <div class="step">
+                <span class="num">2</span>
+                <div>
+                  <b>拖到能接受的车程</b>
+                  <div>按「最短直达历时」算，不是公里数</div>
+                </div>
+              </div>
+              <div class="step">
+                <span class="num">3</span>
+                <div>
+                  <b>点开卡片看车次</b>
+                  <div>顺手 ☆ 收藏、✓ 标记去过，下次就知道该去哪儿了</div>
+                </div>
+              </div>
+            </div>
+
+            <div style="margin-top: 14px; font-size: 12px">
               试试 <span class="kbd">深圳</span> + <span class="kbd">3 小时</span>
             </div>
           </div>
