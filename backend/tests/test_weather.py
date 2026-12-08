@@ -83,3 +83,15 @@ def test_request_failure_degrades_to_empty():
     svc._request = wrapper  # type: ignore[assignment]
     out = asyncio.run(svc.fetch([(117.0, 36.0)]))
     assert out["points"] == []
+
+
+def test_num_never_returns_nan():
+    """上游偶发 null/字符串，绝不能变成 NaN 传给前端（曾导致 tooltip 显示 NaN）。"""
+    from app.services.weather_service import _num
+
+    assert _num(2.34) == 2.3
+    assert _num(None) is None
+    assert _num("12") is None
+    assert _num(True) is None
+    assert _num(float("nan")) is None
+    assert _num(float("inf")) is None

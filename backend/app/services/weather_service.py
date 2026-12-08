@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 
 import httpx
@@ -66,6 +67,16 @@ def describe(code: int | None) -> tuple[str, str, str]:
     if code is None:
         return "未知", "❔", "cloud"
     return WMO.get(int(code), ("未知", "❔", "cloud"))
+
+
+def _num(v) -> float | None:
+    """数值兜底：第三方偶尔给 null/字符串/NaN，一律过滤，绝不把脏值传给前端。"""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    f = float(v)
+    if not math.isfinite(f):
+        return None
+    return round(f, 1)
 
 
 def _key(lng: float, lat: float) -> str:
@@ -129,7 +140,10 @@ class WeatherService:
             params = {
                 "latitude": lats,
                 "longitude": lngs,
-                "current": "temperature_2m,weather_code,is_day",
+                "current": (
+                    "temperature_2m,weather_code,is_day,"
+                    "apparent_temperature,relative_humidity_2m,wind_speed_10m"
+                ),
                 "timezone": "Asia/Shanghai",
             }
             try:
@@ -155,6 +169,9 @@ class WeatherService:
                     "icon": icon,
                     "kind": kind,
                     "is_day": bool(cur.get("is_day", 1)),
+                    "feels": _num(cur.get("apparent_temperature")),
+                    "humidity": _num(cur.get("relative_humidity_2m")),
+                    "wind": _num(cur.get("wind_speed_10m")),
                 }
         return out
 

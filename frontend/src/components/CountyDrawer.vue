@@ -8,6 +8,10 @@ defineProps<{
   card: any
   favorite: boolean
   visited: boolean
+  /** 该县天气；离线或无数据时为 null */
+  weather: any | null
+  /** offline / loading / error / ok / none */
+  weatherState: 'offline' | 'loading' | 'error' | 'ok' | 'none'
 }>()
 
 const emit = defineEmits<{
@@ -46,6 +50,31 @@ function fmtMinutes(m: number) {
         <button class="ghost-btn" style="padding: 4px 9px; font-size: 12px" @click="emit('close')">
           关闭
         </button>
+      </div>
+
+      <div class="wx-block">
+        <template v-if="weatherState === 'offline'">
+          <div class="wx-hint">离线模式下暂不支持天气查询哦~</div>
+        </template>
+        <template v-else-if="weatherState === 'loading'">
+          <div class="wx-hint">正在查询天气…</div>
+        </template>
+        <template v-else-if="weatherState === 'error'">
+          <div class="wx-hint">天气暂时取不到，稍后再试</div>
+        </template>
+        <template v-else-if="weather && weatherState === 'ok'">
+          <div class="wx-main">
+            <span class="wx-icon">{{ weather.icon }}</span>
+            <span class="wx-temp">{{ weather.temp === null ? '--' : weather.temp }}°</span>
+            <span class="wx-text">{{ weather.text }}</span>
+          </div>
+          <div class="wx-meta">
+            <span v-if="weather.feels !== null && weather.feels !== undefined">体感 {{ weather.feels }}°</span>
+            <span v-if="weather.humidity !== null && weather.humidity !== undefined">湿度 {{ weather.humidity }}%</span>
+            <span v-if="weather.wind !== null && weather.wind !== undefined">风速 {{ weather.wind }} km/h</span>
+          </div>
+          <div class="wx-credit">Weather data by Open-Meteo.com</div>
+        </template>
       </div>
 
       <div v-for="st in card.stations" :key="st.code" style="margin-bottom: 18px">

@@ -94,7 +94,7 @@ const sortLabel = { time: '车程', price: '票价', trains: '车次' } as const
         </div>
       </div>
 
-      <div style="margin-top: 14px; font-size: 12px">
+      <div style="margin-top: 8px; font-size: 11.5px">
         试试 <span class="kbd">深圳</span> + <span class="kbd">3 小时</span>
       </div>
     </div>

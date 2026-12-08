@@ -6,7 +6,6 @@ import ResultList from './components/ResultList.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import { loadStaticIndex, loadStaticResult, type StaticIndex } from './staticdata'
 import { loadKeys, loadLastQuery, placeKey, saveKeys, saveLastQuery } from './storage'
-import { buildBadges } from './weather'
 import {
   applyUpdate,
   checkUpdate,
@@ -29,6 +28,7 @@ import {
   type CityHit,
   type ProgressEvent,
   type ReachResult,
+  type WeatherPoint,
   type UpdateInfo,
 } from './api'
 
@@ -182,6 +182,21 @@ const groupedCards = computed(() => {
 
 const drawerCard = computed(() => flatCards.value.find((c) => c.county === drawerPlace.value) || null)
 
+/** 抽屉里的天气状态：离线/加载中/失败/有数据，四态由模板分别呈现 */
+const drawerWeather = computed<WeatherPoint | null>(() => {
+  const c = drawerCard.value
+  if (!c) return null
+  return weatherByPlace.value.get(c.county) || null
+})
+const drawerWeatherState = computed<'offline' | 'loading' | 'error' | 'ok' | 'none'>(() => {
+  if (!drawerCard.value) return 'none'
+  if (runtime.value && runtime.value.weather_available === false) return 'offline'
+  if (drawerWeather.value) return 'ok'
+  if (weatherLoading.value) return 'loading'
+  if (weatherFailed.value) return 'error'
+  return 'loading'
+})
+
 const sliderBg = computed(() => {
   const pct = ((hours.value - 1) / 4) * 100
   return `linear-gradient(90deg, var(--accent) ${pct}%, var(--line-strong) ${pct}%)`
@@ -270,9 +285,10 @@ function handleEvent(evt: ProgressEvent) {
     }
     if (evt.result) {
       result.value = evt.result
-      weatherOn.value = false
-      weatherPoints.value = []
+      weatherByPlace.value = new Map()
+      weatherFailed.value = false
       rememberQuery()
+      prefetchWeather()
       const s = evt.result.stats
       if (s.blocked) notice.value = '部分线路因访问限制未能查询，结果可能不完整。'
       else if (s.offline_miss && s.county_count === 0)
@@ -313,8 +329,6 @@ async function runSearch(force = false) {
       }
       const r = await loadStaticResult(hit, hours.value)
       result.value = r
-      weatherOn.value = false
-      weatherPoints.value = []
       busy.value = false
       rememberQuery()
     } catch (e: any) {
@@ -340,6 +354,14 @@ async function runSearch(force = false) {
     busy.value = false
     errorMsg.value = e?.message || '查询失败'
   }
+}
+
+// 悬停站点：去抖后打开侧边栏（避免鼠标划过时抽屉疯狂切换）
+let hoverTimer: number | undefined
+function onStationHover(place: string) {
+  if (!place || place === drawerPlace.value) return
+  window.clearTimeout(hoverTimer)
+  hoverTimer = window.setTimeout(() => openCard(place), 120)
 }
 
 function openCard(place: string) {
@@ -411,11 +433,12 @@ const settings = ref<AppSettings | null>(null)
 const clearing = ref(false)
 const exporting = ref(false)
 
-// 天气遮罩：仅联网可用，数据按县去重抽稀后交给地图
+// 天气：不再做地图叠层，改为悬停站点时在侧边栏展示该县详情。
+// 联网默认可用，离线默认关闭（抽屉里给一句提示）。
 const runtime = ref<{ offline: boolean; weather_available: boolean } | null>(null)
-const weatherOn = ref(false)
-const weatherPoints = ref<any[]>([])
-const weatherBusy = ref(false)
+const weatherByPlace = ref<Map<string, WeatherPoint>>(new Map())
+const weatherLoading = ref(false)
+const weatherFailed = ref(false)
 const settingsError = ref('')
 const dataDirInput = ref('')
 const saving = ref(false)
@@ -443,41 +466,30 @@ function closeSettings() {
   needRestart.value = false
 }
 
-/** 开关天气遮罩：先取当前结果里的县市点，去重抽稀后批量查天气 */
-async function toggleWeather() {
-  if (weatherBusy.value) return
-  if (weatherOn.value) {
-    weatherOn.value = false
-    return
-  }
-  const pts = (result.value?.points || []).map((p) => ({
-    place: p.place,
-    city: p.city,
-    province: p.province,
-    lng: p.lng,
-    lat: p.lat,
-  }))
-  if (!pts.length) return
-  if (runtime.value && !runtime.value.weather_available) {
-    notice.value = '天气需要联网，离线模式下不可用'
-    return
-  }
+/** 预取当前结果所有县市的天气（一次批量请求，后端 30 分钟缓存兜底）。
+ *  联网时自动执行，离线则跳过 —— 所以界面上不再需要天气开关。 */
+async function prefetchWeather() {
+  const pts = result.value?.points || []
+  if (!pts.length || runtime.value?.weather_available === false) return
+  if (weatherByPlace.value.size || weatherLoading.value) return
 
-  weatherBusy.value = true
-  notice.value = ''
+  weatherLoading.value = true
+  weatherFailed.value = false
   try {
     const uniq = new Map<string, [number, number]>()
     for (const p of pts) uniq.set(`${p.lng.toFixed(2)},${p.lat.toFixed(2)}`, [p.lng, p.lat])
-    const coords = [...uniq.values()].slice(0, 300)
-    const res = await fetchWeather(coords)
-    weatherPoints.value = buildBadges(pts, res.points)
-    weatherOn.value = weatherPoints.value.length > 0
-    if (!weatherOn.value) notice.value = '天气数据暂时取不到，稍后再试'
-  } catch (e) {
-    weatherOn.value = false
-    notice.value = e instanceof Error ? e.message : '天气查询失败'
+    const res = await fetchWeather([...uniq.values()].slice(0, 300))
+    const m = new Map<string, WeatherPoint>()
+    const byCoord = new Map(res.points.map((w) => [`${w.lng.toFixed(2)},${w.lat.toFixed(2)}`, w]))
+    for (const p of pts) {
+      const w = byCoord.get(`${p.lng.toFixed(2)},${p.lat.toFixed(2)}`)
+      if (w && !m.has(p.place)) m.set(p.place, w)
+    }
+    weatherByPlace.value = m
+  } catch {
+    weatherFailed.value = true
   } finally {
-    weatherBusy.value = false
+    weatherLoading.value = false
   }
 }
 
@@ -911,11 +923,8 @@ onBeforeUnmount(() => {
           :max-minutes="maxMinutes"
           :active-place="activePlace"
           :isochrones="result?.isochrones || []"
-          :weather="weatherPoints"
-          :weather-on="weatherOn"
-          :weather-enabled="!!runtime?.weather_available"
           @select="openCard"
-          @toggle-weather="toggleWeather"
+          @hover="onStationHover"
         />
 
         <ResultList
@@ -945,6 +954,8 @@ onBeforeUnmount(() => {
       :card="drawerCard"
       :favorite="isFav(drawerCard)"
       :visited="isVisited(drawerCard)"
+      :weather="drawerWeather"
+      :weather-state="drawerWeatherState"
       @close="closeDrawer"
       @toggle-fav="toggleFav(drawerCard)"
       @toggle-visited="toggleVisited(drawerCard)"
