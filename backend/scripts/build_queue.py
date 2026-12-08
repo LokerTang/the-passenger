@@ -79,12 +79,21 @@ def coverage() -> dict[str, int]:
 
 
 def pick(counts: dict[str, int], threshold: int) -> str | None:
-    for city in QUEUE:
-        # 城市名与数据集里的全称对不上，做一次宽松匹配
+    """挑下一座城市：优先**完全没覆盖**的城市，其次覆盖最少的。
+
+    早先按 QUEUE 顺序返回第一座未达阈值的城市，结果会先把已有城市从 90 补到
+    110，迟迟轮不到零记录的新城——目标是"铺开 30 城"时这条路走不通。
+    改为按覆盖量升序（同量再按 QUEUE 顺序），零记录城市自然最先跑。
+    """
+    candidates: list[tuple[int, int, str]] = []
+    for idx, city in enumerate(QUEUE):
         hit = sum(v for k, v in counts.items() if k.startswith(city))
         if hit < threshold:
-            return city
-    return None
+            candidates.append((hit, idx, city))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: (x[0], x[1]))
+    return candidates[0][2]
 
 
 def main() -> int:
