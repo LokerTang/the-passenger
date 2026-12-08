@@ -131,7 +131,7 @@ const groupedCards = computed(() => {
 const drawerCard = computed(() => flatCards.value.find((c) => c.county === drawerPlace.value) || null)
 
 const sliderBg = computed(() => {
-  const pct = ((hours.value - 1) / 5) * 100
+  const pct = ((hours.value - 1) / 4) * 100
   return `linear-gradient(90deg, var(--accent) ${pct}%, var(--line-strong) ${pct}%)`
 })
 
@@ -492,7 +492,7 @@ function onKey(e: KeyboardEvent) {
   }
   if (!e.ctrlKey && !e.metaKey && !e.altKey && e.shiftKey === false) {
     const n = Number(e.key)
-    if (n >= 1 && n <= 6) {
+    if (n >= 1 && n <= 5) {
       hours.value = n
     }
   }
@@ -507,9 +507,9 @@ onMounted(() => {
   const params = new URLSearchParams(location.search)
   if (params.get('q')) origin.value = params.get('q')!
   if (params.get('h')) {
-    // 只接受 1–6 的整数小时；旧的分享链接可能带 2.5 这类半小时档，一律取整
+    // 只接受 1–5 的整数小时；旧的分享链接可能带 2.5/6 这类值，一律夹到 1–5
     const h = Math.round(Number(params.get('h')))
-    hours.value = h >= 1 && h <= 6 ? h : 3
+    hours.value = h >= 1 && h <= 5 ? h : 3
   }
   if (params.get('d')) dateStr.value = params.get('d')!
   if (params.get('auto') === '1') setTimeout(() => runSearch(false), 300)
@@ -588,7 +588,7 @@ onBeforeUnmount(() => {
             v-model.number="hours"
             type="range"
             min="1"
-            max="6"
+            max="5"
             step="1"
             :style="{ background: sliderBg }"
           />
@@ -862,7 +862,7 @@ onBeforeUnmount(() => {
           <table class="sp-keys">
             <tr><td>/</td><td>聚焦出发地输入框</td></tr>
             <tr><td>Ctrl + Enter</td><td>立即开始查询</td></tr>
-            <tr><td>1 – 6</td><td>把时长档位设为 1–6 小时</td></tr>
+            <tr><td>1 – 5</td><td>把时长档位设为 1–5 小时</td></tr>
             <tr><td>Esc</td><td>关闭面板 / 抽屉</td></tr>
           </table>
         </div>
