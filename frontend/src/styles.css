@@ -763,3 +763,105 @@ input[type='range']::-webkit-slider-thumb {
   border-radius: 4px;
   padding: 1px 5px;
 }
+
+/* ================================================================ 响应式 */
+/* 窄窗口 / 平板：主区改为单列，地图与结果纵向排列，允许整页滚动 */
+@media (max-width: 860px) {
+  html,
+  body,
+  #app {
+    height: auto;
+    min-height: 100%;
+  }
+  .app-shell {
+    height: auto;
+    min-height: 100vh;
+  }
+  .main {
+    grid-template-columns: 1fr;
+  }
+  .sidebar {
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    padding: 16px;
+  }
+  /* 原来靠父级高度撑开的两个 minmax 行，在移动端改成显式高度 */
+  .stage {
+    grid-template-rows: auto auto;
+  }
+  .map-wrap {
+    height: 46vh;
+    min-height: 300px;
+    border-bottom: 1px solid var(--line);
+  }
+  .results {
+    max-height: none;
+  }
+  /* 结果头部：标题和排序在窄屏会互相压扁，允许换行、按钮不收缩 */
+  .results-head {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+  .sort-tabs {
+    flex-wrap: wrap;
+  }
+  .sort-tabs button {
+    flex: none;
+    white-space: nowrap;
+  }
+  .cards {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+  /* 抽屉从底部弹出、铺满宽度，手机上好点按 */
+  .drawer-mask {
+    align-items: flex-end;
+  }
+  .drawer {
+    width: 100%;
+    max-width: none;
+    max-height: 82vh;
+    border-radius: 16px 16px 0 0;
+  }
+}
+
+/* 手机：进一步压缩头部、放大可点区域 */
+@media (max-width: 520px) {
+  .topbar {
+    padding: 10px 14px;
+  }
+  .brand h1 {
+    font-size: 17px;
+    white-space: nowrap;
+  }
+  .brand .latin,
+  .brand .tag {
+    display: none;
+  }
+  .sidebar {
+    padding: 14px 14px 12px;
+    gap: 14px;
+  }
+  .map-wrap {
+    height: 40vh;
+    min-height: 240px;
+  }
+  .cards {
+    grid-template-columns: 1fr;
+  }
+  .map-legend {
+    left: 10px;
+    bottom: 10px;
+    padding: 7px 9px;
+  }
+  /* 触摸目标不小于 40px，避免误触 */
+  .sort-tabs button,
+  .ghost-btn,
+  .primary-btn {
+    min-height: 40px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .city-input input {
+    font-size: 18px;
+  }
+}
