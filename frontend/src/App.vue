@@ -506,7 +506,11 @@ onMounted(() => {
   // 支持 ?q=深圳&h=3&auto=1 这类深链，方便分享具体一次查询
   const params = new URLSearchParams(location.search)
   if (params.get('q')) origin.value = params.get('q')!
-  if (params.get('h')) hours.value = Number(params.get('h')) || 3
+  if (params.get('h')) {
+    // 只接受 1–6 的整数小时；旧的分享链接可能带 2.5 这类半小时档，一律取整
+    const h = Math.round(Number(params.get('h')))
+    hours.value = h >= 1 && h <= 6 ? h : 3
+  }
   if (params.get('d')) dateStr.value = params.get('d')!
   if (params.get('auto') === '1') setTimeout(() => runSearch(false), 300)
 })
@@ -583,9 +587,9 @@ onBeforeUnmount(() => {
           <input
             v-model.number="hours"
             type="range"
-            min="0.5"
+            min="1"
             max="6"
-            step="0.5"
+            step="1"
             :style="{ background: sliderBg }"
           />
           <div class="time-hint">
