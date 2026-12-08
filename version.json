@@ -1,12 +1,12 @@
 {
-  "version": "0.2.7",
+  "version": "0.2.8",
   "released_at": "2026-12-08",
   "notes": [],
-  "page": "https://gitee.com/loker2077/the-passenger/releases/tag/v0.2.7",
+  "page": "https://gitee.com/loker2077/the-passenger/releases/tag/v0.2.8",
   "package": {
-    "name": "ThePassenger-v0.2.7-win64.zip",
-    "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.2.7/ThePassenger-v0.2.7-win64.zip",
-    "size": 60009417,
-    "sha256": "63bbb708466ec6107e9c574418344ac88b8d88c87ccb3bcf3c94921a98a8fac1"
+    "name": "ThePassenger-v0.2.8-win64.zip",
+    "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.2.8/ThePassenger-v0.2.8-win64.zip",
+    "size": 63881678,
+    "sha256": "6f1e02f4cc5a412d437a68c1323f6c2abe21d77184c3726b74b62e24c248ad2c"
   }
 }
