@@ -272,10 +272,20 @@ def tag_exists(version: str) -> bool:
 
 def commit_and_push_tag(version: str) -> None:
     git("add", "version.json", "backend/app/__init__.py")
-    git("commit", "-m", f"release: v{version}")
-    git("tag", "-a", f"v{version}", "-m", f"v{version}")
-    git("push", "origin", f"v{version}")
-    print(f"  已提交并推送 tag v{version}（main 未推，客户端还看不到）")
+    # 幂等：--skip-build 重跑时可能没有任何变更，git commit 会以 1 退出。
+    # diff --cached --quiet：返回 0 表示无差异，1 表示有差异。
+    has_staged = git("diff", "--cached", "--quiet", check=False, capture=True).returncode != 0
+    if has_staged:
+        git("commit", "-m", f"release: v{version}")
+    else:
+        print("  version.json / __init__.py 无变更，跳过提交")
+    # 幂等：tag 可能在之前一次失败的发布里建过了
+    if not tag_exists(version):
+        git("tag", "-a", f"v{version}", "-m", f"v{version}")
+        git("push", "origin", f"v{version}")
+        print(f"  已提交并推送 tag v{version}（main 未推，客户端还看不到）")
+    else:
+        print(f"  tag v{version} 已存在，跳过打 tag")
 
 
 # ------------------------------------------------------------------ #
@@ -342,8 +352,11 @@ def main() -> None:
     body = args.notes.read_text(encoding="utf-8") if args.notes else default_body(version, zip_path, digest, size)
 
     # 2) 先把提交和 tag 推上去（tag 不触发更新提示，main 才是开关）
-    if not args.skip_build:
-        commit_and_push_tag(version)
+    # 注意：--skip-build 也必须执行！它会 git add version.json 并提交。
+    # 之前写成 `if not args.skip_build`，导致 --skip-build + --publish 时
+    # 新 version.json（新 sha256）从未提交，最后推上去的是旧清单，
+    # 客户端下载新包后 sha256 校验失败——发布出过这个问题。
+    commit_and_push_tag(version)
 
     # 3) 建 Release + 传附件 + 验下载
     print()
