@@ -70,4 +70,8 @@ def apply_to_settings(settings) -> None:
         settings.user_data_dir = Path(data_dir)
         settings.db_path = Path(data_dir) / "passenger.db"
     settings.auto_update = bool(cfg.get("auto_update", True))
-    settings.offline = bool(cfg.get("offline", False))
+    # 环境变量 TP_OFFLINE 是操作者显式指定的（验证、截图、离线演示），优先级高于
+    # config.json。之前这里无条件覆盖，导致 TP_OFFLINE=1 被 config.json 的
+    # offline:false 抹掉，所谓"离线验证"其实仍在联网打 12306。
+    if os.environ.get("TP_OFFLINE") is None:
+        settings.offline = bool(cfg.get("offline", False))
