@@ -57,7 +57,8 @@ class Settings(BaseSettings):
     cache_ttl_minutes: int = Field(default=120, ge=5, le=1440)
     # 时刻表跨日复用窗口：时刻表一周都不变，没必要每天把整城重抓一遍
     cache_reuse_days: int = Field(default=30, ge=0, le=120)
-    max_minutes_limit: int = Field(default=360, ge=60, le=720)
+    # 支持的查询时长上限：界面只到 5 小时，后端不再接受更长的请求（也少跑数据）
+    max_minutes_limit: int = Field(default=300, ge=60, le=720)
 
     # 路径
     data_dir: Path = Field(default_factory=lambda: app_root() / "data")

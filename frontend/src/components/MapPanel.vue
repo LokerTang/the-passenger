@@ -18,7 +18,12 @@ const chart = shallowRef<echarts.ECharts | null>(null)
 const ready = ref(false)
 const hasData = ref(false)
 
+// 两种状态：概览（锁定视野，只看可达省份的淡色轮廓） / 明细（可漫游，只看红点车站）
+const detailMode = ref(false)
+
 const COLORS = ['#2f7f6f', '#5f9a63', '#a3ac4c', '#d9a441', '#c4552d']
+// 概览用的淡色填充：低饱和、浅，避免大块浓色显得廉价
+const LIGHT = ['#e3ece5', '#e8eedb', '#eef0d6', '#f3e8d4', '#f4e0d3']
 
 // 省份名归一化：数据里是「河北省/内蒙古自治区」全称，china.json 里是「河北/内蒙古」简称
 const SPECIAL_PROV: Record<string, string> = {
@@ -36,12 +41,9 @@ function normProv(name: string | undefined | null): string {
   return name.replace(/(省|市|特别行政区|自治区)$/, '')
 }
 
-// 当前下钻到的省份（null = 全国视图）
-const drilledProv = ref<string | null>(null)
-
 // 按省聚合：每个省有多少可达站、最快多久
 interface ProvAgg {
-  prov: string // 归一化后的省名（与 china.json 一致）
+  prov: string
   count: number
   minMinutes: number
   cities: number
@@ -68,82 +70,35 @@ const provAgg = computed<ProvAgg[]>(() => {
   }))
 })
 
-// 当前下钻省份内的点
-const drilledPoints = computed(() => {
-  if (!drilledProv.value) return []
-  return props.points.filter((p) => normProv(p.province) === drilledProv.value)
-})
+// 可抵达省份的集合（归一化名）
+const reachProvSet = computed(() => new Set(provAgg.value.map((a) => a.prov)))
 
-// 等时圈档位配色：时间越长颜色越深，从内到外由浅入深
-const BAND_COLORS: Record<number, string> = {
-  60: '#2f7f6f',
-  120: '#5f9a63',
-  180: '#c9912e',
-  240: '#c4552d',
-}
+// 所有省份全量名（用于把不可达省份藏掉时逐一覆盖）
+const allProv: string[] = []
 
-// 图例用的档位（由外到内）
-const legendBands = computed(() => {
-  const bands = (props.isochrones || []).map((b) => b.minutes).sort((a, b) => b - a)
-  return bands.map((m) => ({ minutes: m, color: BAND_COLORS[m] || '#c4552d' }))
-})
-
-function isochroneSeries(): any[] {
-  const bands = props.isochrones || []
-  const ordered = [...bands].sort((a, b) => b.minutes - a.minutes)
-  return ordered.map((band) => {
-    const color = BAND_COLORS[band.minutes] || '#c4552d'
-    return {
-      type: 'custom',
-      coordinateSystem: 'geo',
-      silent: true,
-      zlevel: 1,
-      // 关键：一个 data 项只触发一次 renderItem，一次性画完本档所有环。
-      // 之前按"每个环一个 data 项"写，renderItem 又把所有环画一遍 → N×N 重绘，
-      // 环多时拖拽卡顿、甚至"拽不动"。
-      data: [0],
-      renderItem: (_params: any, api: any) => {
-        const polygons = band.rings.map((ring) => ({
-          type: 'polygon',
-          shape: { points: ring.map((pt) => api.coord([pt[0], pt[1]])) },
-          style: {
-            fill: color,
-            opacity: 0.14,
-            stroke: color,
-            lineWidth: 1.2,
-          },
-        }))
-        return { type: 'group', children: polygons }
-      },
-    }
-  })
-}
-
-function buildBounding(): number[][] {
+// 概览/明细共用的目标视野：可达点的包围盒（带留白）
+const reachBBox = computed<number[][]>(() => {
   const ps = props.points
-  if (!ps.length || !props.origin) {
-    // 无数据时按全国范围铺满，避免默认视图缩成一小块
-    return [
-      [73, 17],
-      [136, 54],
-    ]
-  }
-  const lngs = ps.map((p) => p.lng).concat(props.origin.lng)
-  const lats = ps.map((p) => p.lat).concat(props.origin.lat)
-  // 留足参照：太贴边会让人分不清这是哪一块地图
-  const padX = Math.max((Math.max(...lngs) - Math.min(...lngs)) * 0.18, 2.6)
-  const padY = Math.max((Math.max(...lats) - Math.min(...lats)) * 0.18, 2.2)
+  if (!ps.length) return [[73, 16], [136, 54]]
+  const lngs = ps.map((p) => p.lng)
+  const lats = ps.map((p) => p.lat)
+  const padX = Math.max((Math.max(...lngs) - Math.min(...lngs)) * 0.22, 1.6)
+  const padY = Math.max((Math.max(...lats) - Math.min(...lats)) * 0.22, 1.4)
   return [
     [Math.min(...lngs) - padX, Math.min(...lats) - padY],
     [Math.max(...lngs) + padX, Math.max(...lats) + padY],
   ]
-}
+})
 
-// 按分钟取散点颜色（去掉 visualMap，改用逐点着色，避免 seriesIndex 因系列增减而错位）
-function colorFor(minutes: number): string {
+const NATION_BBOX: number[][] = [
+  [73, 16],
+  [136, 54],
+]
+
+function lightFor(minutes: number): string {
   const max = Math.max(props.maxMinutes, 60)
   const t = Math.min(1, Math.max(0, minutes / max))
-  return COLORS[Math.min(COLORS.length - 1, Math.floor(t * COLORS.length))]
+  return LIGHT[Math.min(LIGHT.length - 1, Math.floor(t * LIGHT.length))]
 }
 
 function fmtMinutes(m: number): string {
@@ -153,74 +108,80 @@ function fmtMinutes(m: number): string {
   return mm ? `${h} 小时 ${mm} 分` : `${h} 小时`
 }
 
-// 省份中心点（归一化省名 → [lng, lat]）。china.json 是 ECharts 压缩坐标（UTF8Encoding），
-// 拿不到标准经纬度数组，但每个 feature 的 properties.cp 就是省会/中心点，够用于下钻定位。
-const provCenter: Record<string, [number, number]> = {}
-// 省份大致跨度（度），按地理常识给个偏保守的值，保证下钻后能看到整个省
-const PROV_SPAN: Record<string, number> = {
-  新疆: 10, 西藏: 9, 内蒙古: 9, 青海: 7, 四川: 6, 云南: 6, 黑龙江: 6,
-  甘肃: 6, 广西: 5, 广东: 4.5, 湖南: 4, 湖北: 4.5, 河南: 4.5, 山东: 4,
-  山西: 3.5, 陕西: 4, 河北: 4, 辽宁: 4, 吉林: 4, 安徽: 4, 江苏: 4,
-  浙江: 3.5, 福建: 3.5, 江西: 4, 贵州: 4, 海南: 2, 台湾: 2.5,
-  北京: 1.2, 天津: 1.2, 上海: 1, 重庆: 2.5, 宁夏: 3, 香港: 0.5, 澳门: 0.4,
-}
-function computeProvCenter(geo: any) {
-  for (const f of geo.features || []) {
-    const name = f.properties?.name
-    const cp = f.properties?.cp
-    if (name && Array.isArray(cp) && cp.length === 2) {
-      provCenter[name] = [cp[0], cp[1]]
-    }
+// ── 视野缓动：boundingCoords 没有原生过渡动画，手动按帧插值实现"自动放大"观感
+const currentBBox = ref<number[][]>(NATION_BBOX)
+let rafId = 0
+function animateBBox(target: number[][], duration = 520) {
+  const c = chart.value
+  if (!c) return
+  cancelAnimationFrame(rafId)
+  const from = currentBBox.value
+  const t0 = performance.now()
+  const step = (now: number) => {
+    const k = Math.min(1, (now - t0) / duration)
+    const e = 1 - Math.pow(1 - k, 3) // easeOutCubic
+    const cur = [
+      [from[0][0] + (target[0][0] - from[0][0]) * e, from[0][1] + (target[0][1] - from[0][1]) * e],
+      [from[1][0] + (target[1][0] - from[1][0]) * e, from[1][1] + (target[1][1] - from[1][1]) * e],
+    ]
+    c.setOption({ geo: { boundingCoords: cur } } as any, { lazyUpdate: false })
+    if (k < 1) rafId = requestAnimationFrame(step)
+    else currentBBox.value = target
   }
-}
-// 下钻到某省时的视野范围
-function provBounding(prov: string): number[][] {
-  const c = provCenter[prov]
-  if (!c) return [[73, 16], [136, 54]]
-  const span = PROV_SPAN[prov] || 4
-  return [[c[0] - span, c[1] - span * 0.8], [c[0] + span, c[1] + span * 0.8]]
+  rafId = requestAnimationFrame(step)
 }
 
-function render() {
+function render(animate = false) {
   const c = chart.value
   if (!c) return
   hasData.value = props.points.length > 0
 
-  const national = drilledProv.value === null
   const aggMap = new Map(provAgg.value.map((a) => [a.prov, a]))
+  const detail = detailMode.value && hasData.value
 
-  // ── 全国视图：只给「可抵达的省」着色 + 标数字，其它省保持浅色
-  const regions = national
-    ? provAgg.value.map((a) => ({
+  // 省份着色
+  // 概览：可达省淡色填充 + 省名；不可达省保持浅米色底（有地理参照，不喧宾夺主）
+  // 明细：可达省淡色 + 省界；不可达省完全隐藏（透明），做到"停止渲染不可达省份"
+  const regions = detail
+    ? allProv.map((name) => {
+        const a = aggMap.get(name)
+        return a
+          ? {
+              name,
+              itemStyle: { areaColor: lightFor(a.minMinutes), borderColor: '#cbbfa6', borderWidth: 0.8 },
+              label: { show: true, formatter: name, color: '#6b6154', fontSize: 10 },
+            }
+          : {
+              name,
+              itemStyle: { areaColor: 'transparent', borderColor: 'transparent', borderWidth: 0 },
+              label: { show: false },
+            }
+      })
+    : provAgg.value.map((a) => ({
         name: a.prov,
-        itemStyle: { areaColor: colorFor(a.minMinutes) },
+        itemStyle: { areaColor: lightFor(a.minMinutes), borderColor: '#d3c7ae', borderWidth: 0.9 },
         label: {
           show: true,
-          // 只标省名；数量已经在 tooltip 与左侧列表里，标在图上东部会挤成一团
           formatter: a.prov,
-          color: '#fff',
+          color: '#5c5449',
           fontSize: 11,
-          textBorderColor: 'rgba(60,46,30,0.7)',
-          textBorderWidth: 2,
+          fontWeight: 'normal',
         },
       }))
+
+  // 明细才画车站（纯红点，不再有等时圈彩圈）
+  const scatter = detail
+    ? props.points.map((p) => ({
+        name: p.name,
+        value: [p.lng, p.lat, p.minutes],
+        place: p.place,
+        city: p.city,
+        province: p.province,
+        price: p.price,
+        trains: p.trains,
+        symbolSize: Math.min(13, 4.5 + Math.log2(p.trains + 1) * 2),
+      }))
     : []
-
-  const bounding = national ? [[73, 16], [136, 54]] : provBounding(drilledProv.value!)
-
-  // ── 下钻视图才画散点与等时圈；全国视图只看省，避免全国散点糊成一片
-  const shownPoints = national ? [] : drilledPoints.value
-  const scatter = shownPoints.map((p) => ({
-    name: p.name,
-    value: [p.lng, p.lat, p.minutes],
-    place: p.place,
-    city: p.city,
-    province: p.province,
-    price: p.price,
-    trains: p.trains,
-    symbolSize: Math.min(16, 5 + Math.log2(p.trains + 1) * 2.2),
-    itemStyle: { color: colorFor(p.minutes) },
-  }))
 
   const originSeries = props.origin
     ? [
@@ -229,7 +190,7 @@ function render() {
           coordinateSystem: 'geo',
           data: [[props.origin.lng, props.origin.lat]],
           rippleEffect: { scale: 2, brushType: 'stroke', period: 5 },
-          symbolSize: 8,
+          symbolSize: 7,
           itemStyle: { color: '#b4552d', borderColor: '#fff', borderWidth: 2 },
           zlevel: 3,
           tooltip: { show: false },
@@ -240,17 +201,16 @@ function render() {
   c.setOption(
     {
       backgroundColor: 'transparent',
-      animationDuration: 500,
       geo: {
         map: 'china',
-        roam: true,
+        roam: detail, // 概览锁定，禁止缩放拖动；明细允许自由漫游
         silent: false,
         aspectScale: 0.9,
-        boundingCoords: bounding,
+        boundingCoords: detail ? reachBBox.value : currentBBox.value,
         regions,
         itemStyle: { areaColor: '#ece3d1', borderColor: '#c9b99b', borderWidth: 0.8 },
         emphasis: {
-          itemStyle: { areaColor: '#e2d6bf' },
+          itemStyle: { areaColor: '#ece3d1' },
           label: { show: false },
         },
         select: { disabled: true },
@@ -263,115 +223,153 @@ function render() {
         padding: [9, 12],
         textStyle: { color: '#221f1b', fontSize: 12 },
         formatter: (p: any) => {
-          if (p.componentType === 'geo') {
+          if (p.seriesType === 'scatter') {
+            const h = Math.floor(p.data.value[2] / 60)
+            const m = p.data.value[2] % 60
+            return `<b style="font-family:serif;font-size:14px">${p.data.place}</b>
+              <div style="color:#867e73;font-size:11px;margin-top:2px">${p.data.province} ${p.data.city} · ${p.data.name}</div>
+              <div style="margin-top:6px">最快 <b>${h ? h + ' 小时 ' : ''}${m} 分</b> ·
+              ${p.data.price ? '¥' + p.data.price + ' 起' : '暂无票价'} · ${p.data.trains} 趟</div>`
+          }
+          if (!detail && p.componentType === 'geo') {
             const a = aggMap.get(p.name)
             if (!a) return ''
             return `<b style="font-family:serif;font-size:14px">${a.prov}</b>
               <div style="margin-top:4px;color:#867e73;font-size:11px">可直达 ${a.count} 站 · ${a.cities} 个市</div>
-              <div style="margin-top:2px">最快 <b>${fmtMinutes(a.minMinutes)}</b></div>
-              <div style="margin-top:6px;color:#c4552d;font-size:11px">点击查看省内车站 →</div>`
+              <div style="margin-top:2px">最快 <b>${fmtMinutes(a.minMinutes)}</b></div>`
           }
-          if (p.seriesType !== 'scatter') return ''
-          const h = Math.floor(p.data.value[2] / 60)
-          const m = p.data.value[2] % 60
-          return `<b style="font-family:serif;font-size:14px">${p.data.place}</b>
-            <div style="color:#867e73;font-size:11px;margin-top:2px">${p.data.province} ${p.data.city} · ${p.data.name}</div>
-            <div style="margin-top:6px">最快 <b>${h ? h + ' 小时 ' : ''}${m} 分</b> ·
-            ${p.data.price ? '¥' + p.data.price + ' 起' : '暂无票价'} · ${p.data.trains} 趟</div>`
+          return ''
         },
       },
       series: [
         ...originSeries,
-        ...(national ? [] : isochroneSeries()),
-        ...(national
-          ? []
-          : [
+        ...(detail
+          ? [
               {
                 name: '可达车站',
                 type: 'scatter',
                 coordinateSystem: 'geo',
                 data: scatter,
                 itemStyle: {
-                  borderColor: 'rgba(255,255,255,0.9)',
-                  borderWidth: 0.8,
-                  shadowBlur: 4,
-                  shadowColor: 'rgba(60,46,30,0.18)',
+                  color: '#c4552d',
+                  borderColor: 'rgba(255,255,255,0.85)',
+                  borderWidth: 0.6,
+                  shadowBlur: 3,
+                  shadowColor: 'rgba(120,50,20,0.25)',
                 },
                 emphasis: {
-                  scale: 1.6,
-                  itemStyle: { borderColor: '#221f1b', borderWidth: 1.4 },
+                  scale: 1.7,
+                  itemStyle: { color: '#9e3f1c', borderColor: '#221f1b', borderWidth: 1.2 },
                 },
                 zlevel: 2,
               },
-            ]),
+            ]
+          : []),
       ],
     },
     { notMerge: true },
   )
+
+  // 概览态：数据就绪后自动缓动放大到可达省包围盒
+  if (!detail && hasData.value) {
+    if (animate) animateBBox(reachBBox.value)
+    else {
+      currentBBox.value = reachBBox.value
+      c.setOption({ geo: { boundingCoords: reachBBox.value } } as any)
+    }
+  }
+  if (!hasData.value) {
+    currentBBox.value = NATION_BBOX
+  }
+}
+
+function toggleDetail() {
+  if (!hasData.value) return
+  detailMode.value = !detailMode.value
+  if (detailMode.value) {
+    render(false) // 进入明细：直接用可达包围盒视野，允许漫游
+  } else {
+    render(true) // 回到概览：缓动回可达省范围
+  }
 }
 
 function resetView() {
-  // 下钻状态下，先回到全国视图
-  if (drilledProv.value !== null) {
-    drilledProv.value = null
-    render()
-    return
+  if (detailMode.value) {
+    detailMode.value = false
   }
-  const c = chart.value
-  if (!c) return
-  const b = buildBounding()
-  c.setOption({ geo: { boundingCoords: b } } as any)
-}
-
-// 下钻 / 返回
-function drillTo(prov: string | null) {
-  drilledProv.value = prov
-  render()
-}
-function backToNation() {
-  drilledProv.value = null
-  render()
+  if (hasData.value) {
+    currentBBox.value = NATION_BBOX
+    render(true)
+  } else {
+    render(false)
+  }
 }
 
 onMounted(async () => {
   const geo = await fetch('/maps/china.json').then((r) => r.json())
   echarts.registerMap('china', geo)
-  computeProvCenter(geo)
+  for (const f of geo.features || []) {
+    const n = f.properties?.name
+    if (n) allProv.push(n)
+  }
   ready.value = true
 
   if (!el.value) return
   chart.value = echarts.init(el.value, undefined, { renderer: 'canvas' })
   chart.value.on('click', (params: any) => {
-    // 全国视图下点省份 → 下钻
-    if (params.componentType === 'geo' && drilledProv.value === null) {
-      if (provAgg.value.some((a) => a.prov === params.name)) {
-        drillTo(params.name)
-      }
-      return
-    }
-    // 下钻后点车站 → 打开详情
     if (params.seriesType === 'scatter' && params.data?.place) {
       emit('select', params.data.place)
     }
   })
-  render()
+  // 明细态的漫游限制：拖动/缩放后把中心点夹回可达包围盒，避免拖出到空白区
+  chart.value.on('georoam', () => {
+    if (!detailMode.value) return
+    const c2 = chart.value
+    if (!c2) return
+    const opt: any = c2.getOption()
+    const g = Array.isArray(opt.geo) ? opt.geo[0] : opt.geo
+    const center = g?.center
+    if (!center) return
+    const b = reachBBox.value
+    const [minX, minY] = [b[0][0], b[0][1]]
+    const [maxX, maxY] = [b[1][0], b[1][1]]
+    const cx = Math.min(maxX, Math.max(minX, center[0]))
+    const cy = Math.min(maxY, Math.max(minY, center[1]))
+    if (cx !== center[0] || cy !== center[1]) {
+      c2.setOption({ geo: { center: [cx, cy] } } as any)
+    }
+  })
+  render(false)
 
   const ro = new ResizeObserver(() => chart.value?.resize())
   ro.observe(el.value)
   onBeforeUnmount(() => ro.disconnect())
+
+  // 空格键：切换 概览 / 明细（输入框聚焦时不拦截）
+  window.addEventListener('keydown', onSpace)
+  onBeforeUnmount(() => window.removeEventListener('keydown', onSpace))
+
+  function onSpace(e: KeyboardEvent) {
+    if (e.code !== 'Space' && e.key !== ' ') return
+    const tag = document.activeElement?.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return
+    e.preventDefault()
+    toggleDetail()
+  }
 })
 
 watch(
   () => [props.points, props.origin, props.maxMinutes, props.isochrones],
   () => {
-    // 数据变化（换了城市/时长）时，下钻状态要重置，否则会停在旧省
-    drilledProv.value = null
-    render()
+    // 换城市/时长：回到概览并重新缓动聚焦
+    detailMode.value = false
+    render(true)
   },
   { deep: true },
 )
 
 onBeforeUnmount(() => {
+  cancelAnimationFrame(rafId)
   chart.value?.dispose()
 })
 
@@ -382,7 +380,7 @@ function exportImage(): string | null {
   return c.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#f7f3ec' })
 }
 
-defineExpose({ resetView, exportImage })
+defineExpose({ resetView, exportImage, toggleDetail })
 </script>
 
 <template>
@@ -395,27 +393,43 @@ defineExpose({ resetView, exportImage })
     </div>
 
     <div class="map-legend">
-      <div v-if="!drilledProv">可达省份 · 点击查看省内车站</div>
-      <div v-else>{{ drilledProv }} 省内可达车站</div>
-      <div v-if="!drilledProv" class="legend-row">
-        <span class="swatch" :style="{ background: COLORS[0] }"></span>
-        <span>近（约 {{ Math.max(1, Math.round(maxMinutes / 60)) }}h 内最快可达）</span>
-      </div>
-      <div v-else>
-        <div v-for="b in legendBands" :key="b.minutes" class="legend-row">
-          <span class="swatch" :style="{ background: b.color }"></span>
-          <span>{{ b.minutes }} 分钟内</span>
-        </div>
+      <div v-if="!detailMode">可抵达省份</div>
+      <div v-else>可直达车站（红点）</div>
+      <div class="legend-row">
+        <span class="swatch" :style="{ background: detailMode ? '#c4552d' : LIGHT[1] }"></span>
+        <span v-if="!detailMode">{{ provAgg.length }} 个省可抵达</span>
+        <span v-else>{{ points.length }} 个车站</span>
       </div>
     </div>
 
     <button
       v-if="hasData"
-      class="ghost-btn"
-      style="position: absolute; right: 16px; top: 14px; padding: 5px 10px; font-size: 11px"
-      @click="drilledProv ? backToNation() : resetView()"
+      class="ghost-btn detail-btn"
+      @click="toggleDetail"
     >
-      {{ drilledProv ? '← 返回全国' : '复位视野' }}
+      {{ detailMode ? '← 返回概览' : '查看明细' }}
+      <span class="kbd-hint">空格</span>
     </button>
   </div>
 </template>
+
+<style scoped>
+.detail-btn {
+  position: absolute;
+  right: 16px;
+  top: 14px;
+  padding: 6px 12px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.kbd-hint {
+  font-size: 10px;
+  opacity: 0.55;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 0 4px;
+  line-height: 1.4;
+}
+</style>
