@@ -94,6 +94,7 @@ async def run(cities: list[str], hours: list[int], out: Path, min_lines: int) ->
     for city in cities:
         per_city: dict[str, dict] = {}
         lines = 0
+        center = None
         for h in hours:
             try:
                 res = await svc.search(city, h * 60, None, ["G", "D", "C"], False, noop)
@@ -101,6 +102,8 @@ async def run(cities: list[str], hours: list[int], out: Path, min_lines: int) ->
                 print(f"  {city} {h}h 失败：{exc}")
                 continue
             lines = max(lines, len(res.get("points", [])))
+            if center is None:
+                center = (res.get("query") or {}).get("origin_center")
             slim = _slim(res)
             if slim["points"]:
                 per_city[str(h)] = slim
@@ -115,7 +118,14 @@ async def run(cities: list[str], hours: list[int], out: Path, min_lines: int) ->
         )
         n = sum(len(v["points"]) for v in per_city.values())
         total_points += n
-        index_cities.append({"city": city, "hours": sorted(int(k) for k in per_city), "points": n})
+        index_cities.append(
+            {
+                "city": city,
+                "hours": sorted(int(k) for k in per_city),
+                "points": n,
+                "center": center,
+            }
+        )
         print(f"✔ {city}：{len(per_city)} 档 / {n} 点")
 
     index = {

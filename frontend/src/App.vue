@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import MapPanel from './components/MapPanel.vue'
+import { loadStaticIndex, loadStaticResult, type StaticIndex } from './staticdata'
 import {
   applyUpdate,
   checkUpdate,
@@ -56,6 +57,9 @@ let startedAt = 0
 const result = ref<ReachResult | null>(null)
 // 查询过程中的"先近后远"渐进点：边查边画，不必等全量结果
 const livePoints = ref<ReachResult['points']>([])
+// 移动端静态模式（构建时 VITE_STATIC=1）：无后端，读打包进来的只读数据
+const STATIC_MODE = import.meta.env.VITE_STATIC === '1'
+const staticIndex = ref<StaticIndex | null>(null)
 const errorMsg = ref('')
 const notice = ref('')
 const sharePath = ref('')
@@ -158,6 +162,17 @@ function onOriginInput() {
   }
   suggestTimer = window.setTimeout(async () => {
     try {
+      if (STATIC_MODE) {
+        // 静态模式：只从内置城市清单里匹配
+        const all = staticIndex.value?.cities || []
+        const items = all
+          .filter((c) => c.city.startsWith(q))
+          .slice(0, 8)
+          .map((c) => ({ name: c.city, city: c.city, province: '' }))
+        suggestions.value = items as any
+        showSuggest.value = items.length > 0
+        return
+      }
       const res = await searchCities(q)
       suggestions.value = res.items
       showSuggest.value = res.items.length > 0
@@ -235,6 +250,27 @@ async function runSearch(force = false) {
 
   unsubscribe?.()
   unsubscribe = null
+
+  // 移动端静态模式：无后端，直接读打包进 APK 的只读数据
+  if (STATIC_MODE) {
+    try {
+      if (!staticIndex.value) staticIndex.value = await loadStaticIndex()
+      const hit = staticIndex.value.cities.find((c) => c.city.startsWith(origin.value.trim()))
+      if (!hit) {
+        throw new Error(`静态数据里没有「${origin.value.trim()}」，可试试：${staticIndex.value.cities
+          .slice(0, 6)
+          .map((c) => c.city)
+          .join('、')}`)
+      }
+      const r = await loadStaticResult(hit, hours.value)
+      result.value = r
+      busy.value = false
+    } catch (e: any) {
+      busy.value = false
+      errorMsg.value = e?.message || '静态数据读取失败'
+    }
+    return
+  }
 
   try {
     const { task_id } = await createReach({
@@ -506,8 +542,15 @@ function onKey(e: KeyboardEvent) {
 }
 
 onMounted(() => {
-  fetchStats().then((d) => (dataset.value = d)).catch(() => {})
-  setTimeout(probeUpdate, 1500)
+  if (STATIC_MODE) {
+    // 无后端：只加载静态索引，不做统计/更新检查
+    loadStaticIndex()
+      .then((d) => (staticIndex.value = d))
+      .catch(() => {})
+  } else {
+    fetchStats().then((d) => (dataset.value = d)).catch(() => {})
+    setTimeout(probeUpdate, 1500)
+  }
   window.addEventListener('keydown', onKey)
 
   // 支持 ?q=深圳&h=3&auto=1 这类深链，方便分享具体一次查询

@@ -41,3 +41,16 @@ build_release/
 # 开发工具内部状态（记忆/自动化执行记录统一放 memory/，工具自己的目录不入库）
 .workbuddy/
 
+
+# Android（Capacitor 生成物）
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/app/build/
+frontend/android/local.properties
+frontend/android/.idea/
+frontend/android/app/src/main/assets/public/
+*.apk
+*.aab
+
+# 移动端静态数据（由 export_static.py 生成，不入库）
+frontend/public/static-data/
