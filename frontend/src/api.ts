@@ -292,3 +292,32 @@ export async function openShareFolder(): Promise<{ ok: boolean }> {
   if (!res.ok) throw new Error('打开文件夹失败')
   return res.json()
 }
+
+
+// ---------------------------------------------------------------- 天气
+
+export interface WeatherPoint {
+  lng: number
+  lat: number
+  temp: number | null
+  code: number | null
+  text: string
+  icon: string
+  kind: 'sun' | 'cloud' | 'rain' | 'snow' | 'fog' | 'thunder'
+  is_day: boolean
+}
+
+export interface RuntimeInfo {
+  offline: boolean
+  weather_available: boolean
+  version: string
+}
+
+export async function fetchRuntime(): Promise<RuntimeInfo> {
+  return request<RuntimeInfo>('/api/runtime')
+}
+
+export async function fetchWeather(points: Array<[number, number]>): Promise<{ points: WeatherPoint[]; source: string }> {
+  const q = points.map(([lng, lat]) => `${lng},${lat}`).join(';')
+  return request(`/api/weather?points=${encodeURIComponent(q)}`)
+}

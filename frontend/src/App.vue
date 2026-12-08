@@ -6,11 +6,14 @@ import ResultList from './components/ResultList.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import { loadStaticIndex, loadStaticResult, type StaticIndex } from './staticdata'
 import { loadKeys, loadLastQuery, placeKey, saveKeys, saveLastQuery } from './storage'
+import { buildBadges } from './weather'
 import {
   applyUpdate,
   checkUpdate,
   clearCache,
   createReach,
+  fetchRuntime,
+  fetchWeather,
   downloadUpdate,
   exportDiagnostics,
   fetchStats,
@@ -267,6 +270,8 @@ function handleEvent(evt: ProgressEvent) {
     }
     if (evt.result) {
       result.value = evt.result
+      weatherOn.value = false
+      weatherPoints.value = []
       rememberQuery()
       const s = evt.result.stats
       if (s.blocked) notice.value = '部分线路因访问限制未能查询，结果可能不完整。'
@@ -308,6 +313,8 @@ async function runSearch(force = false) {
       }
       const r = await loadStaticResult(hit, hours.value)
       result.value = r
+      weatherOn.value = false
+      weatherPoints.value = []
       busy.value = false
       rememberQuery()
     } catch (e: any) {
@@ -403,6 +410,12 @@ const settingsOpen = ref(false)
 const settings = ref<AppSettings | null>(null)
 const clearing = ref(false)
 const exporting = ref(false)
+
+// 天气遮罩：仅联网可用，数据按县去重抽稀后交给地图
+const runtime = ref<{ offline: boolean; weather_available: boolean } | null>(null)
+const weatherOn = ref(false)
+const weatherPoints = ref<any[]>([])
+const weatherBusy = ref(false)
 const settingsError = ref('')
 const dataDirInput = ref('')
 const saving = ref(false)
@@ -428,6 +441,44 @@ async function openSettings() {
 function closeSettings() {
   settingsOpen.value = false
   needRestart.value = false
+}
+
+/** 开关天气遮罩：先取当前结果里的县市点，去重抽稀后批量查天气 */
+async function toggleWeather() {
+  if (weatherBusy.value) return
+  if (weatherOn.value) {
+    weatherOn.value = false
+    return
+  }
+  const pts = (result.value?.points || []).map((p) => ({
+    place: p.place,
+    city: p.city,
+    province: p.province,
+    lng: p.lng,
+    lat: p.lat,
+  }))
+  if (!pts.length) return
+  if (runtime.value && !runtime.value.weather_available) {
+    notice.value = '天气需要联网，离线模式下不可用'
+    return
+  }
+
+  weatherBusy.value = true
+  notice.value = ''
+  try {
+    const uniq = new Map<string, [number, number]>()
+    for (const p of pts) uniq.set(`${p.lng.toFixed(2)},${p.lat.toFixed(2)}`, [p.lng, p.lat])
+    const coords = [...uniq.values()].slice(0, 300)
+    const res = await fetchWeather(coords)
+    weatherPoints.value = buildBadges(pts, res.points)
+    weatherOn.value = weatherPoints.value.length > 0
+    if (!weatherOn.value) notice.value = '天气数据暂时取不到，稍后再试'
+  } catch (e) {
+    weatherOn.value = false
+    notice.value = e instanceof Error ? e.message : '天气查询失败'
+  } finally {
+    weatherBusy.value = false
+  }
 }
 
 async function onClearCache(scope: 'results' | 'all') {
@@ -632,6 +683,9 @@ onMounted(() => {
       .catch(() => {})
   } else {
     fetchStats().then((d) => (dataset.value = d)).catch(() => {})
+    fetchRuntime()
+      .then((r) => (runtime.value = r))
+      .catch(() => {})
     setTimeout(probeUpdate, 1500)
   }
   window.addEventListener('keydown', onKey)
@@ -857,7 +911,11 @@ onBeforeUnmount(() => {
           :max-minutes="maxMinutes"
           :active-place="activePlace"
           :isochrones="result?.isochrones || []"
+          :weather="weatherPoints"
+          :weather-on="weatherOn"
+          :weather-enabled="!!runtime?.weather_available"
           @select="openCard"
+          @toggle-weather="toggleWeather"
         />
 
         <ResultList

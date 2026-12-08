@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import reach, settings, share, stations, update
+from app.api.routes import reach, runtime, settings, share, stations, update, weather
 from app.core import appconfig
 from app.core.config import get_settings, app_root, user_data_dir
 from app.core.errors import AppError
@@ -25,6 +25,7 @@ from app.repos.station_repo import get_station_repo
 from app.services.reach_service import ReachService
 from app.services.settings_service import SettingsService
 from app.services.update_service import UpdateService
+from app.services.weather_service import WeatherService
 from app import __version__ as APP_VERSION
 from app.services.task_hub import TaskHub
 
@@ -80,6 +81,7 @@ async def lifespan(app: FastAPI):
     app.state.hub = TaskHub()
     app.state.update_service = UpdateService(settings, APP_VERSION)
     app.state.settings_service = SettingsService(settings, cache, APP_VERSION)
+    app.state.weather_service = WeatherService(settings)
 
     yield
 
@@ -136,6 +138,8 @@ def create_app() -> FastAPI:
     app.include_router(update.router)
     app.include_router(settings.router)
     app.include_router(share.router)
+    app.include_router(weather.router)
+    app.include_router(runtime.router)
 
     dist = web_dir()
     if dist:

@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 // 首屏不必等它下载/解析（type-only 导入不参与打包）。
 import type { ECharts } from 'echarts'
 import type { ReachResult } from '../api'
+import { KIND_COLOR, type Badge } from '../weather'
 
 const props = defineProps<{
   points: ReachResult['points']
@@ -13,9 +14,15 @@ const props = defineProps<{
   isochrones?: ReachResult['isochrones']
   /** 查询进行中：用渐进点先画出来，视野自动跟随但保持锁定 */
   live?: boolean
+  /** 天气徽标（已去重抽稀）；离线或未开启时为空 */
+  weather?: Badge[]
+  /** 天气遮罩是否已开启 */
+  weatherOn?: boolean
+  /** 是否允许显示天气按钮（必须联网） */
+  weatherEnabled?: boolean
 }>()
 
-const emit = defineEmits<{ (e: 'select', place: string): void }>()
+const emit = defineEmits<{ (e: 'select', place: string): void; (e: 'toggle-weather'): void }>()
 
 const el = ref<HTMLDivElement | null>(null)
 const chart = shallowRef<ECharts | null>(null)
@@ -271,6 +278,49 @@ function render(animate = false) {
               },
             ]
           : []),
+        // 天气徽标：只在明细态且已开启时出现，压在车站上层
+        ...(detail && props.weatherOn && props.weather?.length
+          ? [
+              {
+                name: '天气',
+                type: 'scatter',
+                coordinateSystem: 'geo',
+                data: props.weather.map((b) => ({
+                  value: [b.lng, b.lat],
+                  place: b.place,
+                  temp: b.temp,
+                  icon: b.icon,
+                  text: b.text,
+                  itemStyle: { borderColor: KIND_COLOR[b.kind] || '#8c99a6' },
+                })),
+                symbolSize: 9,
+                itemStyle: {
+                  color: '#fffdf8',
+                  borderWidth: 1.6,
+                },
+                label: {
+                  show: true,
+                  position: 'right',
+                  distance: 4,
+                  formatter: (pp: any) =>
+                    `${pp.data.icon}${pp.data.temp === null ? ' --' : ' ' + pp.data.temp + '°'}`,
+                  color: '#3a342c',
+                  fontSize: 11,
+                  fontWeight: 600,
+                  backgroundColor: 'rgba(255,253,249,0.9)',
+                  borderColor: 'rgba(201,185,155,0.7)',
+                  borderWidth: 0.5,
+                  borderRadius: 4,
+                  padding: [2, 4],
+                },
+                emphasis: {
+                  scale: 1.4,
+                  label: { show: true, fontSize: 11, backgroundColor: 'rgba(255,253,249,0.96)' },
+                },
+                zlevel: 3,
+              },
+            ]
+          : []),
       ],
     },
     { notMerge: true },
@@ -383,6 +433,15 @@ watch(
   { deep: true },
 )
 
+// 天气开关/数据变化：只重绘，不能像换城市那样把用户踢回概览
+watch(
+  () => [props.weather, props.weatherOn],
+  () => {
+    if (detailMode.value) render(false)
+  },
+  { deep: true },
+)
+
 onBeforeUnmount(() => {
   cancelAnimationFrame(rafId)
   chart.value?.dispose()
@@ -409,30 +468,56 @@ defineExpose({ resetView, exportImage, toggleDetail })
 
     <div class="map-legend">
       <div v-if="!detailMode">可抵达省份</div>
+      <div v-else-if="props.weatherOn && props.weather?.length">车站 + 天气</div>
       <div v-else>可直达车站（红点）</div>
       <div class="legend-row">
         <span class="swatch" :style="{ background: detailMode ? '#c4552d' : LIGHT[1] }"></span>
         <span v-if="!detailMode">{{ provAgg.length }} 个省可抵达</span>
         <span v-else>{{ points.length }} 个车站</span>
       </div>
+      <div v-if="props.weatherOn" class="weather-credit">Weather data by Open-Meteo.com</div>
     </div>
 
-    <button
-      v-if="hasData"
-      class="ghost-btn detail-btn"
-      @click="toggleDetail"
-    >
-      {{ detailMode ? '← 返回概览' : '查看明细' }}
-      <span class="kbd-hint">空格</span>
-    </button>
+    <div class="map-actions">
+      <button
+        v-if="hasData && !props.live && detailMode && props.weatherEnabled"
+        class="ghost-btn weather-btn"
+        :class="{ on: props.weatherOn }"
+        :title="props.weatherOn ? '关闭天气' : '显示各县市气温与晴雨'"
+        @click="emit('toggle-weather')"
+      >
+        {{ props.weatherOn ? '天气 ✓' : '天气' }}
+      </button>
+      <button v-if="hasData" class="ghost-btn detail-btn" @click="toggleDetail">
+        {{ detailMode ? '← 返回概览' : '查看明细' }}
+        <span class="kbd-hint">空格</span>
+      </button>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.detail-btn {
+.map-actions {
   position: absolute;
   right: 16px;
   top: 14px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.weather-btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.weather-credit {
+  margin-top: 6px;
+  font-size: 9px;
+  opacity: 0.6;
+  letter-spacing: 0.01em;
+}
+.detail-btn {
+  position: static;
   padding: 6px 12px;
   font-size: 12px;
   display: inline-flex;

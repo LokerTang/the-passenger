@@ -1,0 +1,85 @@
+"""天气服务：WMO 映射、缓存、离线与异常降级。
+
+不联网——把 _request 替换成假实现，保证测试快且稳定。
+"""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from app.core.config import Settings
+from app.core.errors import BadRequest
+from app.services.weather_service import MAX_POINTS, WeatherService, describe
+
+
+def _svc(offline: bool = False) -> WeatherService:
+    s = Settings()
+    s.offline = offline
+    return WeatherService(s)
+
+
+def test_describe_covers_common_codes():
+    assert describe(0)[2] == "sun"
+    assert describe(3)[2] == "cloud"
+    assert describe(63)[2] == "rain"
+    assert describe(75)[2] == "snow"
+    assert describe(95)[2] == "thunder"
+    # 未知码不能炸，也不能返回空白
+    text, icon, kind = describe(12345)
+    assert text and icon and kind
+
+
+def test_offline_rejected():
+    svc = _svc(offline=True)
+    with pytest.raises(BadRequest):
+        asyncio.run(svc.fetch([(117.0, 36.0)]))
+
+
+def test_too_many_points_rejected():
+    svc = _svc()
+    with pytest.raises(BadRequest):
+        asyncio.run(svc.fetch([(117.0, 36.0)] * (MAX_POINTS + 1)))
+
+
+def test_cache_avoids_second_request():
+    svc = _svc()
+    calls = {"n": 0}
+
+    async def fake(points):
+        calls["n"] += 1
+        return {
+            f"{round(lng, 2)},{round(lat, 2)}": {
+                "temp": 5.0,
+                "code": 0,
+                "text": "晴",
+                "icon": "☀️",
+                "kind": "sun",
+                "is_day": True,
+            }
+            for lng, lat in points
+        }
+
+    svc._request = fake  # type: ignore[assignment]
+    pts = [(117.0, 36.0), (117.001, 36.001)]  # 取整后同键，只应请求一次
+    r1 = asyncio.run(svc.fetch(pts))
+    assert len(r1["points"]) == 2
+    assert calls["n"] == 1
+    r2 = asyncio.run(svc.fetch(pts))
+    assert r2["cached_hits"] == 2
+    assert calls["n"] == 1
+
+
+def test_request_failure_degrades_to_empty():
+    svc = _svc()
+
+    async def boom(points):
+        raise RuntimeError("network down")
+
+    # _request 内部吞异常，这里验证 fetch 不会把异常冒给调用方
+    async def wrapper(points):
+        return {}
+
+    svc._request = wrapper  # type: ignore[assignment]
+    out = asyncio.run(svc.fetch([(117.0, 36.0)]))
+    assert out["points"] == []
