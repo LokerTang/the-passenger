@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import * as echarts from 'echarts'
+// echarts 体积大且只在挂载后才需要，改成动态 import 拆成独立 chunk，
+// 首屏不必等它下载/解析（type-only 导入不参与打包）。
+import type { ECharts } from 'echarts'
 import type { ReachResult } from '../api'
 
 const props = defineProps<{
@@ -16,7 +18,7 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'select', place: string): void }>()
 
 const el = ref<HTMLDivElement | null>(null)
-const chart = shallowRef<echarts.ECharts | null>(null)
+const chart = shallowRef<ECharts | null>(null)
 const ready = ref(false)
 const hasData = ref(false)
 
@@ -315,7 +317,11 @@ function resetView() {
 }
 
 onMounted(async () => {
-  const geo = await fetch('/maps/china.json').then((r) => r.json())
+  // 地图 JSON 与 echarts 并行拉取，减少串行等待
+  const [geo, echarts] = await Promise.all([
+    fetch('/maps/china.json').then((r) => r.json()),
+    import('echarts'),
+  ])
   echarts.registerMap('china', geo)
   for (const f of geo.features || []) {
     const n = f.properties?.name
