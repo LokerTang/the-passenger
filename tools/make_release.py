@@ -42,14 +42,14 @@ API = "https://gitee.com/api/v5"
 # ------------------------------------------------------------------ #
 # 构建
 # ------------------------------------------------------------------ #
-def run(cmd: list[str], cwd: Path) -> None:
+def run(cmd: list[str], cwd: Path, env: dict | None = None) -> None:
     # Windows 上 npx 是 npx.cmd，直接调会报「找不到指定的文件」
     exe = cmd[0]
     if sys.platform == "win32" and not exe.lower().endswith((".exe", ".cmd", ".bat")):
         exe = shutil.which(f"{exe}.cmd") or shutil.which(exe) or exe
     cmd = [exe, *cmd[1:]]
     print("$", " ".join(cmd[-3:]))
-    subprocess.run(cmd, cwd=str(cwd), check=True)
+    subprocess.run(cmd, cwd=str(cwd), check=True, env=({**os.environ, **env} if env else None))
 
 
 def sha256_of(path: Path) -> tuple[str, int]:
@@ -69,7 +69,9 @@ def build(version: str) -> Path:
     init.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     # 2) 构建
-    run(["npx", "vite", "build"], ROOT / "frontend")
+    # 版本必须「构建时就注入」：清单 version.json 是构建完才写的，
+    # 若前端只读文件，包内会残留上一版版本号（0.2.7 就踩过）。
+    run(["npx", "vite", "build"], ROOT / "frontend", env={"APP_VERSION": version})
     # 每个版本单独一个子目录：直接 rmtree 整个 release_out 在 Windows 上常被
     # 杀软/索引器锁住而报「访问被拒绝」，按版本隔离就只需删自己那一份。
     out = ROOT / "release_out" / f"v{version}"
