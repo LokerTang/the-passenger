@@ -194,7 +194,7 @@ class ReachService:
             max_minutes,
             self.settings.avg_speed_kmh,
             self.settings.distance_factor,
-            self.settings.max_candidates,
+            None,  # 不截断候选池；请求预算由 max_pairs 兜底
         )
         non_hsr = self.cache.known_non_hsr()
         confirmed_hsr = self.cache.known_hsr()

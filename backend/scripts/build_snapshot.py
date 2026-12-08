@@ -54,7 +54,6 @@ async def run(args) -> int:
         rate_per_sec=args.rate,
         burst_size=20,
         pause_seconds=45,
-        max_candidates=args.limit,
         max_concurrency=1,
         max_requests_per_run=args.budget,
     )
@@ -124,7 +123,8 @@ def main() -> None:
     ap.add_argument("--cities", default="深圳", help="逗号分隔，如 深圳,广州")
     ap.add_argument("--hours", type=float, default=3.0)
     ap.add_argument("--rate", type=float, default=0.22, help="每秒请求数，宁小勿大")
-    ap.add_argument("--limit", type=int, default=600, help="候选站上限")
+    ap.add_argument("--limit", type=int, default=0,
+                    help="已废弃：候选站不再按数量截断，请用 --budget 控制单轮请求量（保留仅为兼容旧脚本）")
     ap.add_argument("--budget", type=int, default=130, help="本轮最多请求数，0 为不限")
     ap.add_argument("--min-interval", type=int, default=25, help="两轮之间至少间隔多少分钟")
     ap.add_argument("--force", action="store_true", help="忽略冷却闸，立刻开跑（不推荐）")

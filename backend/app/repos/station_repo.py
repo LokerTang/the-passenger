@@ -198,12 +198,16 @@ class StationRepo:
         max_minutes: int,
         avg_speed_kmh: float,
         distance_factor: float,
-        limit: int,
+        limit: int | None = None,
     ) -> list[tuple[Station, float]]:
         """按"高铁可达半径"筛选候选站，按直线距离升序返回。
 
         注意：这里只是"少发请求"的粗筛，因子宁松勿紧 —— 漏掉一个能到的县，
         比多发 20 个请求严重得多。
+
+        `limit` 传 None 表示不截断：候选站会先按城市聚合成「一城一站」，
+        真正的请求预算由 max_pairs 兜底。之前默认截断到 600 会静默丢掉城市
+        （济南 5 小时实际可达 233 城，被砍到只剩 62 城）。
         """
         radius_km = (max_minutes / 60.0) * avg_speed_kmh * distance_factor
         origin_codes = {s.code for s in origin.stations}
@@ -215,7 +219,7 @@ class StationRepo:
             if d <= radius_km:
                 result.append((s, round(d, 1)))
         result.sort(key=lambda x: x[1])
-        if len(result) > limit:
+        if limit is not None and len(result) > limit:
             log.warning("候选站 %d 个超过上限 %d，按距离截断", len(result), limit)
             result = result[:limit]
         return result
