@@ -649,7 +649,10 @@ onBeforeUnmount(() => {
           </div>
           <div style="color: var(--muted)">
             <span v-if="etaSeconds > 0">预计还需 {{ fmtMinutes(Math.ceil(etaSeconds / 60)) }} · </span>
-            首次查询某座城市需要逐城核对时刻表，之后会走本地缓存。
+            <template v-if="livePoints.length">
+              已找到 {{ livePoints.length }} 个车站并画在地图上，可以边等边看。
+            </template>
+            <template v-else>首次查询某座城市需要逐城核对时刻表，之后会走本地缓存。</template>
           </div>
         </div>
 
