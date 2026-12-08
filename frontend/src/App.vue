@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import MapPanel from './components/MapPanel.vue'
+import CountyDrawer from './components/CountyDrawer.vue'
+import ResultList from './components/ResultList.vue'
 import { loadStaticIndex, loadStaticResult, type StaticIndex } from './staticdata'
 import { loadKeys, loadLastQuery, placeKey, saveKeys, saveLastQuery } from './storage'
 import {
@@ -821,196 +823,37 @@ onBeforeUnmount(() => {
           @select="openCard"
         />
 
-        <div class="results">
-          <div class="results-head">
-            <div class="results-title">
-              可以去的县市
-              <span class="count" v-if="result">
-                共 {{ visibleCards.length }} 处
-                <template v-if="hideVisited && visibleCards.length !== flatCards.length">
-                  （已隐藏 {{ flatCards.length - visibleCards.length }} 处去过的）
-                </template>
-                · 按
-                {{ sortBy === 'time' ? '车程' : sortBy === 'price' ? '票价' : '车次' }}排列
-              </span>
-            </div>
-            <div class="sort-tabs" v-if="result">
-              <button :class="{ on: sortBy === 'time' }" @click="sortBy = 'time'">车程</button>
-              <button :class="{ on: sortBy === 'price' }" @click="sortBy = 'price'">票价</button>
-              <button :class="{ on: sortBy === 'trains' }" @click="sortBy = 'trains'">车次</button>
-              <button
-                :class="{ on: hideVisited }"
-                :title="hideVisited ? '显示全部' : '隐藏我标记过「去过」的地方'"
-                @click="hideVisited = !hideVisited"
-              >
-                隐藏去过
-              </button>
-              <button class="share-btn" @click="exportShareImage">分享图</button>
-            </div>
-          </div>
-
-          <div v-if="!result && !busy" class="empty-state onboard">
-            <div class="big">周末只有两天，但县城有很多个</div>
-            <div>它不卖票，只回答一个问题：这个周末，我能去哪些没去过的地方。</div>
-
-            <div class="steps">
-              <div class="step">
-                <span class="num">1</span>
-                <div>
-                  <b>选出发地</b>
-                  <div>输入你所在的城市，或点下面的快捷城市</div>
-                </div>
-              </div>
-              <div class="step">
-                <span class="num">2</span>
-                <div>
-                  <b>拖到能接受的车程</b>
-                  <div>按「最短直达历时」算，不是公里数</div>
-                </div>
-              </div>
-              <div class="step">
-                <span class="num">3</span>
-                <div>
-                  <b>点开卡片看车次</b>
-                  <div>顺手 ☆ 收藏、✓ 标记去过，下次就知道该去哪儿了</div>
-                </div>
-              </div>
-            </div>
-
-            <div style="margin-top: 14px; font-size: 12px">
-              试试 <span class="kbd">深圳</span> + <span class="kbd">3 小时</span>
-            </div>
-          </div>
-
-          <div v-if="result && !visibleCards.length && flatCards.length" class="empty-state">
-            <div class="big">这个范围内的地方你都去过了</div>
-            <div>关闭「隐藏去过」，或者换一个更长的车程。</div>
-            <div style="margin-top: 10px">
-              <button class="ghost-btn" @click="hideVisited = false">显示全部 {{ flatCards.length }} 处</button>
-            </div>
-          </div>
-
-          <div v-if="result && !flatCards.length" class="empty-state">
-            <div class="big">这个时长内没有直达车</div>
-            <div>把滑块往右拉一点，或者换一个出发城市。</div>
-          </div>
-
-          <div v-for="g in groupedCards" :key="g.province" class="province-block">
-            <div class="province-name">{{ g.province }}</div>
-            <div class="cards">
-              <div
-                v-for="c in g.cards"
-                :key="c.county"
-                class="card"
-                :class="{ active: activePlace === c.county, visited: isVisited(c) }"
-                @click="openCard(c.county)"
-              >
-                <div class="place">
-                  {{ c.county }}
-                  <span v-if="c.discount" class="badge">{{ (c.discount * 10).toFixed(1) }} 折</span>
-                  <span class="card-actions">
-                    <button
-                      class="mini-btn"
-                      :class="{ on: isFav(c) }"
-                      :title="isFav(c) ? '取消收藏' : '收藏'"
-                      @click.stop="toggleFav(c)"
-                    >
-                      {{ isFav(c) ? '★' : '☆' }}
-                    </button>
-                    <button
-                      class="mini-btn"
-                      :class="{ on: isVisited(c) }"
-                      :title="isVisited(c) ? '取消去过标记' : '标记去过'"
-                      @click.stop="toggleVisited(c)"
-                    >
-                      {{ isVisited(c) ? '✓' : '◯' }}
-                    </button>
-                  </span>
-                </div>
-                <div class="sub">
-                  {{ c.county === c.city ? c.province : c.city }} · {{ c.stationCount }} 站
-                  <span v-if="c.firstDep" class="dep-range">首班 {{ c.firstDep }} · 末班 {{ c.lastDep }}</span>
-                </div>
-                <div class="metrics">
-                  <div class="time">{{ fmtMinutes(c.minutes) }}</div>
-                  <div class="price" v-if="c.price">¥<b>{{ c.price }}</b> 起</div>
-                </div>
-                <div class="tag-row">
-                  <span v-for="s in c.stations.slice(0, 3)" :key="s.code" class="mini-tag">
-                    {{ s.station }} · {{ s.train_count }} 趟
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div v-if="result && flatCards.length" style="margin: 26px 0 8px; font-size: 11px; color: var(--muted); line-height: 1.9">
-            数据来自 12306 公开查询，仅供出行参考，实时余票与票价请以 12306 官方为准。<br />
-            本站不提供任何购票、代购能力。
-          </div>
-        </div>
+        <ResultList
+          :has-result="!!result"
+          :busy="busy"
+          :visible-cards="visibleCards"
+          :flat-cards="flatCards"
+          :grouped-cards="groupedCards"
+          :sort-by="sortBy"
+          :hide-visited="hideVisited"
+          :active-place="activePlace"
+          :is-fav="isFav"
+          :is-visited="isVisited"
+          @update:sort-by="sortBy = $event"
+          @toggle-hide-visited="hideVisited = !hideVisited"
+          @show-all="hideVisited = false"
+          @open-card="openCard"
+          @toggle-fav="toggleFav"
+          @toggle-visited="toggleVisited"
+          @export-share="exportShareImage"
+        />
       </section>
     </div>
 
-    <div v-if="drawerCard" class="drawer-mask" @click.self="closeDrawer">
-      <div class="drawer">
-        <div style="display: flex; justify-content: space-between; align-items: start">
-          <div>
-            <h3>{{ drawerCard.county }}</h3>
-            <div class="where">
-              {{ drawerCard.province }} · {{ drawerCard.city }} · 最快
-              {{ fmtMinutes(drawerCard.minutes) }}
-            </div>
-            <div style="margin-top: 8px; display: flex; gap: 6px">
-              <button class="mini-btn wide" :class="{ on: isFav(drawerCard) }" @click="toggleFav(drawerCard)">
-                {{ isFav(drawerCard) ? '★ 已收藏' : '☆ 收藏' }}
-              </button>
-              <button
-                class="mini-btn wide"
-                :class="{ on: isVisited(drawerCard) }"
-                @click="toggleVisited(drawerCard)"
-              >
-                {{ isVisited(drawerCard) ? '✓ 去过' : '◯ 标记去过' }}
-              </button>
-            </div>
-          </div>
-          <button class="ghost-btn" style="padding: 4px 9px; font-size: 12px" @click="closeDrawer">
-            关闭
-          </button>
-        </div>
-
-        <div v-for="st in drawerCard.stations" :key="st.code" style="margin-bottom: 18px">
-          <div style="display: flex; justify-content: space-between; align-items: baseline">
-            <div style="font-family: var(--serif); font-size: 15px">
-              {{ st.station }}站
-              <span style="font-size: 11px; color: var(--muted); font-family: var(--sans)">
-                距出发地 {{ st.distance }} km · {{ st.train_count }} 趟直达
-              </span>
-            </div>
-            <div v-if="st.precision !== 'station'" style="font-size: 11px; color: var(--muted)">
-              {{ st.precision === 'county' ? '站址在区县中心（近似）' : '按城市中心估算（近似）' }}
-            </div>
-          </div>
-
-          <div class="train-row" v-for="t in st.trains" :key="t.code + t.dep">
-            <div class="train-code">{{ t.code }}</div>
-            <div class="train-times">
-              <span v-if="t.from" style="color: var(--muted)">{{ t.from }}</span>
-              {{ t.dep }} → {{ t.arr }}
-              <span class="dur">{{ fmtMinutes(t.minutes) }}</span>
-            </div>
-            <div class="train-price">
-              <div v-if="t.price">¥<b>{{ t.price }}</b></div>
-              <div v-else style="color: var(--muted)">—</div>
-            </div>
-          </div>
-        </div>
-
-        <div style="font-size: 11px; color: var(--muted); line-height: 1.8; margin-top: 14px">
-          仅列出售票中最快的若干趟直达车次，含 G/D/C。余票随时间变化，请以 12306 为准。
-        </div>
-      </div>
-    </div>
+    <CountyDrawer
+      v-if="drawerCard"
+      :card="drawerCard"
+      :favorite="isFav(drawerCard)"
+      :visited="isVisited(drawerCard)"
+      @close="closeDrawer"
+      @toggle-fav="toggleFav(drawerCard)"
+      @toggle-visited="toggleVisited(drawerCard)"
+    />
 
     <!-- 设置 / 关于 面板 -->
     <div v-if="settingsOpen" class="overlay" @click.self="closeSettings">
