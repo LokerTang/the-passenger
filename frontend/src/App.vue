@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import MapPanel from './components/MapPanel.vue'
 import { loadStaticIndex, loadStaticResult, type StaticIndex } from './staticdata'
+import { loadKeys, loadLastQuery, placeKey, saveKeys, saveLastQuery } from './storage'
 import {
   applyUpdate,
   checkUpdate,
@@ -60,6 +61,36 @@ const livePoints = ref<ReachResult['points']>([])
 // 移动端静态模式（构建时 VITE_STATIC=1）：无后端，读打包进来的只读数据
 const STATIC_MODE = import.meta.env.VITE_STATIC === '1'
 const staticIndex = ref<StaticIndex | null>(null)
+
+// 本地偏好：收藏 / 去过（localStorage，桌面与移动端通用）
+const favorites = ref<string[]>([])
+const visited = ref<string[]>([])
+const hideVisited = ref(false)
+
+function isFav(c: { province: string; city: string; county: string }): boolean {
+  return favorites.value.includes(placeKey(c))
+}
+function isVisited(c: { province: string; city: string; county: string }): boolean {
+  return visited.value.includes(placeKey(c))
+}
+function toggleIn(list: string[], key: string): string[] {
+  return list.includes(key) ? list.filter((x) => x !== key) : [...list, key]
+}
+function toggleFav(c: { province: string; city: string; county: string }) {
+  favorites.value = toggleIn(favorites.value, placeKey(c))
+  saveKeys('favorites', favorites.value)
+}
+function toggleVisited(c: { province: string; city: string; county: string }) {
+  visited.value = toggleIn(visited.value, placeKey(c))
+  saveKeys('visited', visited.value)
+}
+
+/** 记住这次查询，下次打开直接恢复 */
+function rememberQuery() {
+  const o = origin.value.trim()
+  if (!o) return
+  saveLastQuery({ origin: o, hours: hours.value, date: dateStr.value || '' })
+}
 const errorMsg = ref('')
 const notice = ref('')
 const sharePath = ref('')
@@ -125,9 +156,16 @@ const flatCards = computed(() => {
   return out.sort(cmp)
 })
 
+// 只看想去 / 隐藏去过，都作用在列表上
+const visibleCards = computed(() => {
+  let list = flatCards.value
+  if (hideVisited.value) list = list.filter((c) => !isVisited(c))
+  return list
+})
+
 const groupedCards = computed(() => {
   const map = new Map<string, typeof flatCards.value>()
-  for (const c of flatCards.value) {
+  for (const c of visibleCards.value) {
     if (!map.has(c.province)) map.set(c.province, [])
     map.get(c.province)!.push(c)
   }
@@ -224,6 +262,7 @@ function handleEvent(evt: ProgressEvent) {
     }
     if (evt.result) {
       result.value = evt.result
+      rememberQuery()
       const s = evt.result.stats
       if (s.blocked) notice.value = '部分线路因访问限制未能查询，结果可能不完整。'
       else if (s.offline_miss && s.county_count === 0)
@@ -265,6 +304,7 @@ async function runSearch(force = false) {
       const r = await loadStaticResult(hit, hours.value)
       result.value = r
       busy.value = false
+      rememberQuery()
     } catch (e: any) {
       busy.value = false
       errorMsg.value = e?.message || '静态数据读取失败'
@@ -542,6 +582,10 @@ function onKey(e: KeyboardEvent) {
 }
 
 onMounted(() => {
+  // 恢复本地偏好与上次查询
+  favorites.value = loadKeys('favorites')
+  visited.value = loadKeys('visited')
+
   if (STATIC_MODE) {
     // 无后端：只加载静态索引，不做统计/更新检查
     loadStaticIndex()
@@ -555,6 +599,16 @@ onMounted(() => {
 
   // 支持 ?q=深圳&h=3&auto=1 这类深链，方便分享具体一次查询
   const params = new URLSearchParams(location.search)
+  const hasDeepLink = !!(params.get('q') || params.get('d') || params.get('h'))
+  // 没有深链时，恢复上次查的城市/时长/日期，省得每次重选
+  if (!hasDeepLink) {
+    const last = loadLastQuery()
+    if (last) {
+      origin.value = last.origin
+      hours.value = last.hours
+      if (last.date) dateStr.value = last.date
+    }
+  }
   if (params.get('q')) origin.value = params.get('q')!
   if (params.get('h')) {
     // 只接受 1–5 的整数小时；旧的分享链接可能带 2.5/6 这类值，一律夹到 1–5
@@ -772,7 +826,11 @@ onBeforeUnmount(() => {
             <div class="results-title">
               可以去的县市
               <span class="count" v-if="result">
-                共 {{ flatCards.length }} 处 · 按
+                共 {{ visibleCards.length }} 处
+                <template v-if="hideVisited && visibleCards.length !== flatCards.length">
+                  （已隐藏 {{ flatCards.length - visibleCards.length }} 处去过的）
+                </template>
+                · 按
                 {{ sortBy === 'time' ? '车程' : sortBy === 'price' ? '票价' : '车次' }}排列
               </span>
             </div>
@@ -780,6 +838,13 @@ onBeforeUnmount(() => {
               <button :class="{ on: sortBy === 'time' }" @click="sortBy = 'time'">车程</button>
               <button :class="{ on: sortBy === 'price' }" @click="sortBy = 'price'">票价</button>
               <button :class="{ on: sortBy === 'trains' }" @click="sortBy = 'trains'">车次</button>
+              <button
+                :class="{ on: hideVisited }"
+                :title="hideVisited ? '显示全部' : '隐藏我标记过「去过」的地方'"
+                @click="hideVisited = !hideVisited"
+              >
+                隐藏去过
+              </button>
               <button class="share-btn" @click="exportShareImage">分享图</button>
             </div>
           </div>
@@ -789,6 +854,14 @@ onBeforeUnmount(() => {
             <div>选个出发地，再选一个能接受的车程，地图会告诉你半径内的县市。</div>
             <div style="margin-top: 10px; font-size: 12px">
               试试 <span class="kbd">深圳</span> + <span class="kbd">3 小时</span>
+            </div>
+          </div>
+
+          <div v-if="result && !visibleCards.length && flatCards.length" class="empty-state">
+            <div class="big">这个范围内的地方你都去过了</div>
+            <div>关闭「隐藏去过」，或者换一个更长的车程。</div>
+            <div style="margin-top: 10px">
+              <button class="ghost-btn" @click="hideVisited = false">显示全部 {{ flatCards.length }} 处</button>
             </div>
           </div>
 
@@ -804,12 +877,30 @@ onBeforeUnmount(() => {
                 v-for="c in g.cards"
                 :key="c.county"
                 class="card"
-                :class="{ active: activePlace === c.county }"
+                :class="{ active: activePlace === c.county, visited: isVisited(c) }"
                 @click="openCard(c.county)"
               >
                 <div class="place">
                   {{ c.county }}
                   <span v-if="c.discount" class="badge">{{ (c.discount * 10).toFixed(1) }} 折</span>
+                  <span class="card-actions">
+                    <button
+                      class="mini-btn"
+                      :class="{ on: isFav(c) }"
+                      :title="isFav(c) ? '取消收藏' : '收藏'"
+                      @click.stop="toggleFav(c)"
+                    >
+                      {{ isFav(c) ? '★' : '☆' }}
+                    </button>
+                    <button
+                      class="mini-btn"
+                      :class="{ on: isVisited(c) }"
+                      :title="isVisited(c) ? '取消去过标记' : '标记去过'"
+                      @click.stop="toggleVisited(c)"
+                    >
+                      {{ isVisited(c) ? '✓' : '◯' }}
+                    </button>
+                  </span>
                 </div>
                 <div class="sub">
                   {{ c.county === c.city ? c.province : c.city }} · {{ c.stationCount }} 站
@@ -844,6 +935,18 @@ onBeforeUnmount(() => {
             <div class="where">
               {{ drawerCard.province }} · {{ drawerCard.city }} · 最快
               {{ fmtMinutes(drawerCard.minutes) }}
+            </div>
+            <div style="margin-top: 8px; display: flex; gap: 6px">
+              <button class="mini-btn wide" :class="{ on: isFav(drawerCard) }" @click="toggleFav(drawerCard)">
+                {{ isFav(drawerCard) ? '★ 已收藏' : '☆ 收藏' }}
+              </button>
+              <button
+                class="mini-btn wide"
+                :class="{ on: isVisited(drawerCard) }"
+                @click="toggleVisited(drawerCard)"
+              >
+                {{ isVisited(drawerCard) ? '✓ 去过' : '◯ 标记去过' }}
+              </button>
             </div>
           </div>
           <button class="ghost-btn" style="padding: 4px 9px; font-size: 12px" @click="closeDrawer">

@@ -865,3 +865,49 @@ input[type='range']::-webkit-slider-thumb {
     font-size: 18px;
   }
 }
+
+/* ---------------------------------------------------------- 收藏 / 去过 */
+.card-actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 2px;
+  opacity: 0.45;
+  transition: opacity 0.15s;
+}
+.card:hover .card-actions,
+.card .card-actions:has(.mini-btn.on) {
+  opacity: 1;
+}
+.mini-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.mini-btn:hover {
+  background: var(--paper-2);
+  color: var(--ink);
+}
+.mini-btn.on {
+  color: var(--accent);
+}
+.mini-btn.wide {
+  font-size: 12px;
+  padding: 5px 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper-2);
+}
+.mini-btn.wide.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 去过的地方降低存在感，但仍可点开 */
+.card.visited .place,
+.card.visited .metrics {
+  opacity: 0.55;
+}
