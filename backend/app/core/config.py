@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     cache_ttl_minutes: int = Field(default=120, ge=5, le=1440)
     # 时刻表跨日复用窗口：时刻表一周都不变，没必要每天把整城重抓一遍
     cache_reuse_days: int = Field(default=30, ge=0, le=120)
+    # 本地库清理：超过 retain_days 的抓取记录会被清掉；库体积超过 max_cache_mb
+    # 时按"最久未用"继续裁剪，避免长期使用后无限膨胀（曾到 76MB 仍不清）。
+    cache_retain_days: int = Field(default=21, ge=1, le=365)
+    cache_max_mb: int = Field(default=400, ge=50, le=8000)
     # 支持的查询时长上限：界面只到 5 小时，后端不再接受更长的请求（也少跑数据）
     max_minutes_limit: int = Field(default=300, ge=60, le=720)
 

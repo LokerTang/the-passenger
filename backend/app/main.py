@@ -61,6 +61,17 @@ async def lifespan(app: FastAPI):
         except Exception as exc:  # noqa: BLE001
             log.warning("快照导入失败：%s", exc)
 
+    # 清理：过期结果缓存 + 库体积封顶（此前从未调用，本地库会无限膨胀）
+    try:
+        purged = cache.purge_expired(settings.cache_retain_days)
+        if purged:
+            log.info("清理过期结果缓存 %d 条", purged)
+        trimmed = cache.enforce_size_limit(settings.cache_max_mb)
+        if trimmed:
+            log.info("库体积已封顶，裁剪 %d 条旧 OD 记录", trimmed)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("缓存清理失败（不影响使用）：%s", exc)
+
     app.state.settings = settings
     app.state.station_repo = repo
     app.state.cache = cache

@@ -290,11 +290,81 @@ class CacheRepo:
         return moved
 
     def purge_expired(self, keep_days: int = 14) -> int:
+        """清理**派生结果缓存**（reach_cache）中过期的整次查询结果。
+
+        只清 reach_cache 是有意的：它是聚合产物，删了下次查询会从 od_cache 本地
+        重算，代价很小。od_cache 存的是昂贵抓来的原始响应，且随包快照导入时会
+        沿用原始 `fetched_at`——按时间删它，可能把刚导入的老快照一并清掉。
+        od_cache 的膨胀交给 `enforce_size_limit` 按"最久未用"裁剪。
+        """
         cutoff = int(time.time()) - keep_days * 86400
         with self._lock, self._conn:
-            cur = self._conn.execute("DELETE FROM od_cache WHERE fetched_at < ?", (cutoff,))
-            self._conn.execute("DELETE FROM reach_cache WHERE created_at < ?", (cutoff,))
+            cur = self._conn.execute("DELETE FROM reach_cache WHERE created_at < ?", (cutoff,))
             return cur.rowcount or 0
+
+    def _truncate_wal(self) -> None:
+        """把 WAL 合并回主库并截断，否则删除操作会先写进 WAL，反而撑大占用。"""
+        try:
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error:
+            pass
+
+    def _main_size_mb(self) -> float:
+        try:
+            return self._path.stat().st_size / 1048576
+        except OSError:
+            return 0.0
+
+    def db_size_mb(self) -> float:
+        try:
+            total = self._path.stat().st_size
+            # WAL 模式下游离内容在 -wal 文件里，一并算上才是真实占用
+            for suffix in ("-wal", "-shm"):
+                p = Path(str(self._path) + suffix)
+                if p.exists():
+                    total += p.stat().st_size
+            return total / 1048576
+        except OSError:
+            return 0.0
+
+    def enforce_size_limit(self, max_mb: int, batch: int = 500) -> int:
+        """库体积超上限时，按 `fetched_at` 从旧到新成批删除 od_cache，直到降下来。
+
+        用 LRU 而不是按时间硬删：热门城市的数据总在更新，冷门城市自然被淘汰，
+        既不误删随包快照，也能给长期使用的库封顶。
+
+        注意：每批删除后必须 wal_checkpoint + VACUUM 再量体积。否则删除先落进
+        WAL，测出来反而更大，会一路删到空表。
+        """
+        self._truncate_wal()
+        if self._main_size_mb() <= max_mb:
+            return 0
+        deleted = 0
+        while self._main_size_mb() > max_mb:
+            with self._lock, self._conn:
+                cur = self._conn.execute(
+                    "DELETE FROM od_cache WHERE rowid IN "
+                    "(SELECT rowid FROM od_cache ORDER BY fetched_at ASC LIMIT ?)",
+                    (batch,),
+                )
+                n = cur.rowcount or 0
+            if not n:
+                break
+            deleted += n
+            # VACUUM 不能在事务内执行，临时关掉隐式事务。
+            # 顺序很重要：VACUUM 的产物在 WAL 里，必须再 checkpoint 一次才会
+            # 落回主库、释放磁盘——否则量出来的体积永远不降，会一路删到空表。
+            with self._lock:
+                prev = self._conn.isolation_level
+                self._conn.isolation_level = None
+                try:
+                    self._conn.execute("VACUUM")
+                    self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                finally:
+                    self._conn.isolation_level = prev
+        if deleted:
+            log.info("本地库超过 %d MB，按最久未用清理 %d 条 OD 记录", max_mb, deleted)
+        return deleted
 
     def close(self) -> None:
         with self._lock:
