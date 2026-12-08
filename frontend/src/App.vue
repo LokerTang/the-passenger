@@ -54,6 +54,8 @@ const progress = ref({ done: 0, total: 0, message: '' })
 const etaSeconds = ref(0)
 let startedAt = 0
 const result = ref<ReachResult | null>(null)
+// 查询过程中的"先近后远"渐进点：边查边画，不必等全量结果
+const livePoints = ref<ReachResult['points']>([])
 const errorMsg = ref('')
 const notice = ref('')
 const sharePath = ref('')
@@ -184,6 +186,10 @@ function handleEvent(evt: ProgressEvent) {
   if (evt.message) progress.value.message = evt.message
   if (typeof evt.done === 'number') progress.value.done = evt.done
   if (typeof evt.total === 'number') progress.value.total = evt.total
+  // 渐进结果：backend 每 8 条线路回传一次已发现的点，先近后远
+  if (Array.isArray((evt as any).points) && !result.value) {
+    livePoints.value = (evt as any).points
+  }
 
   // 用"已用时间 / 已完成数"推算剩余，比固定文案诚实得多
   const { done, total } = progress.value
@@ -225,6 +231,7 @@ async function runSearch(force = false) {
   etaSeconds.value = 0
   progress.value = { done: 0, total: 0, message: '正在建立会话…' }
   result.value = null
+  livePoints.value = []
 
   unsubscribe?.()
   unsubscribe = null
@@ -705,7 +712,8 @@ onBeforeUnmount(() => {
       <section class="stage">
         <MapPanel
           ref="mapRef"
-          :points="result?.points || []"
+          :points="result?.points || livePoints"
+          :live="busy && !result"
           :origin="originPoint"
           :max-minutes="maxMinutes"
           :active-place="activePlace"

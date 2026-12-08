@@ -419,12 +419,42 @@ class ReachService:
 
                     done = stats["queried"]
                 if done % 8 == 0 or done == total:
+                    # 边查边给：把当前已发现的站打成 partial 点回传。
+                    # pairs 已按距离升序，found 自然由近到远累积，前端可"先近后远"地画。
+                    partial: list[dict] = []
+                    for entry in found.values():
+                        trs = entry["trains"]
+                        if not trs:
+                            continue
+                        st = entry["station"]
+                        best = min(trs, key=lambda t: t.minutes)
+                        prices = []
+                        for t in trs:
+                            c = t.cheapest()
+                            if c and c.get("price"):
+                                prices.append(c["price"])
+                        partial.append(
+                            {
+                                "name": st.name,
+                                "place": st.county or st.city,
+                                "city": st.city,
+                                "province": st.province,
+                                "lng": st.lng,
+                                "lat": st.lat,
+                                "minutes": best.minutes,
+                                "price": round(min(prices), 1) if prices else None,
+                                "trains": len(trs),
+                                "first_dep": min(t.dep for t in trs),
+                                "last_dep": max(t.dep for t in trs),
+                            }
+                        )
                     await emit(
                         {
                             "phase": "querying",
                             "done": done,
                             "total": total,
                             "found": len(found),
+                            "points": partial,
                             "message": f"已扫描 {done}/{total} 条线路，发现 {len(found)} 个可达车站",
                         }
                     )

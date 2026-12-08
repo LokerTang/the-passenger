@@ -9,6 +9,8 @@ const props = defineProps<{
   maxMinutes: number
   activePlace: string | null
   isochrones?: ReachResult['isochrones']
+  /** 查询进行中：用渐进点先画出来，视野自动跟随但保持锁定 */
+  live?: boolean
 }>()
 
 const emit = defineEmits<{ (e: 'select', place: string): void }>()
@@ -138,6 +140,8 @@ function render(animate = false) {
 
   const aggMap = new Map(provAgg.value.map((a) => [a.prov, a]))
   const detail = detailMode.value && hasData.value
+  // 查询进行中也先画红点（渐进），让用户看到结果一点点冒出来；此态仍锁定视野
+  const showDots = detail || (!!props.live && hasData.value)
 
   // 省份着色
   // 概览：可达省淡色填充 + 省名；不可达省保持浅米色底（有地理参照，不喧宾夺主）
@@ -169,8 +173,8 @@ function render(animate = false) {
         },
       }))
 
-  // 明细才画车站（纯红点，不再有等时圈彩圈）
-  const scatter = detail
+  // 明细或查询中才画车站（纯红点，不再有等时圈彩圈）
+  const scatter = showDots
     ? props.points.map((p) => ({
         name: p.name,
         value: [p.lng, p.lat, p.minutes],
@@ -243,7 +247,7 @@ function render(animate = false) {
       },
       series: [
         ...originSeries,
-        ...(detail
+        ...(showDots
           ? [
               {
                 name: '可达车站',
@@ -272,8 +276,13 @@ function render(animate = false) {
 
   // 概览态：数据就绪后自动缓动放大到可达省包围盒
   if (!detail && hasData.value) {
-    if (animate) animateBBox(reachBBox.value)
-    else {
+    if (props.live) {
+      // 查询中：视野跟着已有结果走，但每次都直接设（不缓动），避免逐批抖动
+      currentBBox.value = reachBBox.value
+      c.setOption({ geo: { boundingCoords: reachBBox.value } } as any)
+    } else if (animate) {
+      animateBBox(reachBBox.value)
+    } else {
       currentBBox.value = reachBBox.value
       c.setOption({ geo: { boundingCoords: reachBBox.value } } as any)
     }
