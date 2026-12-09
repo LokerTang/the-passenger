@@ -84,9 +84,18 @@ async def run(args) -> int:
 
     print(f"开始：{len(cities)} 个城市 × {minutes} 分钟，速率 {args.rate}/s，本轮预算 {budget_text}", flush=True)
 
+    # 运行时长上限：速率为 0.33/s 时连续跑一小时会撞风控（实测 16:13 被重定向到
+    # error.html）。限时比降速更有效 —— 风控看的是时间窗口内的累计请求量。
+    deadline = time.time() + args.run_minutes * 60 if args.run_minutes > 0 else None
+    if deadline:
+        print(f"本轮最多跑 {args.run_minutes} 分钟，到点主动收工", flush=True)
+
     stopped = False
     try:
         for city in cities:
+            if deadline is not None and time.time() >= deadline:
+                print("  ⏸ 已跑满规定时长，主动收工（剩余城市留给下一轮）", flush=True)
+                break
             if stopped or client.blocked:
                 print(f"  跳过 {city}（本轮已收工）", flush=True)
                 continue
@@ -132,6 +141,9 @@ def main() -> None:
                     help="已废弃：候选站不再按数量截断，请用 --budget 控制单轮请求量（保留仅为兼容旧脚本）")
     ap.add_argument("--budget", type=int, default=130, help="本轮最多请求数，0 为不限")
     ap.add_argument("--min-interval", type=int, default=25, help="两轮之间至少间隔多少分钟")
+    ap.add_argument("--run-minutes", type=int, default=0,
+                    help="本轮最多运行多少分钟，到点主动收工（0 为不限）。风控看时间窗口内的累计请求量，"
+                         "限时比降速更有效")
     ap.add_argument("--force", action="store_true", help="忽略冷却闸，立刻开跑（不推荐）")
     args = ap.parse_args()
 
