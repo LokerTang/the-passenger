@@ -78,15 +78,38 @@ def coverage() -> dict[str, int]:
     return counts
 
 
-def pick(counts: dict[str, int], threshold: int) -> str | None:
+def done_cities() -> set[str]:
+    """已经被标记「跑满」的城市：可达线路全部查完，线路数不会再涨。"""
+    cache = CacheRepo(Settings().db_path)
+    try:
+        return cache.done_cities()
+    finally:
+        cache.close()
+
+
+def clear_done(city: str) -> int:
+    cache = CacheRepo(Settings().db_path)
+    try:
+        return cache.clear_city_done(city)
+    finally:
+        cache.close()
+
+
+def pick(counts: dict[str, int], threshold: int, skip: set[str] | None = None) -> str | None:
     """挑下一座城市：优先**完全没覆盖**的城市，其次覆盖最少的。
 
     早先按 QUEUE 顺序返回第一座未达阈值的城市，结果会先把已有城市从 90 补到
     110，迟迟轮不到零记录的新城——目标是"铺开 30 城"时这条路走不通。
     改为按覆盖量升序（同量再按 QUEUE 顺序），零记录城市自然最先跑。
+
+    skip 是"已经跑满"的城市（可达线路全部查完，只是总量到不了阈值）：
+    它们的线路数再也不会涨，放进候选里只会让队列反复空跑。
     """
+    skip = skip or set()
     candidates: list[tuple[int, int, str]] = []
     for idx, city in enumerate(QUEUE):
+        if city in skip:
+            continue
         hit = sum(v for k, v in counts.items() if k.startswith(city))
         if hit < threshold:
             candidates.append((hit, idx, city))
@@ -102,12 +125,19 @@ def main() -> int:
     ap.add_argument("--budget", type=int, default=120)
     ap.add_argument("--hours", type=float, default=3.0)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--forget", default="", help="逗号分隔，清掉这些城市的「已跑满」标记，让它们重新进队列")
     args = ap.parse_args()
 
+    if args.forget:
+        forget = [c.strip() for c in args.forget.replace("，", ",").split(",") if c.strip()]
+        touched = sum(clear_done(c) for c in forget)
+        print(f"已清除 {touched} 个「已跑满」标记：{'、'.join(forget)}")
+
     counts = coverage()
-    city = pick(counts, args.threshold)
+    done = done_cities()
+    city = pick(counts, args.threshold, done)
     if city is None:
-        print("队列里的城市都已达到阈值，没有要跑的了")
+        print(f"队列里的城市都已达到阈值或已跑满（跑满 {len(done)} 座），没有要跑的了")
         return 0
 
     hit = sum(v for k, v in counts.items() if k.startswith(city))

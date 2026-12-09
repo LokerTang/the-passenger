@@ -164,6 +164,34 @@ class CacheRepo:
             self._conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?,?)", (key, value))
 
     # ---------------------------------------------------------------- #
+    # 队列收尾标记：某城的可达线路已经全部查完（不是被预算截断）。
+    # 低覆盖城市（哈尔滨 70 组、长春 98 组）受地理半径限制永远够不到 110 的阈值，
+    # 没有这个标记的话，队列每轮都会重新挑它，100% 命中缓存、白耗一轮。
+    _QUEUE_DONE_PREFIX = "queue_done:"
+
+    def mark_city_done(self, city: str) -> None:
+        self.set_meta(f"{self._QUEUE_DONE_PREFIX}{city}", str(int(time.time())))
+
+    def done_cities(self) -> set[str]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT key FROM meta WHERE key LIKE ?", (f"{self._QUEUE_DONE_PREFIX}%",)
+            ).fetchall()
+        return {r["key"][len(self._QUEUE_DONE_PREFIX):] for r in rows}
+
+    def clear_city_done(self, city: str | None = None) -> int:
+        with self._lock, self._conn:
+            if city is None:
+                cur = self._conn.execute(
+                    "DELETE FROM meta WHERE key LIKE ?", (f"{self._QUEUE_DONE_PREFIX}%",)
+                )
+            else:
+                cur = self._conn.execute(
+                    "DELETE FROM meta WHERE key=?", (f"{self._QUEUE_DONE_PREFIX}{city}",)
+                )
+            return cur.rowcount or 0
+
+    # ---------------------------------------------------------------- #
     def mark_hsr(self, codes: list[str], has_hsr: bool) -> None:
         """记录"某站是否有高铁/动车停靠"，作为后续候选筛除的依据。"""
         if not codes:
@@ -233,11 +261,27 @@ class CacheRepo:
             ).fetchone()
         return None if not row else bool(row["has_hsr"])
 
-    def put_probe(self, code: str, travel_date: str, has_hsr: bool) -> None:
+    def get_probe_count(self, code: str, travel_date: str, max_days: int = 0) -> int | None:
+        """同上，但返回"探测航线上有几趟 G/D/C"，用于比较哪座站才是真枢纽。
+
+        列名沿用 has_hsr，存的值从 0/1 改成趟数：bool(趟数) 依然是"有没有"，
+        老的 0/1 记录读出来也还是可用（1 会被当成"只有 1 趟"，弱于新探测到的主站）。
+        """
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT has_hsr FROM probe_cache "
+                "WHERE code=? AND ABS(julianday(travel_date) - julianday(?)) <= ? "
+                "ORDER BY ABS(julianday(travel_date) - julianday(?)) ASC, updated_at DESC LIMIT 1",
+                (code, travel_date, max_days, travel_date),
+            ).fetchone()
+        return None if not row else int(row["has_hsr"] or 0)
+
+    def put_probe(self, code: str, travel_date: str, has_hsr: bool | int) -> None:
+        """has_hsr 允许直接传趟数（>1）；传 bool 时按 0/1 存，行为与旧版一致。"""
         with self._lock, self._conn:
             self._conn.execute(
                 "INSERT OR REPLACE INTO probe_cache(code,travel_date,has_hsr,updated_at) VALUES(?,?,?,?)",
-                (code, travel_date, 1 if has_hsr else 0, int(time.time())),
+                (code, travel_date, int(has_hsr), int(time.time())),
             )
 
     # ---------------------------------------------------------------- #

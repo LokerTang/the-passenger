@@ -105,6 +105,11 @@ async def run(args) -> int:
             if stats.get("budget_exhausted"):
                 print("  ⏸ 本轮预算用尽，先收工")
                 stopped = True
+            else:
+                # 这一城的可达线路已经全部查完（不是被预算截断）。
+                # 记下来，否则队列下次还会挑它：低覆盖城市（哈尔滨 70 组、长春 98 组）
+                # 受地理半径限制永远够不到队列阈值，反复选中只会 100% 命中缓存、白耗一轮。
+                cache.mark_city_done(city)
     finally:
         target = settings.data_dir / "snapshot.db"
         cache.export_snapshot(target)
