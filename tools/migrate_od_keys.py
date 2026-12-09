@@ -137,6 +137,9 @@ def main() -> int:
                 " VALUES(?,?,?,?,?)",
                 [(code, today, n, PROBE_VER, int(time.time())) for code, n in local.items()],
             )
+            # 注意：这里不要写 city_rep。它存的是**目的地**代表站，
+            # 该用 to_code 统计（见 fix_city_rep.py）；用出发侧的 from_code 去写，
+            # 会把记忆改成错站，整批缓存键跟着失效。
             if to_add:
                 con.executemany(
                     "INSERT OR IGNORE INTO od_cache(from_code,to_code,travel_date,payload,fetched_at)"

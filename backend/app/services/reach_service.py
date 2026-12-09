@@ -311,6 +311,11 @@ class ReachService:
             # 注意不能只在"本轮候选里"找：候选会按距离截断，站名掉出候选就换站，
             # 缓存键跟着变，前面抓的全白费。
             picked_code = remembered.get(name)
+            # 代表站只要没被判定「无高铁」就继续用，保持缓存键稳定。
+            # 这个判定必须可靠：早先按单站标记，把韶关东、漳州东这类普速站名
+            # 误标成无高铁（12306 按城市扩展，查 A 站返回的可能是 B 站的车），
+            # 一旦因误标换站，缓存键就漂移，前面抓的全对不上。
+            # 修法在 _fetch_all：只有整座城市都没查到高铁时才标记。
             if picked_code and picked_code not in non_hsr:
                 kept = [x for x in lst if x[0].code == picked_code]
                 if kept:
@@ -559,7 +564,16 @@ class ReachService:
         # 沉淀"有无高铁"的结论，供下一次搜索剪枝；查询失败的站不参与判定
         if hsr_dest:
             self.cache.mark_hsr(sorted(hsr_dest), True)
-        non_hsr = [d.code for _, d, _ in pairs if d.code not in hsr_dest and d.code not in failed]
+        # 只有「整座城市都没查到高铁」才标记。12306 会把到达站扩展成整城，
+        # 查 A 站返回的可能全是 B 站的车次 —— 「A 没出现在 hsr_dest 里」
+        # 只说明它不是实际到达站，不代表它没有高铁。按单站标记会误杀普速站名
+        # （实测 827 条标记里 42% 是错的），进而导致代表站漂移、缓存键失效。
+        hsr_cities = {st.city_norm for st in (self.repo.get(c) for c in hsr_dest) if st is not None}
+        non_hsr = [
+            d.code
+            for _, d, _ in pairs
+            if d.code not in hsr_dest and d.code not in failed and d.city_norm not in hsr_cities
+        ]
         if non_hsr and not stats["blocked"] and not stats["budget_exhausted"]:
             self.cache.mark_hsr(non_hsr[:2000], False)
 

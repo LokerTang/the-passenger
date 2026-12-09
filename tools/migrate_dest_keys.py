@@ -29,10 +29,7 @@ from app.repos.cache_repo import CacheRepo  # noqa: E402
 from app.repos.station_repo import get_station_repo  # noqa: E402
 from app.services.reach_service import ReachService  # noqa: E402
 
-CITIES = [
-    "上海", "济南", "杭州", "北京", "南昌", "南宁", "石家庄", "兰州", "长春",
-    "成都", "武汉", "广州", "常州", "重庆", "邵阳", "哈尔滨", "天津",
-]
+CITIES: list[str] = []  # 留空表示从 od_cache 里自动取所有出发城市
 
 
 async def run(db: Path, date: str, apply: bool) -> int:
@@ -42,7 +39,16 @@ async def run(db: Path, date: str, apply: bool) -> int:
     service = ReachService(settings, repo, cache, TwelveClient(settings))
 
     total = 0
-    for name in CITIES:
+    cities = CITIES
+    if not cities:
+        # 从库里实际抓过的出发站反推城市，确保覆盖所有有数据的方向。
+        # 只处理 17 城时漏掉了大量「目的地代表站漂移」（武汉→天门南、黄石→阳新…）。
+        codes = {r[0] for r in cache._conn.execute("SELECT DISTINCT from_code FROM od_cache")}
+        names = {repo.get(c).city for c in codes if repo.get(c) is not None}
+        cities = sorted(names)
+        print(f"从库里发现 {len(cities)} 个城市")
+
+    for name in cities:
         city = repo.resolve_city(name)
         if city is None:
             continue
