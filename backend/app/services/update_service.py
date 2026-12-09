@@ -230,11 +230,42 @@ try {{
 Log "目录已替换"
 
 # 4) 启动新版本
-try {{
-    Start-Process -FilePath (Join-Path $install $exeName) -WorkingDirectory $install
-    Log "已启动新版本"
-}} catch {{
-    Fail "启动新版本失败：$($_.Exception.Message)"
+#    实测：刚交换完目录就启动，进程会以 exit=5(拒绝访问) 立刻退出——
+#    新解压出来的文件仍被系统占用（杀软扫描 / 索引器 / 残留的 WebView2 进程）。
+#    这个占用窗口在本机测试时能持续十几秒，所以不能"试一次就放弃"：
+#    每 4 秒探测一次、最多 60 秒，期间交替用资源管理器与 Start-Process 拉起。
+#    资源管理器排在前面，因为它总是在交互桌面里创建进程。
+$exePath = Join-Path $install $exeName
+$procName = [System.IO.Path]::GetFileNameWithoutExtension($exeName)
+$ok = $false
+
+function Alive() {{
+    return [bool](Get-Process -Name $procName -ErrorAction SilentlyContinue)
+}}
+
+for ($i = 1; $i -le 15; $i++) {{
+    Start-Sleep -Seconds 4
+    if (Alive) {{ $ok = $true; Log "新版本已运行（第 $i 次探测）"; break }}
+    try {{
+        if ($i % 2 -eq 1) {{
+            Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList "`"$exePath`""
+            Log "第 $i 次：请求资源管理器启动"
+        }} else {{
+            Start-Process -FilePath $exePath -WorkingDirectory $install | Out-Null
+            Log "第 $i 次：Start-Process 启动"
+        }}
+    }} catch {{
+        Log "第 $i 次启动请求失败：$($_.Exception.Message)"
+    }}
+}}
+if (-not $ok) {{
+    Log "更新已完成，但新版本没能自动启动"
+    try {{
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.MessageBox]::Show(
+            "更新已装好，但新版本没能自动启动。`n请手动打开：`n$exePath",
+            "高铁旅人 · 更新完成", 'OK', 'Information') | Out-Null
+    }} catch {{ }}
 }}
 
 # 5) 清理：备份、暂存、更新包、自身
