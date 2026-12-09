@@ -139,6 +139,36 @@ class CacheRepo:
         with self._lock:
             return int(self._conn.execute("SELECT COUNT(*) FROM od_cache").fetchone()[0])
 
+    def od_to_codes(self, from_code: str) -> set[str]:
+        """某座城市已经查过哪些「目的地车站」。
+
+        目的地代表站一旦换人，缓存键就对不上 —— 实测南京 111 个候选里
+        只有 43 个能命中，因为历史用的是全椒/马鞍山东这些站，
+        而新规则按名字挑了滁州北/当涂东。选站时优先复用查过的站，
+        等价于把已有数据用满，且不影响结果（12306 会把到达站扩展成整城）。
+        """
+        rows = self._conn.execute(
+            "SELECT DISTINCT to_code FROM od_cache WHERE from_code=?", (from_code,)
+        ).fetchall()
+        return {r["to_code"] for r in rows}
+
+    def od_counts_from(self, codes: list[str]) -> dict[str, int]:
+        """每个站作为出发站已经抓过多少条线路。
+
+        选出发代表站时用它做「缓存优先」判断：历史数据在哪个站，
+        就继续用那个站，否则换成别的站会让整批缓存键失效。
+        实测贵阳北有 125 条数据，但探测趟数比贵阳东只少 1（37 对 38），
+        纯按趟数会选到贵阳东，整城覆盖率变成 0。
+        """
+        if not codes:
+            return {}
+        marks = ",".join("?" * len(codes))
+        rows = self._conn.execute(
+            f"SELECT from_code, COUNT(*) AS n FROM od_cache WHERE from_code IN ({marks}) GROUP BY from_code",
+            codes,
+        ).fetchall()
+        return {r["from_code"]: int(r["n"]) for r in rows}
+
     # ---------------------------------------------------------------- #
     def get_reach(self, key: str, ttl_seconds: int) -> dict | None:
         with self._lock:

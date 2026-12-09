@@ -192,6 +192,26 @@ class ReachService:
         if self.settings.offline:
             return ranked[:1]
 
+        # 缓存优先：历史数据落在哪个站，就继续用哪个站。
+        # 12306 按城市扩展，同一个城市任意站查出来的车次基本一样，
+        # 但缓存键是从站编码拼的 —— 换站等于把已经抓过的几千条线路全部作废。
+        # 实测贵阳北有 125 条数据，探测趟数只比贵阳东少 1（37 对 38），
+        # 纯按趟数会选贵阳东，这一城的覆盖率直接变成 0。
+        od_counts = self.cache.od_counts_from([st.code for st in city.stations])
+        if any(od_counts.values()):
+            scored = self._hub_name_score(city)
+            cands = [
+                (code, n)
+                for code, n in od_counts.items()
+                if n > 0 and self.repo.get(code) is not None
+            ]
+            if cands:
+                # 数据量最多的优先；量相同时选名字更像主站的（北→南→东→西→城市名）
+                cands.sort(key=lambda x: (-x[1], scored(self.repo.get(x[0]))))
+                best = self.repo.get(cands[0][0])
+                if best is not None:
+                    return [best]
+
         # 1) 缓存命中：直接取趟数最多的（趟数为 0 的不参与）
         cached: dict[str, int] = {}
         for st in ranked:
@@ -305,8 +325,23 @@ class ReachService:
 
         remembered = self.cache.get_reps()
         to_persist: dict[str, str] = {}
+        # 这个出发城市实际查过哪些目的地站 —— 命中它们就不用重新联网
+        od_to = self.cache.od_to_codes(origins[0].code) if origins else set()
 
         for name, lst in by_city.items():
+            # ① 缓存优先：目的地站用「这个出发城市查过的那个」，键一定命中。
+            #    12306 会把到达站扩展成整城，选哪个站都不影响结果，
+            #    但选错就要重抓一整城的线路（实测南京 111 个候选只命中 43 个）。
+            cached_hit = [x for x in lst if x[0].code in od_to and x[0].code not in non_hsr]
+            if cached_hit:
+                picked = remembered.get(name)
+                if picked and any(x[0].code == picked for x in cached_hit):
+                    chosen.append(next(x for x in cached_hit if x[0].code == picked))
+                else:
+                    cached_hit.sort(key=lambda x: hub_rank(x[0]))
+                    chosen.append(cached_hit[0])
+                continue
+
             # 已经定过代表站的城市，只要那个站还在库里就继续用 —— 保持缓存键稳定。
             # 注意不能只在"本轮候选里"找：候选会按距离截断，站名掉出候选就换站，
             # 缓存键跟着变，前面抓的全白费。
