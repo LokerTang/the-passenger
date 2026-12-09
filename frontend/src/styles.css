@@ -5,7 +5,7 @@
   --paper-2: #fffdf9;
   --ink: #221f1b;
   --ink-2: #4b453d;
-  --muted: #867e73;
+  --muted: #6f675d;
   --line: #e4dccd;
   --line-strong: #d3c8b4;
   --accent: #b4552d;
@@ -139,6 +139,13 @@ button {
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+.sidebar-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-height: 0;
 }
 
 .stage {
@@ -541,22 +548,58 @@ input[type='range']::-webkit-slider-thumb {
   margin-top: 6px;
 }
 
-.province-name {
-  font-size: 12px;
-  letter-spacing: 0.16em;
-  color: var(--muted);
-  margin: 14px 0 8px;
+/* 省名整行可点：默认收起，点开才铺开下面的县市 */
+.province-head {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
+  margin: 14px 0 8px;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  color: var(--ink-2);
 }
 
-.province-name::after {
+.province-name {
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+/* 省名与数量之间的虚线，把视线引到右边的数字 */
+.province-head::after {
   content: '';
   flex: 1;
   height: 1px;
   background: var(--line);
 }
+
+.province-meta {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chev {
+  width: 6px;
+  height: 6px;
+  border-right: 1.4px solid var(--muted);
+  border-bottom: 1.4px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform 0.15s ease;
+  flex: none;
+}
+
+.chev.open {
+  transform: rotate(-135deg);
+}
+
+
 
 .cards {
   display: grid;
@@ -603,7 +646,7 @@ input[type='range']::-webkit-slider-thumb {
 
 .card .sub {
   font-size: 11px;
-  color: var(--muted);
+  color: var(--ink-2);
   margin-top: 3px;
 }
 
@@ -654,9 +697,15 @@ input[type='range']::-webkit-slider-thumb {
   flex-wrap: wrap;
 }
 
+.dep-range {
+  color: var(--ink-2);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+}
+
 .mini-tag {
   font-size: 10px;
-  color: var(--muted);
+  color: var(--ink-2);
   border: 1px solid var(--line);
   border-radius: 4px;
   padding: 1px 5px;

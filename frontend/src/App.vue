@@ -1057,11 +1057,6 @@ onBeforeUnmount(() => {
 </style>
 
 <style scoped>
-.dep-range {
-  color: var(--muted);
-  font-size: 11px;
-  letter-spacing: 0.01em;
-}
 .notice-link {
   margin-left: 8px;
   background: none;

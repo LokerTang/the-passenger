@@ -5,6 +5,8 @@
  * 纯展示组件——排序/筛选/收藏等状态与动作都由父级持有，通过 props 与 emit 往来。
  */
 
+import { ref, watch } from 'vue'
+
 const props = defineProps<{
   hasResult: boolean
   busy: boolean
@@ -36,6 +38,24 @@ function fmtMinutes(m: number) {
 }
 
 const sortLabel = { time: '车程', price: '票价', trains: '车次' } as const
+
+/**
+ * 省份展开状态：默认全部收起，点省名才展开下面的县市。
+ * 结果集换了（换城市/时长）就重置，避免残留到新结果上。
+ */
+const expanded = ref<Set<string>>(new Set())
+watch(
+  () => props.groupedCards.map((g) => g.province).join('|'),
+  () => {
+    expanded.value = new Set()
+  },
+)
+function toggleProvince(prov: string) {
+  const next = new Set(expanded.value)
+  if (next.has(prov)) next.delete(prov)
+  else next.add(prov)
+  expanded.value = next
+}
 </script>
 
 <template>
@@ -114,8 +134,12 @@ const sortLabel = { time: '车程', price: '票价', trains: '车次' } as const
     </div>
 
     <div v-for="g in groupedCards" :key="g.province" class="province-block">
-      <div class="province-name">{{ g.province }}</div>
-      <div class="cards">
+      <button class="province-head" :class="{ open: expanded.has(g.province) }" @click="toggleProvince(g.province)">
+        <span class="province-name">{{ g.province }}</span>
+        <span class="province-meta">{{ g.cards.length }} 处</span>
+        <span class="chev" :class="{ open: expanded.has(g.province) }"></span>
+      </button>
+      <div v-if="expanded.has(g.province)" class="cards">
         <div
           v-for="c in g.cards"
           :key="c.county"
