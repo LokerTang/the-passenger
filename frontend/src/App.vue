@@ -363,17 +363,6 @@ async function runSearch(force = false) {
   }
 }
 
-// 悬停站点：去抖后打开侧边栏（避免鼠标划过时抽屉疯狂切换）
-let hoverTimer: number | undefined
-// 关闭抽屉后短暂冷却：关闭按钮压在地图上方，解除遮罩的瞬间很容易再次命中红点
-let hoverCooldownUntil = 0
-function onStationHover(place: string) {
-  if (!place || place === drawerPlace.value) return
-  if (Date.now() < hoverCooldownUntil) return
-  window.clearTimeout(hoverTimer)
-  hoverTimer = window.setTimeout(() => openCard(place), 120)
-}
-
 function openCard(place: string) {
   activePlace.value = place
   drawerPlace.value = place
@@ -382,8 +371,6 @@ function openCard(place: string) {
 function closeDrawer() {
   drawerPlace.value = null
   activePlace.value = null
-  hoverCooldownUntil = Date.now() + 120
-  window.clearTimeout(hoverTimer)
 }
 
 // ---- 在线更新 ----
@@ -920,7 +907,7 @@ onBeforeUnmount(() => {
             </div>
             <div v-if="updateError" style="color: var(--accent); font-size: 11px">{{ updateError }}</div>
             <button v-if="updateStatus === 'ready'" class="update-btn" :disabled="applying" @click="restartToApply">
-              {{ applying ? '正在重启…' : '重启以完成更新' }}
+              {{ applying ? '正在替换文件并重启…（约 5 秒）' : '重启以完成更新' }}
             </button>
             <div v-if="updateStatus === 'ready'" style="font-size: 11px; color: var(--muted); margin-top: 6px">
               会关闭当前窗口，几秒后自动重新打开
@@ -938,9 +925,7 @@ onBeforeUnmount(() => {
           :max-minutes="maxMinutes"
           :active-place="activePlace"
           :isochrones="result?.isochrones || []"
-          :drawer-open="!!drawerPlace"
           @select="openCard"
-          @hover="onStationHover"
         />
 
         <ResultList

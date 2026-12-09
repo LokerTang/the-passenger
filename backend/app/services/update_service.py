@@ -138,7 +138,16 @@ class UpdateService:
 
     # ---------------------------------------------------------------- #
     def apply(self) -> dict:
-        """写一个 updater 脚本并脱离启动它，随后本进程退出。"""
+        """写一个 PowerShell 更新脚本并脱离启动，随后本进程退出。
+
+        踩过的坑（都在这里一次性解决）：
+          * 安装包 zip 顶层带 `ThePassenger/`，直接解压到安装目录会多套一层，
+            新 exe 落在 `...\\ThePassenger\\ThePassenger\\`，等于没更新；
+          * 用 cmd 批处理会弹黑框且容易卡住（`timeout` 在无控制台时行为异常），
+            改成 PowerShell + CREATE_NO_WINDOW，全程无窗口；
+          * 失败时只写日志没有任何提示，用户只会看到「什么都没有发生」，
+            现在失败会弹窗告知，并尽量回滚。
+        """
         if not getattr(sys, "frozen", False):
             raise UpdateError("开发模式下不支持自动替换，请直接下载新版本")
 
@@ -147,39 +156,115 @@ class UpdateService:
         if not zip_path or not Path(zip_path).exists():
             raise UpdateError("更新包尚未下载完成")
 
-        install_dir = Path(sys.executable).resolve().parent
-        script = Path(self.dir) / "apply_update.bat"
+        exe = Path(sys.executable).resolve()
+        install_dir = exe.parent
+        script = Path(self.dir) / "apply_update.ps1"
         log_path = Path(settings_log_dir()) / "update.log"
 
-        body = f"""@echo off
-chcp 936 >nul
-echo [%date% %time%] 等待主进程退出 >> "{log_path}"
-:wait
-tasklist /fi "IMAGENAME eq {Path(sys.executable).name}" | find /i "{Path(sys.executable).name}" >nul
-if not errorlevel 1 (
-  timeout /t 1 >nul
-  goto wait
-)
-echo [%date% %time%] 正在解压 >> "{log_path}"
-powershell -NoProfile -Command "Expand-Archive -LiteralPath '{zip_path}' -DestinationPath '{install_dir}' -Force" >> "{log_path}" 2>&1
-if errorlevel 1 (
-  echo [%date% %time%] 解压失败 >> "{log_path}"
-  pause
-  exit /b 1
-)
-echo [%date% %time%] 启动新版本 >> "{log_path}"
-start "" "{install_dir / Path(sys.executable).name}"
-del "%~f0"
+        # 路径可能含空格或中文：PowerShell 里用单引号，内部单引号翻倍转义
+        def q(value: Path | str) -> str:
+            return "'" + str(value).replace("'", "''") + "'"
+
+        body = f"""$ErrorActionPreference = 'Stop'
+$log = {q(log_path)}
+function Log($msg) {{
+    "$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))  $msg" | Out-File -FilePath $log -Append -Encoding utf8
+}}
+function Fail($msg) {{
+    Log "失败：$msg"
+    try {{
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.MessageBox]::Show(
+            "自动更新没能完成：`n$msg`n`n日志：$log`n请手动下载新版本解压覆盖。",
+            "高铁旅人 · 更新失败", 'OK', 'Warning') | Out-Null
+    }} catch {{ }}
+    exit 1
+}}
+function Clean($path) {{
+    # 清理失败绝不能影响更新结果：装好了就该正常启动
+    try {{ if (Test-Path $path) {{ Remove-Item $path -Recurse -Force -ErrorAction Stop }} }}
+    catch {{ Log "清理失败（忽略）：$path - $($_.Exception.Message)" }}
+}}
+
+$install = {q(install_dir)}
+$zip = {q(zip_path)}
+$exeName = {q(exe.name)}
+$parent = Split-Path -Parent $install
+$staging = Join-Path $parent '_update_new'
+$backup = Join-Path $parent '_update_old'
+
+Log "更新开始：pid={os.getpid()} install=$install"
+
+# 1) 等旧进程彻底退出（按 PID，比按镜像名可靠）
+try {{
+    Wait-Process -Id {os.getpid()} -Timeout 60 -ErrorAction SilentlyContinue
+}} catch {{ }}
+Start-Sleep -Milliseconds 500
+Log "旧进程已退出"
+
+# 2) 解压到暂存目录：这一步失败不影响现有安装
+Clean $staging
+try {{
+    Expand-Archive -LiteralPath $zip -DestinationPath $staging -Force
+}} catch {{
+    Fail "解压失败：$($_.Exception.Message)"
+}}
+$src = $staging
+if (Test-Path (Join-Path $staging 'ThePassenger')) {{ $src = Join-Path $staging 'ThePassenger' }}
+if (-not (Test-Path (Join-Path $src $exeName))) {{ Fail "更新包里找不到 $exeName" }}
+Log "解压完成：$src"
+
+# 3) 目录交换：要么整体换成功，要么保持原样（逐文件覆盖会留下半新半旧）
+Clean $backup
+try {{
+    Rename-Item -LiteralPath $install -NewName (Split-Path -Leaf $backup) -ErrorAction Stop
+    try {{
+        Move-Item -LiteralPath $src -Destination $install -ErrorAction Stop
+    }} catch {{
+        Move-Item -LiteralPath $backup -Destination $install -ErrorAction Stop
+        Fail "替换安装目录失败：$($_.Exception.Message)"
+    }}
+}} catch {{
+    Fail "重命名安装目录失败（可能仍有文件被占用）：$($_.Exception.Message)"
+}}
+Log "目录已替换"
+
+# 4) 启动新版本
+try {{
+    Start-Process -FilePath (Join-Path $install $exeName) -WorkingDirectory $install
+    Log "已启动新版本"
+}} catch {{
+    Fail "启动新版本失败：$($_.Exception.Message)"
+}}
+
+# 5) 清理：备份、暂存、更新包、自身
+Start-Sleep -Seconds 2
+Clean $backup
+Clean $staging
+Clean $zip
+Log "更新完成"
+try {{ Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction Stop }} catch {{ }}
 """
-        script.write_text(body, encoding="gbk")
+        script.write_text(body, encoding="utf-8-sig")
+
+        # CREATE_NO_WINDOW：不弹黑框；新进程组避免被父进程信号带走
+        no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         subprocess.Popen(
-            ["cmd", "/c", str(script)],
-            creationflags=getattr(subprocess, "DETACHED_PROCESS", 0)
-            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            [
+                "powershell",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                str(script),
+            ],
+            creationflags=no_window | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
             close_fds=True,
-            cwd=str(install_dir),
+            cwd=str(install_dir.parent),
         )
-        # 给自己留一点回复响应的时间，然后退出，让 bat 接手
+        # 给前端留时间收到响应，然后退出让脚本接手
         threading.Timer(1.5, lambda: os._exit(0)).start()
         return {"ok": True, "restarting": True}
 
