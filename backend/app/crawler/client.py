@@ -35,6 +35,8 @@ class PacedLimiter:
         self._burst = max(burst, 1)
         self._pause = pause_seconds
         self._count = 0
+        # 正在从容休息的截止时刻（monotonic），供进度上报判断"为什么没动静"
+        self._pause_until = 0.0
 
     async def acquire(self) -> None:
         pause = 0.0
@@ -51,7 +53,16 @@ class PacedLimiter:
             await asyncio.sleep(wait)
         if pause > 0:
             log.info("占空比休息 %.0fs", pause)
-            await asyncio.sleep(pause)
+            self._pause_until = time.monotonic() + pause
+            try:
+                await asyncio.sleep(pause)
+            finally:
+                self._pause_until = 0.0
+
+    def state(self) -> dict:
+        """给进度上报用：当前是不是在主动休息、还剩多久。"""
+        left = max(0.0, self._pause_until - time.monotonic())
+        return {"pausing": left > 0.3, "pause_left": round(left, 1)}
 
 
 class TwelveClient:

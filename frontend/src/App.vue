@@ -382,7 +382,7 @@ function openCard(place: string) {
 function closeDrawer() {
   drawerPlace.value = null
   activePlace.value = null
-  hoverCooldownUntil = Date.now() + 400
+  hoverCooldownUntil = Date.now() + 120
   window.clearTimeout(hoverTimer)
 }
 
@@ -938,6 +938,7 @@ onBeforeUnmount(() => {
           :max-minutes="maxMinutes"
           :active-place="activePlace"
           :isochrones="result?.isochrones || []"
+          :drawer-open="!!drawerPlace"
           @select="openCard"
           @hover="onStationHover"
         />

@@ -420,7 +420,7 @@ class ReachService:
                         stats["empty"] += 1
 
                     done = stats["queried"]
-                if done % 8 == 0 or done == total:
+                if done % 4 == 0 or done == total:
                     # 边查边给：把当前已发现的站打成 partial 点回传。
                     # pairs 已按距离升序，found 自然由近到远累积，前端可"先近后远"地画。
                     partial: list[dict] = []
@@ -461,8 +461,35 @@ class ReachService:
                         }
                     )
 
+        # 心跳：限速器每 25 次会主动休息 25 秒，那段时间没有任何进度事件，
+        # 用户会以为卡死在 80~90%。这里在进度停滞时补一条说明，把"为什么慢"讲清楚。
+        async def heartbeat() -> None:
+            # 用当前进度初始化：若写死 -1，第一次比较会误判为"有进展"，
+            # 心跳被推迟一整个周期（实测会让 3 秒级的卡顿完全无反馈）
+            last_done = stats["queried"]
+            while not stop.is_set():
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=2.5)
+                    return  # stop 已置位，收工
+                except asyncio.TimeoutError:
+                    pass
+                cur = stats["queried"]
+                if cur == last_done:
+                    lim = self.client.limiter.state()
+                    if lim["pausing"]:
+                        msg = f"为避免触发访问限制，主动休息 {lim['pause_left']:.0f} 秒（已查 {cur}/{total}）"
+                    else:
+                        msg = f"仍在等待 12306 响应…（已查 {cur}/{total}）"
+                    await emit({"phase": "tick", "done": cur, "total": total, "message": msg})
+                last_done = cur
+
         workers = [asyncio.create_task(worker()) for _ in range(max(4, self.settings.max_concurrency * 2))]
-        await asyncio.gather(*workers, return_exceptions=True)
+        beat = asyncio.create_task(heartbeat())
+        try:
+            await asyncio.gather(*workers, return_exceptions=True)
+        finally:
+            stop.set()
+            beat.cancel()
 
         # 沉淀"有无高铁"的结论，供下一次搜索剪枝；查询失败的站不参与判定
         if hsr_dest:

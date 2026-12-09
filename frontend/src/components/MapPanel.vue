@@ -13,6 +13,8 @@ const props = defineProps<{
   isochrones?: ReachResult['isochrones']
   /** 查询进行中：用渐进点先画出来，视野自动跟随但保持锁定 */
   live?: boolean
+  /** 抽屉是否打开：关闭后需要重新移动指针才允许再次悬停触发 */
+  drawerOpen?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -23,6 +25,20 @@ const emit = defineEmits<{
 
 const el = ref<HTMLDivElement | null>(null)
 const chart = shallowRef<ECharts | null>(null)
+
+// 悬停判定状态：指针位置、上次触发/关闭的基准、锁定期、停留计时器
+let hoverPointer = { x: -999, y: -999 }
+let hoverBaseline = { x: -999, y: -999 }
+let hoverLockedUntil = 0
+let hoverDwellTimer = 0
+let elRef: HTMLDivElement | null = null
+// 指针跟踪必须挂在 window 上：抽屉遮罩打开时地图收不到事件，
+// 若只监听画布，关闭瞬间的坐标会停在旧站点，把「移回原站点」误判成没移动。
+function trackPointer(e: MouseEvent) {
+  if (!elRef) return
+  const r = elRef.getBoundingClientRect()
+  hoverPointer = { x: e.clientX - r.left, y: e.clientY - r.top }
+}
 const ready = ref(false)
 const hasData = ref(false)
 
@@ -342,6 +358,7 @@ onMounted(async () => {
   ready.value = true
 
   if (!el.value) return
+  elRef = el.value
   chart.value = echarts.init(el.value, undefined, { renderer: 'canvas' })
   chart.value.on('click', (params: any) => {
     if (params.seriesType === 'scatter' && params.data?.place) {
@@ -356,26 +373,32 @@ onMounted(async () => {
     }
   })
 
-  // 悬停站点 → 父级展开侧边栏显示该县天气。
+  // ---- 悬停站点 → 父级展开侧边栏（展示该县天气）----
   //
-  // 这里必须过滤「假悬停」：抽屉是覆盖在地图上的，关闭抽屉后指针位置没变，
-  // 浏览器会把 mousemove 重新派发给 canvas，zrender 判定命中了红点 → 又弹抽屉，
-  // 于是出现「关掉一个又跳出一个」。判据是鼠标是否真的移动过。
-  let lastHoverAt = 0
-  let lastHoverPos = { x: -999, y: -999 }
+  // 两个坑必须一起解决，否则会出现「关掉一个又自己跳出一个」：
+  //   1. 只是划过不算：指针停留 320ms 才认，避免扫过地图时抽屉疯狂闪烁
+  //   2. 关闭抽屉后要「真正移开」才允许再次触发：关闭按钮/点空白处关掉时，
+  //      指针往往正压在另一个红点上，哪怕抖动 1px 也会立刻又弹一个
+  window.addEventListener('mousemove', trackPointer, { passive: true })
+
   chart.value.on('mouseover', (params: any) => {
     if (params.seriesType !== 'scatter' || !params.data?.place) return
-    const ev = params.event?.event
-    const x = Number(ev?.offsetX ?? 0)
-    const y = Number(ev?.offsetY ?? 0)
-    const moved = Math.hypot(x - lastHoverPos.x, y - lastHoverPos.y)
-    const now = Date.now()
-    // 450ms 内且几乎没移动 → 视为遮挡解除后的重复命中，不是用户想看
-    if (now - lastHoverAt < 450 && moved < 12) return
-    lastHoverAt = now
-    lastHoverPos = { x, y }
-    emit('hover', params.data.place)
+    const place = params.data.place
+    window.clearTimeout(hoverDwellTimer)
+    hoverDwellTimer = window.setTimeout(() => {
+      if (Date.now() < hoverLockedUntil) return
+      // 没真正移动过 → 视为遮挡解除/重绘造成的假悬停
+      if (Math.hypot(hoverPointer.x - hoverBaseline.x, hoverPointer.y - hoverBaseline.y) < 25) return
+      hoverBaseline = { ...hoverPointer }
+      emit('hover', place)
+    }, 320)
   })
+
+  // 指针离开红点就取消待触发，避免「路过 A 停一下、却弹出 B」
+  chart.value.on('mouseout', (params: any) => {
+    if (params.seriesType === 'scatter') window.clearTimeout(hoverDwellTimer)
+  })
+
   // 明细态的漫游限制：拖动/缩放后把中心点夹回可达包围盒，避免拖出到空白区
   chart.value.on('georoam', () => {
     if (!detailMode.value) return
@@ -423,7 +446,21 @@ watch(
   { deep: true },
 )
 
+// 抽屉关闭后：把基准设在「真实指针位置」并短暂上锁。
+// 这一步是「关掉一个又弹出一个」的关键：关闭按钮/点空白处关掉时，
+// 指针往往正压在另一个红点上，不重置基准就会立刻再次触发。
+watch(
+  () => props.drawerOpen,
+  (open) => {
+    if (open) return
+    hoverBaseline = { ...hoverPointer }
+    hoverLockedUntil = Date.now() + 300
+    window.clearTimeout(hoverDwellTimer)
+  },
+)
+
 onBeforeUnmount(() => {
+  window.removeEventListener('mousemove', trackPointer)
   cancelAnimationFrame(rafId)
   chart.value?.dispose()
 })
