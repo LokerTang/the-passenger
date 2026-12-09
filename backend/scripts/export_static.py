@@ -55,6 +55,9 @@ def _slim(res: dict) -> dict:
                 entry["stations"] = [
                     {k: s.get(k) for k in STATION_KEYS} for s in co.get("stations", [])
                 ]
+                # 聚合结果里区县节点没有 station_count（只有 stations 列表），
+                # 直接 get 会写出 null，这里补上真实站数
+                entry["station_count"] = len(entry["stations"])
                 counties.append(entry)
             cities.append(
                 {

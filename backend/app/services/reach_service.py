@@ -30,7 +30,9 @@ Emit = Callable[[dict], Awaitable[None]]
 # 用于探测"这个站有没有高铁"的远端枢纽：北京西、上海虹桥、广州南
 PROBE_HUBS = ("BXP", "AOH", "IZQ")
 # 代表站挑选规则版本：改规则就升这里，让旧的记忆作废
-REP_RULE_VERSION = "hub-first-v4"
+# v5: 负标记曾由「空响应」得出（安顺西被标黑 → 安顺整城消失），
+#     升版本触发一次 clear_non_hsr，把存量客户端里的脏标记一并清掉。
+REP_RULE_VERSION = "hub-first-v5"
 ORIGIN_STATION_LIMIT = 1
 PROBE_STATION_LIMIT = 4
 # 入口站最多试几个：死站会让整座城市静默归零，宁可多花几次探测
@@ -90,7 +92,9 @@ class ReachService:
         #      （南京 111 个候选只覆盖 43 个、贵阳整城为 0），键里没有版本信息，
         #      不升版本的话用户在 2 小时内会继续命中这些残缺结果。
         #      重算只读 od_cache，不联网，单城 0.2~0.3 秒。
-        cache_key = f"v12|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
+        # v13: 修掉「空响应被当成无高铁证据」导致的代表站漂移。受影响的结果
+        #      里 4h/5h 会整片丢站（贵阳 4h 比 3h 少 10 站），必须重算。
+        cache_key = f"v13|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
 
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
@@ -294,10 +298,17 @@ class ReachService:
         for station, dist in cands:
             by_city[station.city_norm].append((station, dist))
 
-        # 整座城市都确认没高铁，才剪掉
+        # 这个出发城市实际查过哪些目的地站 —— 命中它们就不用重新联网
+        od_to = self.cache.od_to_codes(origins[0].code) if origins else set()
+
+        # 整座城市都确认没高铁，才剪掉。
+        # 但只要这座城市在本出发站有缓存，就不能剪：缓存是"确实查到过车"的
+        # 硬证据，比可能被误标的 negative 标记可靠得多。
         skipped = 0
         for name in list(by_city):
-            if all(st.code in non_hsr for st, _ in by_city[name]):
+            if all(st.code in non_hsr for st, _ in by_city[name]) and not any(
+                st.code in od_to for st, _ in by_city[name]
+            ):
                 by_city.pop(name)
                 skipped += 1
         if skipped:
@@ -329,14 +340,15 @@ class ReachService:
 
         remembered = self.cache.get_reps()
         to_persist: dict[str, str] = {}
-        # 这个出发城市实际查过哪些目的地站 —— 命中它们就不用重新联网
-        od_to = self.cache.od_to_codes(origins[0].code) if origins else set()
 
         for name, lst in by_city.items():
             # ① 缓存优先：目的地站用「这个出发城市查过的那个」，键一定命中。
             #    12306 会把到达站扩展成整城，选哪个站都不影响结果，
             #    但选错就要重抓一整城的线路（实测南京 111 个候选只命中 43 个）。
-            cached_hit = [x for x in lst if x[0].code in od_to and x[0].code not in non_hsr]
+            cached_hit = [x for x in lst if x[0].code in od_to]
+            # 这里刻意不看 non_hsr：有缓存说明这个站确实被查过，缓存里有没有
+            # 高铁一看便知。用可能误标的负标记把它排除，会退回到没抓过的站，
+            # 结果整座城市离线未命中（实测安顺西被误标后，安顺在 4h/5h 直接消失）。
             if cached_hit:
                 picked = remembered.get(name)
                 if picked and any(x[0].code == picked for x in cached_hit):
@@ -449,6 +461,11 @@ class ReachService:
         stale_dates: dict[str, int] = {}
         hsr_dest: set[str] = set()
         failed: set[str] = set()
+        # 本次「真的联网取到过车次」的城市。负标记只能由新鲜数据得出：
+        # 离线回放缓存不能当成新证据，空响应（这条 OD 没有直达车）更不能
+        # 证明「这座城市没有高铁」—— 否则会把安顺西这类站标黑，
+        # 代表站退化到从未抓过的关岭，整座城市静默归零。
+        fetched_cities: set[str] = set()
         # 服务端会按城市扩展，返回的到达站可能超出粗筛半径，这里再按距离兜一次
         radius_km = (max_minutes / 60.0) * self.settings.avg_speed_kmh * self.settings.distance_factor * 1.15
         queue: asyncio.Queue = asyncio.Queue()
@@ -496,6 +513,10 @@ class ReachService:
                         stale_dates[source_date] = stale_dates.get(source_date, 0) + 1
 
                     parsed = parse_result(raw)
+                    # 只有联网取回、且确实含车次的响应才算「新鲜证据」，
+                    # 供后面的负标记使用（离线回放、空响应一律不算）
+                    if parsed and not from_cache:
+                        fetched_cities.add(dest.city_norm)
                     # 先记下"这批数据里哪些站确实有 G/D/C 停靠"——
                     # 判定有无高铁必须看原始数据，不能看时长过滤之后的结果。
                     # 否则深圳→龙岩（4 小时）在 3 小时查询里会被判成"无高铁"，
@@ -611,7 +632,11 @@ class ReachService:
         non_hsr = [
             d.code
             for _, d, _ in pairs
-            if d.code not in hsr_dest and d.code not in failed and d.city_norm not in hsr_cities
+            if d.code not in hsr_dest
+            and d.code not in failed
+            # 必须真的联网取到过这座城市的车次，才谈得上「它没有高铁」
+            and d.city_norm in fetched_cities
+            and d.city_norm not in hsr_cities
         ]
         if non_hsr and not stats["blocked"] and not stats["budget_exhausted"]:
             self.cache.mark_hsr(non_hsr[:2000], False)
