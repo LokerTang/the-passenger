@@ -148,57 +148,73 @@ class ReachService:
         return score
 
     async def _pick_origin_stations(self, city: City, travel_date: str) -> list[Station]:
-        """探测哪些站真有高铁/动车，再取"探测航线上 G/D/C 最多"的那个当出发代表站。
+        """挑出发代表站：取「这座城市里发车最多」的那个站。
 
-        只判"有没有高铁"是不够的：石家庄北、兰州东、哈尔滨北、长春南这些站也有零星
-        动车，探测会通过，但发车量远不如主站（石家庄站、兰州西、哈尔滨西）。拿它们当
-        出发代表站，整座城市的高铁线路会被砍掉一大半 —— 实测石家庄 123 组 vs 主站 200+。
+        为什么不是"哪个站能查到更多车次"：12306 会把出发站扩展成整座城市。
+        实测石家庄北→北京西 返回 150 趟，其中 127 趟的出发站是石家庄站 ——
+        换句话说，用次站查也是全城的结果，比"能查到多少"根本没意义。
 
-        所以探测时顺手数一下这条航线上有几趟 G/D/C，按趟数取最大者；趟数相同才回退到
-        站名启发式（顺序稳定、可复现）。探测结果按趟数缓存，30 天内不再重复探测。
+        所以只查一次（用名字最像枢纽的站当锚点），然后按返回结果里的 from_code
+        统计每个站真正发了多少趟 G/D/C，谁多选谁。同一份响应内部比较，
+        不受翻页截断影响，也不需要为每个站单独探测。
+
+        探测结果按"该站全城发车趟数"缓存；口径变更时靠 probe_ver 让旧记录失效。
         """
         score = self._hub_name_score(city)
-        ranked = sorted(city.stations, key=score)[:PROBE_STATION_LIMIT]
+        ranked = sorted(city.stations, key=score)
+        if not ranked:
+            return []
         if self.settings.offline:
-            # 离线：不做联网探测，直接用最像枢纽的站
             return ranked[:1]
 
-        probed: list[tuple[int, int, Station]] = []  # (趟数, 站名次序, 站)
+        # 1) 缓存命中：直接取趟数最多的（趟数为 0 的不参与）
+        cached: dict[str, int] = {}
+        for st in ranked:
+            n = self.cache.get_probe_count(st.code, travel_date, self.settings.cache_reuse_days)
+            if n is not None:
+                cached[st.code] = n
+        if cached:
+            best_code = max(cached, key=lambda c: cached[c])
+            if cached[best_code] > 0:
+                best = self.repo.get(best_code)
+                if best is not None:
+                    return [best]
+
+        # 2) 未命中：任意一个站查出去都会展开成全城，所以只查一次
+        anchor = ranked[0]
+        share: Counter[str] = Counter()
         blocked = False
-
-        for idx, st in enumerate(ranked):
-            count = self.cache.get_probe_count(st.code, travel_date, self.settings.cache_reuse_days)
-            if count is None:
-                count = 0
-                for hub in PROBE_HUBS:
-                    if hub == st.code:
-                        continue
-                    try:
-                        raw, _, _ = await self._get_od(st.code, hub, travel_date)
-                    except (UpstreamBlocked, BudgetExhausted):
-                        # 探测阶段就被限流/超预算：不再硬试，用已探到的结果继续（可能返回部分结果）
-                        blocked = True
-                        break
-                    except Exception:  # noqa: BLE001 探测失败按"无高铁"处理，不影响主流程
-                        continue
-                    n = sum(1 for t in parse_result(raw) if t.is_hsr)
-                    if n:
-                        count = n
-                        break
-                if not blocked:
-                    self.cache.put_probe(st.code, travel_date, count)
-            probed.append((count, idx, st))
-            if blocked:
+        for hub in PROBE_HUBS:
+            if hub == anchor.code:
+                continue
+            try:
+                raw, _, _ = await self._get_od(anchor.code, hub, travel_date)
+            except (UpstreamBlocked, BudgetExhausted):
+                # 探测阶段就被限流/超预算：用已有结果继续，别把整次查询拖死
+                blocked = True
                 break
+            except Exception:  # noqa: BLE001 探测失败按没数据算，不影响主流程
+                continue
+            for t in parse_result(raw):
+                if t.is_hsr:
+                    share[t.from_code] += 1
 
-        confirmed = [x for x in probed if x[0] > 0]
-        if not confirmed:
-            # 一个都没确认（含探测被限流）时，退回最像枢纽的那个站，保证查询还能进行
+        if not share:
+            # 一点数据都没拿到（含被限流）：退回名字最像枢纽的站，保证查询能继续
             return ranked[:1]
 
-        # 发车多的优先；趟数相同时沿用站名次序，避免同一城市每次跑都换站
-        confirmed.sort(key=lambda x: (-x[0], x[1]))
-        return [st for _, _, st in confirmed[:ORIGIN_STATION_LIMIT]]
+        for code, n in share.items():
+            if self.repo.get(code) is not None:
+                self.cache.put_probe(code, travel_date, n)
+
+        best_code, best_n = share.most_common(1)[0]
+        best = self.repo.get(best_code)
+        if best is None or best_n <= 0:
+            return ranked[:1]
+        # 只接受本城市的站，防止 12306 把邻市车站混进来
+        if best.city_norm != city.short:
+            return ranked[:1]
+        return [best]
 
     def _build_pairs(self, city: City, origins: list[Station], max_minutes: int) -> list[tuple[Station, Station, float]]:
         """按「目的地城市」构造待查线路：一城一站。

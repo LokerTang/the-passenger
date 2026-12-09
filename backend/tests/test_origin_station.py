@@ -54,29 +54,39 @@ def test_probe_stores_train_count_not_just_bool(tmp_path: Path):
     cache.close()
 
 
-def test_origin_prefers_station_with_more_hsr_trains(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """石家庄北也有动车，但只有主站的一小部分 —— 应选发车多的那座。
+def test_origin_picks_station_with_most_departures_in_city(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """按「全城发车里谁最多」选站。
 
-    历史表现：按站名启发式（北→南→东→西）会选中石家庄北，导致石家庄只有 123 组线路。
+    12306 会把出发站扩展成整座城市：拿石家庄北查，返回的仍是全城车次
+    （实测 150 趟里 127 趟的出发站是石家庄站）。所以不能比"哪个站查得多"，
+    要比"同一份响应里，哪个站发的车多"。
     """
     settings, repo, cache, service = _service(tmp_path)
     city = repo.resolve_city("石家庄")
 
-    # 假装探测：石家庄北 4 趟、石家庄 30 趟，其余站没有高铁
-    trips = {"VVP": 4, "SJP": 30}
+    # 石家庄北 只发 6 趟，石家庄站发 131 趟，正定机场 12 趟
+    share = {"VVP": 6, "SJP": 131, "ZHP": 12}
 
     async def fake_get_od(from_code: str, to_code: str, travel_date: str):
-        return ((from_code,), None, False)
+        return (("city-wide",), None, False)
 
     def fake_parse(raw):
-        return [SimpleNamespace(is_hsr=True) for _ in range(trips.get(raw[0], 0))]
+        out = []
+        for code, n in share.items():
+            out += [SimpleNamespace(is_hsr=True, from_code=code) for _ in range(n)]
+        return out
 
     monkeypatch.setattr(rs, "parse_result", fake_parse)
     monkeypatch.setattr(service, "_get_od", fake_get_od)
 
     picked = asyncio.run(service._pick_origin_stations(city, "2026-12-10"))
 
-    assert [s.code for s in picked] == ["SJP"], f"应选发车最多的站，实际 {[s.name for s in picked]}"
+    assert [s.code for s in picked] == ["SJP"], f"应选全城发车最多的站，实际 {[s.name for s in picked]}"
+    # 三个枢纽各查一次，计数是三次之和（同口径即可，绝对值不重要）
+    assert cache.get_probe_count("SJP", "2026-12-10") == 131 * len(rs.PROBE_HUBS)
+    assert cache.get_probe_count("VVP", "2026-12-10") == 6 * len(rs.PROBE_HUBS)
     cache.close()
 
 

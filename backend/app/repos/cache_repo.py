@@ -19,6 +19,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+PROBE_VER = 3  # 探测口径版本：3 = 全城发车量；2 = 多枢纽求和；1/0 = 旧的 0/1 布尔
 SCHEMA_VERSION = 1
 
 
@@ -63,6 +64,7 @@ class CacheRepo:
                     code       TEXT NOT NULL,
                     travel_date TEXT NOT NULL,
                     has_hsr    INTEGER NOT NULL,
+                    probe_ver  INTEGER NOT NULL DEFAULT 0,
                     updated_at INTEGER NOT NULL,
                     PRIMARY KEY (code, travel_date)
                 );
@@ -73,6 +75,12 @@ class CacheRepo:
                 );
                 """
             )
+            # 老库缺少 probe_ver 列（早期只存 0/1 布尔），补上后旧记录会重探一次
+            cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(probe_cache)")}
+            if "probe_ver" not in cols:
+                self._conn.execute(
+                    "ALTER TABLE probe_cache ADD COLUMN probe_ver INTEGER NOT NULL DEFAULT 0"
+                )
             self._conn.execute(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)",
                 (str(SCHEMA_VERSION),),
@@ -254,7 +262,7 @@ class CacheRepo:
         """探测结果同样跨日复用：一座城市有没有高铁，不会因为日期变了就变。"""
         with self._lock:
             row = self._conn.execute(
-                "SELECT has_hsr FROM probe_cache "
+                "SELECT has_hsr, probe_ver FROM probe_cache "
                 "WHERE code=? AND ABS(julianday(travel_date) - julianday(?)) <= ? "
                 "ORDER BY ABS(julianday(travel_date) - julianday(?)) ASC, updated_at DESC LIMIT 1",
                 (code, travel_date, max_days, travel_date),
@@ -264,24 +272,35 @@ class CacheRepo:
     def get_probe_count(self, code: str, travel_date: str, max_days: int = 0) -> int | None:
         """同上，但返回"探测航线上有几趟 G/D/C"，用于比较哪座站才是真枢纽。
 
-        列名沿用 has_hsr，存的值从 0/1 改成趟数：bool(趟数) 依然是"有没有"，
-        老的 0/1 记录读出来也还是可用（1 会被当成"只有 1 趟"，弱于新探测到的主站）。
+        列名沿用 has_hsr，存的值从 0/1 改成趟数。
+
+        关键：只认当前口径（probe_ver >= PROBE_VER）的记录。旧版本存的是 0/1 布尔，
+        直接当趟数用会让所有老城市"趟数打平"，于是又退回到站名排序，
+        石家庄北/兰州东这些次站照样被选中——修复等于没生效。
         """
         with self._lock:
             row = self._conn.execute(
-                "SELECT has_hsr FROM probe_cache "
+                "SELECT has_hsr, probe_ver FROM probe_cache "
                 "WHERE code=? AND ABS(julianday(travel_date) - julianday(?)) <= ? "
                 "ORDER BY ABS(julianday(travel_date) - julianday(?)) ASC, updated_at DESC LIMIT 1",
                 (code, travel_date, max_days, travel_date),
             ).fetchone()
-        return None if not row else int(row["has_hsr"] or 0)
+        if not row:
+            return None
+        if int(row["probe_ver"] or 0) < PROBE_VER:
+            return None  # 旧口径：当作没探过，重新探测
+        return int(row["has_hsr"] or 0)
 
     def put_probe(self, code: str, travel_date: str, has_hsr: bool | int) -> None:
-        """has_hsr 允许直接传趟数（>1）；传 bool 时按 0/1 存，行为与旧版一致。"""
+        """has_hsr 允许直接传趟数（>1）；传 bool 时按 0/1 存，行为与旧版一致。
+
+        写入时打上当前口径版本：老记录没有版本号，读出来会被当成"口径已过期"重探。
+        """
         with self._lock, self._conn:
             self._conn.execute(
-                "INSERT OR REPLACE INTO probe_cache(code,travel_date,has_hsr,updated_at) VALUES(?,?,?,?)",
-                (code, travel_date, int(has_hsr), int(time.time())),
+                "INSERT OR REPLACE INTO probe_cache"
+                "(code,travel_date,has_hsr,probe_ver,updated_at) VALUES(?,?,?,?,?)",
+                (code, travel_date, int(has_hsr), PROBE_VER, int(time.time())),
             )
 
     # ---------------------------------------------------------------- #
