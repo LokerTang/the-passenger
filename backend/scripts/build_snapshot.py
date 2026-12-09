@@ -127,7 +127,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cities", default="深圳", help="逗号分隔，如 深圳,广州")
     ap.add_argument("--hours", type=float, default=3.0)
-    ap.add_argument("--rate", type=float, default=0.22, help="每秒请求数，宁小勿大")
+    ap.add_argument("--rate", type=float, default=0.33, help="每秒请求数，宁小勿大")
     ap.add_argument("--limit", type=int, default=0,
                     help="已废弃：候选站不再按数量截断，请用 --budget 控制单轮请求量（保留仅为兼容旧脚本）")
     ap.add_argument("--budget", type=int, default=130, help="本轮最多请求数，0 为不限")
