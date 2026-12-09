@@ -33,6 +33,8 @@ PROBE_HUBS = ("BXP", "AOH", "IZQ")
 REP_RULE_VERSION = "hub-first-v4"
 ORIGIN_STATION_LIMIT = 1
 PROBE_STATION_LIMIT = 4
+# 入口站最多试几个：死站会让整座城市静默归零，宁可多花几次探测
+ANCHOR_TRIES = 3
 MAX_TRAINS_PER_STATION = 6
 
 
@@ -147,6 +149,29 @@ class ReachService:
 
         return score
 
+    async def _probe_group(self, code: str, travel_date: str) -> tuple[Counter[str], bool]:
+        """用一个站探测：返回「全城各站发车分布」和「是否被限流」。
+
+        这个分布有两个用途：
+          1. 选出全城发车最多的站当代表（谁多选谁）；
+          2. 反过来验证入口是否真的触发了同城扩展 —— 分布里出现「别的同城站」
+             说明扩展生效；只有它自己，说明这是个孤立站/死站。
+        """
+        share: Counter[str] = Counter()
+        for hub in PROBE_HUBS:
+            if hub == code:
+                continue
+            try:
+                raw, _, _ = await self._get_od(code, hub, travel_date)
+            except (UpstreamBlocked, BudgetExhausted):
+                return share, True
+            except Exception:  # noqa: BLE001 探测失败按没数据算，不影响主流程
+                continue
+            for t in parse_result(raw):
+                if t.is_hsr:
+                    share[t.from_code] += 1
+        return share, False
+
     async def _pick_origin_stations(self, city: City, travel_date: str) -> list[Station]:
         """挑出发代表站：取「这座城市里发车最多」的那个站。
 
@@ -180,27 +205,28 @@ class ReachService:
                 if best is not None:
                     return [best]
 
-        # 2) 未命中：任意一个站查出去都会展开成全城，所以只查一次
-        anchor = ranked[0]
+        # 2) 未命中：任意一个站查出去都会展开成全城，所以只查一次。
+        #    但「能展开」本身必须验证：蔺家楼/常庄/历城 这类不办客的死站查出去是 0 趟，
+        #    一旦被当成入口，整座城市的所有方向都会静默变成不可达（不是变少，是归零）。
+        #    所以按候选顺序逐个试，直到分布里出现「别的同城站」（证明扩展生效）。
+        anchor: Station | None = None
         share: Counter[str] = Counter()
-        blocked = False
-        for hub in PROBE_HUBS:
-            if hub == anchor.code:
-                continue
-            try:
-                raw, _, _ = await self._get_od(anchor.code, hub, travel_date)
-            except (UpstreamBlocked, BudgetExhausted):
-                # 探测阶段就被限流/超预算：用已有结果继续，别把整次查询拖死
-                blocked = True
-                break
-            except Exception:  # noqa: BLE001 探测失败按没数据算，不影响主流程
-                continue
-            for t in parse_result(raw):
-                if t.is_hsr:
-                    share[t.from_code] += 1
+        for cand in ranked[:ANCHOR_TRIES]:
+            got, blocked = await self._probe_group(cand.code, travel_date)
+            anchor = cand
+            share = got
+            if blocked:
+                break  # 被限流：别再烧请求，用已拿到的结果继续
+            if not got:
+                continue  # 这个入口查不出任何车，换下一个
+            if len(city.stations) == 1:
+                break  # 全城只有一个站，谈不上扩展
+            if any(code != cand.code for code in got):
+                break  # 出现了别的同城站 → 扩展生效，这个入口可用
 
         if not share:
-            # 一点数据都没拿到（含被限流）：退回名字最像枢纽的站，保证查询能继续
+            # 试完候选仍一无所获（整城没高铁或被限流）：退回名字最像枢纽的站，
+            # 让主流程继续走，由后续的空结果判定这个方向不可达。
             return ranked[:1]
 
         for code, n in share.items():
@@ -209,11 +235,13 @@ class ReachService:
 
         best_code, best_n = share.most_common(1)[0]
         best = self.repo.get(best_code)
+        # 兜底优先用刚验证过的 anchor（确认能查出车），而不是站名排序的第一个
+        fallback = [anchor] if anchor is not None else ranked[:1]
         if best is None or best_n <= 0:
-            return ranked[:1]
+            return fallback
         # 只接受本城市的站，防止 12306 把邻市车站混进来
         if best.city_norm != city.short:
-            return ranked[:1]
+            return fallback
         return [best]
 
     def _build_pairs(self, city: City, origins: list[Station], max_minutes: int) -> list[tuple[Station, Station, float]]:
