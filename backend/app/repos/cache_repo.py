@@ -50,6 +50,9 @@ class CacheRepo:
                     PRIMARY KEY (from_code, to_code, travel_date)
                 );
                 CREATE INDEX IF NOT EXISTS idx_od_fetched ON od_cache(fetched_at);
+                -- 选站时按出发站统计/列举目的地（od_counts_from、od_to_codes），
+                -- 没有这个索引就是全表扫：8530 条 / 128 MB，每次查询都要扫一遍
+                CREATE INDEX IF NOT EXISTS idx_od_from ON od_cache(from_code);
                 CREATE TABLE IF NOT EXISTS reach_cache (
                     cache_key  TEXT PRIMARY KEY,
                     result_json TEXT NOT NULL,

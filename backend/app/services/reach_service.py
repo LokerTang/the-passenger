@@ -86,7 +86,11 @@ class ReachService:
         # v10: query 增加 departures（实际出发站统计）
         # v11: 出发代表站改为按探测趟数选（原先会选到石家庄北/兰州东这类次站，
         #      主站的高铁线路被漏掉），旧结果作废重算
-        cache_key = f"v11|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
+        # v12: 选站改为「缓存优先」。旧结果里有一批是代表站漂移时算出来的
+        #      （南京 111 个候选只覆盖 43 个、贵阳整城为 0），键里没有版本信息，
+        #      不升版本的话用户在 2 小时内会继续命中这些残缺结果。
+        #      重算只读 od_cache，不联网，单城 0.2~0.3 秒。
+        cache_key = f"v12|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
 
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)

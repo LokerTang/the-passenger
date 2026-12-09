@@ -114,9 +114,10 @@ def test_reach_cache_key_bumps_with_schema(tmp_path: Path):
         # 日期留空 = 明天，避免写死日期后随日子过期（normalize_date 只认 14 天内）
         asyncio.run(service.search("深圳", 60, None, ["G"], False, _noop))
 
-    # v11：出发代表站改为按探测趟数选（原先会选到石家庄北/兰州东这类次站）。
+    # v12：选站改为「缓存优先」。修复前的旧结果里有一批是代表站漂移时算出来的
+    # （南京 111 个候选只覆盖 43 个、贵阳整城为 0），必须作废重算。
     # 这个断言故意写死版本号，改口径时必须显式改这里，避免悄悄命中旧结构的结果。
-    assert captured and captured[0].startswith("v11|"), captured
+    assert captured and captured[0].startswith("v12|"), captured
     cache.close()
 
 
