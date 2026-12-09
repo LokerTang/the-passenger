@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import MapPanel from './components/MapPanel.vue'
 import CountyDrawer from './components/CountyDrawer.vue'
 import ResultList from './components/ResultList.vue'
+import MobileResultList from './components/MobileResultList.vue'
+import { fetchWeatherDirect } from './weather'
 import SettingsPanel from './components/SettingsPanel.vue'
 import { loadStaticIndex, loadStaticResult, type StaticIndex } from './staticdata'
 import { loadKeys, loadLastQuery, placeKey, saveKeys, saveLastQuery } from './storage'
@@ -68,6 +70,10 @@ const result = ref<ReachResult | null>(null)
 const livePoints = ref<ReachResult['points']>([])
 // 移动端静态模式（构建时 VITE_STATIC=1）：无后端，读打包进来的只读数据
 const STATIC_MODE = import.meta.env.VITE_STATIC === '1'
+
+// 移动端布局：<860px 用省→市两级列表（与桌面端的两套 DOM，CSS 断点无法表达差异）
+const isMobile = ref(typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches)
+const sidebarOpen = ref(!isMobile.value)
 const staticIndex = ref<StaticIndex | null>(null)
 
 // 本地偏好：收藏 / 去过（localStorage，桌面与移动端通用）
@@ -195,6 +201,15 @@ const drawerWeather = computed<WeatherPoint | null>(() => {
   if (!c) return null
   return weatherByPlace.value.get(c.county) || null
 })
+/** 移动端列表用：整批天气的状态（抽屉那个是按单个县的） */
+const listWeatherState = computed<'ok' | 'loading' | 'offline' | 'none'>(() => {
+  if (runtime.value && runtime.value.weather_available === false) return 'offline'
+  if (weatherByPlace.value.size) return 'ok'
+  if (weatherLoading.value) return 'loading'
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return 'offline'
+  return weatherFailed.value ? 'none' : 'loading'
+})
+
 const drawerWeatherState = computed<'offline' | 'loading' | 'error' | 'ok' | 'none'>(() => {
   if (!drawerCard.value) return 'none'
   if (runtime.value && runtime.value.weather_available === false) return 'offline'
@@ -292,6 +307,7 @@ function handleEvent(evt: ProgressEvent) {
     }
     if (evt.result) {
       result.value = evt.result
+      if (isMobile.value) sidebarOpen.value = false
       weatherByPlace.value = new Map()
       weatherFailed.value = false
       rememberQuery()
@@ -303,6 +319,9 @@ function handleEvent(evt: ProgressEvent) {
       else if (s.cached) notice.value = '本次结果来自本地缓存，可点击「重新查询」获取最新数据。'
       else notice.value = ''
     }
+    const mq = window.matchMedia('(max-width: 860px)')
+    const onMq = (e: MediaQueryListEvent) => (isMobile.value = e.matches)
+    mq.addEventListener('change', onMq)
     fetchStats().then((d) => (dataset.value = d)).catch(() => {})
   }
 }
@@ -477,7 +496,9 @@ async function prefetchWeather() {
   try {
     const uniq = new Map<string, [number, number]>()
     for (const p of pts) uniq.set(`${p.lng.toFixed(2)},${p.lat.toFixed(2)}`, [p.lng, p.lat])
-    const res = await fetchWeather([...uniq.values()].slice(0, 300))
+    const coords = [...uniq.values()].slice(0, 300)
+    // APK 是静态包没有后端，直连 Open-Meteo；桌面端走服务端（带缓存）
+    const res = STATIC_MODE ? await fetchWeatherDirect(coords) : await fetchWeather(coords)
     const m = new Map<string, WeatherPoint>()
     const byCoord = new Map(res.points.map((w) => [`${w.lng.toFixed(2)},${w.lat.toFixed(2)}`, w]))
     for (const p of pts) {
@@ -693,6 +714,9 @@ onMounted(() => {
       .then((d) => (staticIndex.value = d))
       .catch(() => {})
   } else {
+    const mq = window.matchMedia('(max-width: 860px)')
+    const onMq = (e: MediaQueryListEvent) => (isMobile.value = e.matches)
+    mq.addEventListener('change', onMq)
     fetchStats().then((d) => (dataset.value = d)).catch(() => {})
     fetchRuntime()
       .then((r) => (runtime.value = r))
@@ -750,6 +774,12 @@ onBeforeUnmount(() => {
 
     <div class="main">
       <aside class="sidebar">
+        <!-- 移动端：收起时只留一行摘要，避免筛选面板占掉半个屏幕 -->
+        <button v-if="isMobile" class="sidebar-toggle" @click="sidebarOpen = !sidebarOpen">
+          <span class="st-main">{{ origin || '选择出发地' }} · {{ hours }} 小时</span>
+          <span class="st-act">{{ sidebarOpen ? '收起' : '修改' }}</span>
+        </button>
+        <div class="sidebar-body" :class="{ collapsed: isMobile && !sidebarOpen }">
         <div>
           <div class="field-label">出发地</div>
           <div class="city-input">
@@ -914,6 +944,7 @@ onBeforeUnmount(() => {
             </div>
           </template>
         </div>
+        </div>
       </aside>
 
       <section class="stage">
@@ -928,7 +959,15 @@ onBeforeUnmount(() => {
           @select="openCard"
         />
 
+        <MobileResultList
+          v-if="isMobile"
+          :groups="result?.groups || []"
+          :weather="weatherByPlace"
+          :weather-state="listWeatherState"
+        />
+
         <ResultList
+          v-else
           :has-result="!!result"
           :busy="busy"
           :visible-cards="visibleCards"

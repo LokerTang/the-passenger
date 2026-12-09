@@ -30,6 +30,23 @@ const COLORS = ['#2f7f6f', '#5f9a63', '#a3ac4c', '#d9a441', '#c4552d']
 // 概览用的淡色填充：低饱和、浅，避免大块浓色显得廉价
 const LIGHT = ['#e3ece5', '#e8eedb', '#eef0d6', '#f3e8d4', '#f4e0d3']
 
+// 省份名归一化：数据里是「河北省/内蒙古自治区」全称，china.json 里是「河北/内蒙古」简称
+const SPECIAL_PROV: Record<string, string> = {
+  内蒙古自治区: '内蒙古',
+  广西壮族自治区: '广西',
+  宁夏回族自治区: '宁夏',
+  新疆维吾尔自治区: '新疆',
+  西藏自治区: '西藏',
+  香港特别行政区: '香港',
+  澳门特别行政区: '澳门',
+}
+function normProv(name: string | undefined | null): string {
+  if (!name) return ''
+  if (SPECIAL_PROV[name]) return SPECIAL_PROV[name]
+  return name.replace(/(省|市|特别行政区|自治区)$/, '')
+}
+
+
 
 interface ProvAgg {
   prov: string

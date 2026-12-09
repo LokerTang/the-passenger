@@ -305,6 +305,12 @@ export interface WeatherPoint {
   icon: string
   kind: 'sun' | 'cloud' | 'rain' | 'snow' | 'fog' | 'thunder'
   is_day: boolean
+  /** 体感温度（摄氏度） */
+  feels?: number | null
+  /** 相对湿度 % */
+  humidity?: number | null
+  /** 风速 km/h */
+  wind?: number | null
 }
 
 export interface RuntimeInfo {

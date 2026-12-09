@@ -767,35 +767,79 @@ input[type='range']::-webkit-slider-thumb {
 /* ================================================================ 响应式 */
 /* 窄窗口 / 平板：主区改为单列，地图与结果纵向排列，允许整页滚动 */
 @media (max-width: 860px) {
+  /* 固定视口：地图钉在上方，列表自己滚。整页滚动会和地图拖拽抢手势 */
   html,
   body,
   #app {
-    height: auto;
-    min-height: 100%;
+    height: 100%;
+    overflow: hidden;
   }
   .app-shell {
-    height: auto;
-    min-height: 100vh;
+    height: 100dvh;
+    grid-template-rows: auto 1fr;
   }
   .main {
     grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+    min-height: 0;
   }
   .sidebar {
     border-right: none;
     border-bottom: 1px solid var(--line);
-    padding: 16px;
+    padding: 0;
+    min-height: 0;
   }
-  /* 原来靠父级高度撑开的两个 minmax 行，在移动端改成显式高度 */
+  .sidebar-toggle {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    background: none;
+    border: 0;
+    color: var(--ink);
+    font-size: 13px;
+  }
+  .sidebar-toggle .st-main {
+    font-family: var(--serif);
+  }
+  .sidebar-toggle .st-act {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--muted);
+    text-decoration: underline;
+  }
+  .sidebar-body {
+    padding: 4px 16px 16px;
+    max-height: 46vh;
+    overflow-y: auto;
+  }
+  .sidebar-body.collapsed {
+    display: none;
+  }
   .stage {
-    grid-template-rows: auto auto;
+    grid-template-rows: auto 1fr;
+    min-height: 0;
+    overflow: hidden;
   }
   .map-wrap {
-    height: 46vh;
-    min-height: 300px;
+    height: 38vh;
+    min-height: 200px;
     border-bottom: 1px solid var(--line);
   }
   .results {
     max-height: none;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .mobile-list {
+    height: 100%;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  /* 手机上「空格」这个快捷键提示没有意义 */
+  .kbd-hint {
+    display: none;
   }
   /* 结果头部：标题和排序在窄屏会互相压扁，允许换行、按钮不收缩 */
   .results-head {
