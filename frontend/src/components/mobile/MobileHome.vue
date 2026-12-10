@@ -74,6 +74,26 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
       </div>
       <p class="hint">只看 {{ hours }} 小时内能直达的地方</p>
     </section>
+
+    <!--
+      表单与主按钮之间本来是一大片空的。把「本机还有什么」塞进去做成一张卡：
+      离线数据（版本 + 城市数）和上次查询，都是配角，不该跟主按钮抢位置。
+      贴在空白底部而不是紧挨表单，是为了让底部的「卡 + 按钮」成为一簇，
+      上面的留白才像有意留的，不像页面没加载完。
+    -->
+    <section class="meta">
+      <button class="meta-row" @click="emit('open-data')">
+        <span class="mr-key">离线数据</span>
+        <span v-if="hasDataUpdate" class="mr-flag">有新数据</span>
+        <span class="mr-val">{{ dataSummary || `已覆盖 ${cityCount} 城` }}</span>
+        <span class="mr-chev">›</span>
+      </button>
+      <button v-if="hasLast" class="meta-row" @click="emit('resume')">
+        <span class="mr-key">最近查询</span>
+        <span class="mr-val">{{ lastLabel }}</span>
+        <span class="mr-chev">›</span>
+      </button>
+    </section>
     </div>
 
     <div class="foot">
@@ -81,26 +101,11 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
     <p v-if="error" class="msg err">{{ error }}</p>
     <p v-else-if="notice" class="msg">{{ notice }}</p>
 
-    <button v-if="hasLast" class="resume" @click="emit('resume')">
-      继续查看 {{ lastLabel }} ›
-    </button>
-
     <button class="go" :disabled="busy" @click="emit('search')">
       {{ busy ? '正在打开…' : '看看能去哪儿' }}
     </button>
 
     </div>
-
-    <button class="data-row" @click="emit('open-data')">
-      <span class="dr-main">
-        <span class="dr-label">离线数据</span>
-        <span class="dr-meta">{{ dataSummary || `已覆盖 ${cityCount} 城` }}</span>
-      </span>
-      <span class="dr-right">
-        <span v-if="hasDataUpdate" class="dr-dot">有新数据</span>
-        <span class="dr-chev">›</span>
-      </span>
-    </button>
   </div>
 </template>
 
@@ -148,12 +153,12 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
   padding: 28px 0 0;
   min-height: 0;
 }
-/* 主按钮固定在底部（拇指够得到），上面压一条细线，让中间的空白显得是有意的 */
+/* 主按钮固定在底部（拇指够得到）。上面不再压分隔线：本机信息卡已经是一条边，
+ * 卡下面再来一条细线会变成两层边界，看着像两张卡片叠在一起 */
 .foot {
   flex: none;
   margin-top: auto;
-  padding-top: 20px;
-  border-top: 1px solid var(--line);
+  padding-top: 16px;
 }
 .block {
   margin: 0;
@@ -257,21 +262,6 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
 .msg.err {
   color: var(--accent);
 }
-.resume {
-  width: 100%;
-  margin-bottom: 10px;
-  padding: 11px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-2);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-
-.resume:active {
-  background: var(--paper-2);
-}
 .go {
   width: 100%;
   padding: 16px;
@@ -293,52 +283,58 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
   opacity: 0.65;
   cursor: default;
 }
-.data-row {
+/* 本机信息卡：1px 描边 + 纸底，不用投影；两行之间只隔一条发丝线 */
+.meta {
+  margin-top: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  overflow: hidden;
+}
+.meta-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  margin-top: 12px;
-  padding: 9px 2px;
+  padding: 12px 14px;
   border: 0;
   background: transparent;
   text-align: left;
   cursor: pointer;
 }
-.dr-main {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+.meta-row + .meta-row {
+  border-top: 1px solid var(--line);
 }
-.dr-label {
-  font-size: 11px;
+.meta-row:active {
+  background: #f5f3ec;
+}
+.mr-key {
+  flex: none;
+  font-size: 11.5px;
   color: var(--muted);
   letter-spacing: 0.06em;
 }
-.dr-meta {
-  font-size: 10.5px;
-  color: var(--muted);
-  opacity: 0.85;
+/* 有新数据：描边小签，红色只用来指「这里值得点」，不铺底色 */
+.mr-flag {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  color: var(--accent);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+.mr-val {
+  margin-left: auto;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.dr-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.mr-chev {
   flex: none;
-}
-.dr-dot {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--teal);
-  color: #fff;
-  font-size: 10.5px;
-}
-.dr-chev {
   color: var(--muted);
   font-size: 15px;
 }
