@@ -13,6 +13,24 @@ python tools/check.py --full --db "$LOCALAPPDATA/ThePassenger/passenger.db"
 
 退出码 0 = 全绿，1 = 有失败，可以直接接 CI 或 git hook。
 
+## 提交前自动拦一道
+
+仓库里已启用 pre-commit 钩子（`.githooks/pre-commit`，`git config core.hooksPath .githooks`）：
+每次 `git commit` 先跑 `tools/check.py --full`，**失败就阻止提交**。
+
+- 换机器/新克隆后要重新启用一次：`git config core.hooksPath .githooks`
+- 只改文案、确认不影响数据层时，可临时绕过：`git commit --no-verify`
+- 钩子只覆盖测试，不跑前端构建；界面改动建议顺手 `npm run build`
+
+## 提交前自动拦一道
+
+仓库里已启用 pre-commit 钩子（`.githooks/pre-commit`，`git config core.hooksPath .githooks`）：
+每次 `git commit` 先跑 `tools/check.py --full`，**失败就阻止提交**。
+
+- 换机器/新克隆后要重新启用一次：`git config core.hooksPath .githooks`
+- 只改文案、确认不影响数据层时，可临时绕过：`git commit --no-verify`
+- 钩子只覆盖测试，不跑前端构建；界面改动建议顺手 `npm run build`
+
 ## 目录
 
 ```
