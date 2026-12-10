@@ -1,0 +1,12 @@
+{
+  "schema": 2,
+  "data_version": "202612101210",
+  "generated_at": "2026-12-10 12:10",
+  "city_count": 29,
+  "points": 7374,
+  "bundle_url": "https://gitee.com/loker2077/the-passenger/releases/download/data-202612101210/mobile-data.json",
+  "sha256": "cc7d830efe14b2fd9541d2e0bafd10a198b2daea581f7669492effe47308840a",
+  "size": 3329368,
+  "min_app_version": "0.3.1",
+  "notes": "首批整包：29 城 7374 站，含深圳/北京"
+}
