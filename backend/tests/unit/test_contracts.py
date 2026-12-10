@@ -1,0 +1,173 @@
+"""跨文件契约：版本号、数据结构版本、发布清单必须互相对得上。
+
+这一类 bug 的共同点是**不报错、只是悄悄不一致**：APK 里的数据和远程清单
+不是同一代、导出脚本升了 schema 但前端没跟、版本号改了却漏了 gradle。
+历史上已经踩过两次（schema 2→3 没升前端常量、0.3.1 发行说明写了不存在的更新）。
+
+这些断言只看文件，不跑构建，几毫秒完成，但能在提交前把"发不出去"的问题挡住。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+BACKEND = ROOT / "backend"
+STATIC_DIR = ROOT / "frontend" / "public" / "static-data"
+BUNDLE = ROOT / "release" / "mobile-data.json"
+
+
+def _read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _export_module():
+    """导入导出脚本，只为读它的 SCHEMA / 字段清单常量。"""
+    scripts = BACKEND / "scripts"
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    spec = importlib.util.spec_from_file_location("export_static_contract", scripts / "export_static.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _frontend_schema() -> int:
+    source = (ROOT / "frontend" / "src" / "dataUpdate.ts").read_text(encoding="utf-8")
+    hit = re.search(r"export const SUPPORTED_SCHEMA = (\d+)", source)
+    assert hit, "前端没有 SUPPORTED_SCHEMA 常量"
+    return int(hit.group(1))
+
+
+def test_export_schema_matches_frontend():
+    """导出脚本与前端必须认同一个数据结构版本。
+
+    两边不一致的后果：新 APK 拉到旧结构的包直接拒收（提示"格式不匹配"），
+    或者旧 APK 拉到新包、解析不出省份导致分组全变「其他」。
+    """
+    export_schema = _export_module().SCHEMA
+    assert export_schema == _frontend_schema(), (
+        f"导出 SCHEMA={export_schema} 与前端 SUPPORTED_SCHEMA={_frontend_schema()} 不一致"
+    )
+
+
+def test_data_manifest_matches_schema():
+    manifest = _read_json(ROOT / "mobile-data" / "manifest.json")
+    assert manifest["schema"] == _frontend_schema()
+    assert manifest["bundle_url"].endswith(".json")
+    assert manifest["sha256"] and len(manifest["sha256"]) == 64
+    assert manifest["size"] > 0
+
+
+def test_manifest_requires_no_future_app():
+    """数据包的 min_app_version 不能高于当前版本，否则所有用户都装不上。"""
+    version = _read_json(ROOT / "version.json")["version"]
+    manifest = _read_json(ROOT / "mobile-data" / "manifest.json")
+
+    def parts(v: str) -> tuple[int, ...]:
+        return tuple(int(x) for x in v.split("."))
+
+    assert parts(manifest["min_app_version"]) <= parts(version), (
+        f"清单要求 app>={manifest['min_app_version']}，当前只有 {version}"
+    )
+
+
+def test_app_version_is_consistent():
+    """三处版本号：version.json、后端 __version__、Android build.gradle。"""
+    version = _read_json(ROOT / "version.json")["version"]
+    source = (BACKEND / "app" / "__init__.py").read_text(encoding="utf-8")
+    backend_version = re.search(r'__version__ = "([\d.]+)"', source)
+    assert backend_version, "后端没有 __version__"
+
+    gradle = (ROOT / "frontend" / "android" / "app" / "build.gradle").read_text(encoding="utf-8")
+    name = re.search(r'versionName "([\d.]+)"', gradle)
+    code = re.search(r"versionCode (\d+)", gradle)
+    assert name and code, "build.gradle 缺少 versionCode / versionName"
+
+    assert backend_version.group(1) == version, "后端版本号与 version.json 不一致"
+    assert name.group(1) == version, "Android versionName 与 version.json 不一致"
+
+
+def test_android_version_code_formula():
+    """versionCode 必须随版本单调递增，否则设备不认新包（会拒绝安装升级）。
+
+    约定：major*10000 + minor*100 + patch*10。这条约定写在这里，
+    是为了让"改了版本号但忘了 gradle"变成一个失败的测试，而不是一次装不上。
+    """
+    version = _read_json(ROOT / "version.json")["version"]
+    gradle = (ROOT / "frontend" / "android" / "app" / "build.gradle").read_text(encoding="utf-8")
+    code = int(re.search(r"versionCode (\d+)", gradle).group(1))
+
+    major, minor, patch = (int(x) for x in version.split("."))
+    expected = major * 10000 + minor * 100 + patch * 10
+    assert code == expected, f"versionCode={code}，按 {version} 应为 {expected}"
+
+
+@pytest.mark.skipif(not STATIC_DIR.exists(), reason="静态数据未导出（export_static.py 产物，不入库）")
+def test_static_dir_contract():
+    index = _read_json(STATIC_DIR / "index.json")
+
+    assert index["schema"] == _frontend_schema(), "静态包的 schema 与前端不一致"
+    assert index["data_version"], "缺少 data_version，客户端无法比较新旧"
+
+    for city in index["cities"]:
+        assert city["hours"], f"{city['city']} 没有档位"
+        assert set(city["hours"]) <= {1, 2, 3, 4, 5}
+        # 省→市分组与拼音搜索依赖这三个字段，缺一个就会退化成「其他」/搜不到
+        for key in ("province", "pinyin", "py_initials"):
+            assert city.get(key), f"{city['city']} 缺少 {key}"
+
+    total = sum(city["points"] for city in index["cities"])
+    assert total > 0
+    counted = 0
+    for city in index["cities"]:
+        doc = _read_json(STATIC_DIR / f"{city['city']}.json")
+        for hour in city["hours"]:
+            counted += len(doc[str(hour)]["points"])
+    assert counted == total, f"index 声明 {total} 个点，实际 {counted} 个"
+
+
+@pytest.mark.skipif(not BUNDLE.exists(), reason="整包未生成（export_static.py --bundle 产物）")
+def test_bundle_matches_manifest():
+    """整包与已发布的清单必须是同一次导出，否则手机更新的内容对不上哈希。"""
+    manifest = _read_json(ROOT / "mobile-data" / "manifest.json")
+    raw = BUNDLE.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    bundle = json.loads(raw.decode("utf-8"))
+
+    assert bundle["schema"] == manifest["schema"]
+    assert bundle["data_version"] == manifest["data_version"], (
+        "整包与清单版本不一致 —— 先 publish_mobile_data.py 再打 APK"
+    )
+    assert digest == manifest["sha256"], "整包哈希与清单不一致"
+    assert len(raw) == manifest["size"]
+    assert len(bundle["cities"]) == manifest["city_count"]
+
+
+@pytest.mark.skipif(not STATIC_DIR.exists(), reason="静态数据未导出")
+def test_home_cities_have_static_data():
+    """首页默认城市与快捷城市必须在静态包里。
+
+    0.3.0 的事故就是这样发生的：默认出发地是深圳、快捷城市第一也是深圳，
+    而导出队列里恰好没有深圳和北京 —— 应用一装好，默认状态就查不到任何东西。
+    这条断言直接盯住"首页能点的城市"和"包里有的城市"两个集合。
+    """
+    source = (ROOT / "frontend" / "src" / "App.vue").read_text(encoding="utf-8")
+    quick = re.search(r"const QUICK = \[([^\]]+)\]", source)
+    default = re.search(r"const origin = ref\('([^']+)'\)", source)
+    assert quick and default, "App.vue 里找不到 QUICK / 默认出发地"
+
+    required = {default.group(1)} | set(re.findall(r"'([^']+)'", quick.group(1)))
+    index = _read_json(STATIC_DIR / "index.json")
+    available = {c["city"] for c in index["cities"]}
+
+    missing = required - available
+    assert not missing, f"首页会点到的城市没有离线数据（打开即查不到）：{sorted(missing)}"

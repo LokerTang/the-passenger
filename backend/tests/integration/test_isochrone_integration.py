@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 import asyncio
 from pathlib import Path
 
@@ -16,7 +18,7 @@ def test_search_includes_isochrones_offline(tmp_path: Path):
     settings = Settings(
         offline=True,
         rate_per_sec=10.0,
-        data_dir=Path(__file__).resolve().parents[1] / "data",
+        data_dir=Path(__file__).resolve().parents[2] / "data",
         max_pairs=40,
     )
     repo = get_station_repo(settings.data_dir)

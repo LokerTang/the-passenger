@@ -52,7 +52,7 @@ def test_offline_miss_raised_without_network(tmp_path: Path):
     from app.repos.station_repo import get_station_repo
     from app.services.reach_service import ReachService
 
-    settings = Settings(offline=True, rate_per_sec=10.0, data_dir=Path(__file__).resolve().parents[1] / "data")
+    settings = Settings(offline=True, rate_per_sec=10.0, data_dir=Path(__file__).resolve().parents[2] / "data")
     repo = get_station_repo(settings.data_dir)
     cache = CacheRepo(tmp_path / "o.db")
     service = ReachService(settings, repo, cache, TwelveClient(settings))

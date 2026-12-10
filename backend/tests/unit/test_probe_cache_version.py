@@ -19,14 +19,11 @@ from app.repos.cache_repo import PROBE_VER, CacheRepo
 from app.repos.station_repo import get_station_repo
 from app.services import reach_service as rs
 
-DATA = Path(__file__).resolve().parents[1] / "data"
+from helpers import make_service
 
 
 def _service(tmp_path: Path):
-    settings = Settings(rate_per_sec=10.0, max_concurrency=1, data_dir=DATA)
-    repo = get_station_repo(settings.data_dir)
-    cache = CacheRepo(tmp_path / "p.db")
-    return repo, cache, rs.ReachService(settings, repo, cache, TwelveClient(settings))
+    return make_service(tmp_path, "p.db")
 
 
 def test_legacy_probe_row_is_treated_as_unprobed(tmp_path: Path):

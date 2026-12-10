@@ -1,0 +1,115 @@
+# 数据层风险清单（The Passenger）
+
+> 起因：2026-12-08 ~ 12-10 连续修了十余个数据层面的 bug，全都是「不报错、只是数字悄悄不对」。
+> 这份清单把它们按成因归类，并标明**现在由哪条测试守住**、**还有哪些没守住**。
+>
+> 配套：`docs/testing.md`（怎么跑测试）、`tools/check.py`（一条命令）。
+
+## 一、已经发生过的 bug 与对应的守卫
+
+| 事故 | 成因类别 | 现在的守卫 |
+|---|---|---|
+| 贵阳 4h 比 3h 少 10 站，安顺整城消失 | 空响应当成「没有高铁」的证据 | `unit/test_non_hsr_learning.py`（空响应/回放/失败线路/同城已有高铁） |
+| 重庆 5h 63 站（实际 74） | 离线导出走了「按站名选入口站」的旁路 | `unit/test_origin_offline.py`、`unit/test_origin_pick.py` |
+| 南京 111 个候选只命中 43 条 | 目的地代表站漂移 → 缓存键失效 | `unit/test_dest_rep.py`（缓存优先、记住的代表站、剪枝条件） |
+| 石家庄/兰州这些城选了次站 | 探测口径把旧版布尔当趟数 | `unit/test_probe_cache_version.py` |
+| 代表站被村级小站抢走（大理） | 自治州城市键是全称，站名是简称 | `unit/test_budget_and_pairs.py::test_prefecture_rep_is_station` |
+| 死站当入口 → 整城归零 | 入口站不验证「能否触发同城扩展」 | `unit/test_anchor_guard.py`、`unit/test_origin_pick.py` |
+| 旧结果继续命中（残缺数据） | 缓存键里没有口径版本 | `unit/test_result_cache_key.py` |
+| APK 分组全变「其他」 | 前端 schema 与导出 schema 不同步 | `unit/test_contracts.py::test_export_schema_matches_frontend` |
+| 首页默认深圳查不到 | 导出队列漏了首页城市 | `unit/test_contracts.py::test_home_cities_have_static_data` |
+| 发版后内置数据与远程清单不同代 | 数据包/清单/版本号三处不同步 | `test_bundle_matches_manifest`、`test_app_version_is_consistent`、`test_android_version_code_formula` |
+| 安装包 107MB 传不上 Gitee | 快照瘦身规则 | `unit/test_snapshot_slim.py` |
+
+## 二、还没爆、但会爆的点
+
+### A. 口径与版本（最容易忘、后果最隐蔽）
+
+1. **结果缓存键不含入口站** `reach_service.py:cache_key`
+   - 换入口站后 2 小时内会命中旧结果。目前靠「升 v 版本号 + 缓存优先选站」压住。
+   - 不建议贸然加：入口站在缓存检查之后才算出来，把它写进键就得先选站，
+     而选站在冷启动时会联网探测 —— 等于给「命中缓存」的请求也加上网络延迟。
+   - 折中方案：把「上次用的入口站」存 meta，键里带它；不一致时再走完整流程。
+
+2. **三处版本号 × 两个 schema**（version.json / `__version__` / gradle；导出 SCHEMA / 前端 SUPPORTED_SCHEMA）
+   - 已由 `test_contracts.py` 全部锁住。**改任何一处都要同时改三处**，否则测试会先失败。
+
+3. **`PROBE_VER` / `REP_RULE_VERSION` 升版本不等于清洗**
+   - `REP_RULE_VERSION` 变更会触发 `clear_reps` + `clear_non_hsr`（有测试）。
+   - `PROBE_VER` 只是让旧记录「读不到」，脏行仍留在库里，不影响结果但会占体积。
+   - 若以后改「负标记」的语义，必须同时升 `REP_RULE_VERSION`，否则存量库里的旧结论不重学。
+
+### B. 证据与学习
+
+4. **`station_hsr` 只有布尔，没有证据强度、也不区分出发城市**
+   - 一条误标要靠升规则版本才会清。`tools/fix_station_hsr.py` 可以按 od_cache 反查纠正，但需要手动跑。
+   - 建议：定期（每次大抓取后）跑一次体检，把「有缓存但被标无高铁」的站自动翻正。
+
+5. **「整城无高铁」的判定仍依赖当次抓取覆盖到的目的地集合**
+   - 若某次只查了少数几条线路且都没高铁，理论上仍可能误标。现在的门槛是
+     「必须联网取回且有车次 + 整城都没出现 G/D/C」，实测误标率已很低。
+
+### C. 缓存与复用
+
+6. **跨日复用「非空优先」是新引入的取舍**
+   - 好处：空响应不再遮蔽更早日期的真实数据（同 12-09 事故同型）。
+   - 代价：某条线路真的取消直达后，30 天内仍会复用旧时刻表。结果里已有
+     `reference_date` 字段说明借用了哪一天，前端应展示。
+
+7. **`enforce_size_limit` 的 VACUUM / checkpoint 顺序非常脆弱**
+   - 顺序错了会「越删越大，一路删到空表」。当前实现正确，但没有测试兜底
+     （要构造一个超限的小库 + 极小阈值，成本略高，暂列为已知缺口）。
+
+8. **快照导入不校验表结构**
+   - 老快照缺 `reach_cache` 表时 SQL 会报错，而历史上这个错误被上层吞掉，
+     表现就是「程序能开、地图空白」。`import_snapshot` 现在会返回 0，但不会提示原因。
+
+### D. 并发与事务
+
+9. **`CacheRepo` 是单连接 + 线程锁，而 `import_snapshot` / `enforce_size_limit`
+   会临时把 `isolation_level` 改成 None**
+   - 若此时有别的协程正在写，事务边界会混，可能半提交。
+   - 建议：这类维护操作改用独立连接（`sqlite3.connect` 另一个句柄）而不是改全局状态。
+
+10. **进度事件的遍历已改成锁内快照**（本次修）
+    - `found.values()` 曾在锁外被遍历，而其它 worker 同时在往 dict 里塞站，
+      会撞 `dictionary changed size during iteration`，把整次查询打断。
+
+### E. 地理与命名
+
+11. **同城扩展是外部假设**：一城一查能成立，全靠 12306 把车站扩展成城市
+    - 已实测（济南四站差集为 0），但这是**对方的实现细节**。一旦它改成按站返回，
+      覆盖率会骤降而不是报错。
+    - 建议：加一条「抽样一致性巡检」—— 用两个同城站查同一目的地，比较差集；
+      差集明显变大就说明假设失效。
+
+12. **1024 个站没有真实站址**（回落到城市/区县中心）
+    - 影响：地图叠点、按距离的粗筛略偏。属于数据源限制，不是逻辑错误。
+
+13. **「超速」点**（广州→罗浮山 11 分钟）
+    - 实际是从增城/练塘这类郊区站发车，按城市中心算距离才离谱。若要更直观，
+      应在点上补「实际出发站」。
+
+### F. 覆盖率（不是 bug，但会被当成 bug 报上来）
+
+14. **`max_pairs` 按距离截断**：超出预算的远端城市永远查不到，表现为「某城 5h 到不了某地」。
+15. **空白城市**：海口/乌鲁木齐/呼和浩特(部分)/银川/西宁/拉萨 数据缺失或很薄。
+    - 移动端要能解释「为什么这里没有」，而不是让用户以为程序坏了。
+
+### G. 展示口径
+
+16. **首末班用字符串 min/max**（依赖零填充 `HH:MM`）
+    - 已加 `test_parser.py::test_times_are_zero_padded`。上游若改成 `9:00` 会立刻失败。
+17. **价格取「全部车次的最低价」，明细只列最快几趟 + 最便宜一趟**
+    - 已由 `unit/test_aggregate.py::test_cheapest_train_is_always_listed` 锁住，
+      保证卡片价格和明细对得上。
+
+## 三、发现数据可疑时的排查顺序
+
+1. `python tools/check.py --full` —— 先确认不是新引入的退化。
+2. `python tools/audit_static.py --db "$LOCALAPPDATA/ThePassenger/passenger.db"`
+   —— 结构、单调性、与后端缓存逐站比对。
+3. 单城复现：离线跑 `search()`，看 `stats.offline_miss / queried / station_count`。
+4. `stats.offline_miss` 高 → 入口站或目的地代表站漂移（查 `city_rep`、`od_to_codes`）。
+5. `station_count` 突然变小 → 查 `station_hsr` 是否被标了 `has_hsr=0`。
+6. 4h/5h 非单调 → 几乎必然是代表站漂移或负标记，不是聚合逻辑。

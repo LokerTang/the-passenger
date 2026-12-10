@@ -13,7 +13,7 @@ import app.services.update_service as us
 from app.core.config import Settings
 from app.services.update_service import UpdateService
 
-DATA = Path(__file__).resolve().parents[1] / "data"
+DATA = Path(__file__).resolve().parents[2] / "data"
 
 
 def test_apply_script_is_hidden_and_moves_dir(tmp_path: Path, monkeypatch):

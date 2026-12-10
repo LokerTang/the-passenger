@@ -19,7 +19,7 @@ from app.repos.cache_repo import CacheRepo
 from app.repos.station_repo import get_station_repo
 from app.services import reach_service as rs
 
-DATA = Path(__file__).resolve().parents[1] / "data"
+DATA = Path(__file__).resolve().parents[2] / "data"
 
 
 def _settings(**kwargs) -> Settings:

@@ -26,7 +26,7 @@ globalThis.fetch = (async (input: any) => {
   }
 }) as any
 
-const { kvClear, kvSetMany, KEY_INDEX, cityKey } = await import('../src/dataStore')
+const { kvClear, kvSetMany, KEY_INDEX, KEY_STATE, cityKey } = await import('../src/dataStore')
 const { loadStaticIndex, loadStaticResult, resetStaticCache } = await import('../src/staticdata')
 
 function assert(cond: any, msg: string): void {
@@ -57,8 +57,19 @@ fakeCity['3'].station_count = kept.length
 const fakeIndex = JSON.parse(JSON.stringify(bundle.index))
 fakeIndex.data_version = '209901010000'
 
+// 覆盖层必须同时写状态：读取侧按「状态里的版本 vs 内置版本」决定用哪一层。
+// 只写 index 不写状态，会被判定成"没有装过更新"（这正是 0.3.2 修的 bug）。
 const written = await kvSetMany({
   [KEY_INDEX]: JSON.stringify(fakeIndex),
+  [KEY_STATE]: JSON.stringify({
+    data_version: '209901010000',
+    generated_at: fakeIndex.generated_at,
+    city_count: fakeIndex.cities.length,
+    points: fakeIndex.cities.reduce((n: number, c: any) => n + (c.points || 0), 0),
+    source: 'remote',
+    installed_at: Date.now(),
+    checked_at: Date.now(),
+  }),
   [cityKey('深圳')]: JSON.stringify(fakeCity),
 })
 assert(written, 'IndexedDB 单事务写入成功')
@@ -87,5 +98,29 @@ const restored = await loadStaticIndex()
 assert(restored.data_version === builtin.data_version, '清空后回到内置版本')
 const szBack = await loadStaticResult(restored.cities.find((c) => c.city === "深圳")!, 3)
 assert(szBack.points.length === base.points.length, '清空后深圳恢复内置站数')
+
+// 旧的下载包不能盖住更新的内置数据（应用升级后内置数据可能比用户上次下发的更新）
+const staleIndex = JSON.parse(JSON.stringify(fakeIndex))
+staleIndex.data_version = '200001010000'
+await kvSetMany({
+  [KEY_INDEX]: JSON.stringify(staleIndex),
+  [KEY_STATE]: JSON.stringify({
+    data_version: '200001010000',
+    generated_at: staleIndex.generated_at,
+    city_count: staleIndex.cities.length,
+    points: 0,
+    source: 'remote',
+    installed_at: Date.now(),
+    checked_at: Date.now(),
+  }),
+})
+resetStaticCache()
+const afterStale = await loadStaticIndex()
+assert(
+  afterStale.data_version === builtin.data_version,
+  `旧下载包不盖新内置（读到 ${afterStale.data_version}，内置 ${builtin.data_version}）`,
+)
+await kvClear()
+resetStaticCache()
 
 console.log(process.exitCode ? '\n存在失败用例' : '\n全部通过')

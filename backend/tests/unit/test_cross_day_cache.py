@@ -68,7 +68,7 @@ def test_representative_station_is_sticky(tmp_path: Path):
     from app.crawler.client import TwelveClient
     from app.services.reach_service import ReachService
 
-    data = Path(__file__).resolve().parents[1] / "data"
+    data = Path(__file__).resolve().parents[2] / "data"
     settings = Settings(rate_per_sec=10.0, data_dir=data)
     repo = get_station_repo(settings.data_dir)
     cache = CacheRepo(tmp_path / "rep.db")

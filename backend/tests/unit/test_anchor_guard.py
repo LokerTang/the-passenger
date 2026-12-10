@@ -18,12 +18,12 @@ import pytest
 
 from app.services import reach_service as rs
 
-from test_probe_cache_version import _service
+from helpers import make_service
 
 
 def test_dead_anchor_is_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """排在前面的站查不出车时，要继续试下一个，而不是直接用它。"""
-    repo, cache, service = _service(tmp_path)
+    repo, cache, service = make_service(tmp_path)
     city = repo.resolve_city("石家庄")
     assert city is not None
 
@@ -64,7 +64,7 @@ def test_dead_anchor_is_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 
 def test_all_dead_anchors_do_not_crash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """所有候选都查不出车时，仍要返回一个站让主流程继续，并且不无限重试。"""
-    repo, cache, service = _service(tmp_path)
+    repo, cache, service = make_service(tmp_path)
     city = repo.resolve_city("济南")
     assert city is not None
 

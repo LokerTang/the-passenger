@@ -1,0 +1,75 @@
+# 测试约定
+
+一句话：**改完代码先跑 `python tools/check.py`，提交前跑 `--full`。**
+
+```bash
+python tools/check.py            # 后端单元测试 + 前端数据层测试      ~13s
+python tools/check.py --full     # 再加集成测试 + 静态包体检            ~19s
+python tools/check.py --backend  # 只跑后端
+python tools/check.py --frontend # 只跑前端
+python tools/check.py --full --db "$LOCALAPPDATA/ThePassenger/passenger.db"
+                                 # 额外把静态包与线上缓存逐站比对
+```
+
+退出码 0 = 全绿，1 = 有失败，可以直接接 CI 或 git hook。
+
+## 目录
+
+```
+backend/tests/
+  conftest.py        路径装配（backend/ 与 tests/ 进 sys.path）
+  helpers.py         make_settings / make_service / load_sample / station_pairs
+  fixtures/          线上真实响应样本（解析器回归用）
+  unit/              纯逻辑与仓储层：毫秒级，零网络、零子进程
+  integration/       起子进程、跑整条搜索链路
+frontend/test/
+  data-overlay.ts    内置数据 vs IndexedDB 覆盖层
+  update-flow.ts     清单 → 下载 → 校验 → 落库 → 回退
+  run.mjs            npm run test:data 的入口
+```
+
+`unit/` 与 `integration/` 的用例由各自目录的 `conftest.py` **按路径**打标记，
+所以 `pytest -m unit` / `-m integration` 可用。注意那个 hook 是全局的，
+必须按路径过滤，否则会把另一层也标上（踩过一次，等于筛选失效）。
+
+## 每层测什么
+
+**unit（后端）** —— 数据层的正确性都在这一层：
+
+| 文件 | 守的东西 |
+|---|---|
+| `test_parser.py` / `test_parse_multicity.py` | 字段下标、时刻零填充、同城扩展解析 |
+| `test_station_repo.py` | 城市解析、候选半径（宁松勿紧） |
+| `test_origin_pick.py` / `test_origin_station.py` / `test_origin_offline.py` / `test_anchor_guard.py` | 入口站：缓存优先、离线同源、死站跳过、邻市站拒绝 |
+| `test_dest_rep.py` / `test_budget_and_pairs.py` | 目的地代表站：缓存优先、粘性、剪枝条件、自治州前缀 |
+| `test_probe_cache_version.py` / `test_cross_day_cache.py` | 探测口径版本、跨日复用 |
+| `test_non_hsr_learning.py` | 负标记的证据要求（空响应/回放/失败/同城已有高铁） |
+| `test_fetch_guards.py` | 异地车次、超半径、未知编码、车种时长过滤、限流/预算 |
+| `test_result_cache_key.py` | 结果缓存键维度、车种归一、TTL、force_refresh、限流不写缓存 |
+| `test_od_cache_semantics.py` | 精确日期优先、复用窗口、空响应不遮蔽、坏数据容错 |
+| `test_aggregate.py` | 三层计数自洽、最便宜车次必列、逐档单调 |
+| `test_snapshot_slim.py` / `test_snapshot_import.py` | 瘦身不丢线路、导入不覆盖本地 |
+| `test_contracts.py` | schema / 版本号 / gradle / 清单 / 首页城市 的跨文件一致性 |
+| `test_isochrone.py`、`test_weather.py`、`test_settings_and_offline.py` 等 | 其余纯逻辑 |
+
+**integration（后端）** —— 只有两条：起 uvicorn 的无头启动、离线跑完整 `search()`。
+
+**前端** —— 数据层两件事：覆盖层读写/回退、更新链路（含 sha256 不匹配、
+陌生 schema 拒收、清单 404 三条负向用例）。
+
+## 写新测试的规矩
+
+1. **只测行为，不测实现**：断言「3h 能到的站 4h 必须在」，而不是「函数返回了这个列表」。
+2. **用 `helpers.make_service(tmp_path)` 装配**，不要在测试里手写 `Settings + Repo + Cache + Client`。
+   忘记 `offline=True` 会写出一个「看起来在测离线、其实在联网」的假测试。
+3. **不写死随数据变化的数字**（站点数、城市数）。从数据里取期望值 —— 深圳 3h 的
+   站数已经从 57 变到 58 一次，写死的断言当场假失败。
+4. **每个测试的 docstring 写「为什么」，不是「做什么」**：附上当初的事故现场，
+   半年后才知道这条断言值不值钱。
+5. **负向用例和信息一样重要**：限流不写缓存、校验失败不污染数据、陌生 schema 拒收。
+
+## 已知缺口
+
+- `enforce_size_limit` 的 VACUUM/checkpoint 顺序没有测试（要构造超限小库）。
+- 同城扩展假设（一城一查）没有自动巡检，只有文档记录。
+- 前端只有数据层测试，没有组件/手势的自动化；手势靠 `tools/pager_test.mjs` 手工跑。

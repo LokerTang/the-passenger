@@ -17,7 +17,7 @@ from app.repos.cache_repo import CacheRepo
 from app.repos.station_repo import get_station_repo
 from app.services.reach_service import ReachService
 
-DATA = Path(__file__).resolve().parents[1] / "data"
+DATA = Path(__file__).resolve().parents[2] / "data"
 
 
 def test_offline_origin_prefers_cached_station(tmp_path: Path):

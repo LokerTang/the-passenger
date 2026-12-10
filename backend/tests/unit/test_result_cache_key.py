@@ -1,0 +1,123 @@
+"""结果缓存的键与失效规则。
+
+`reach_cache` 是"同一组参数在两小时内不重算"的依据。它的键一旦口径不对，
+用户会拿到一份残缺的旧结果，而且看不出哪里错（12-09 贵阳 4h 比 3h 少 10 站
+就是这批旧键造成的）。这组测试守四条：
+
+  1. 键里必须有口径版本、城市、时长、日期、车种；
+  2. **车种顺序不影响语义**，就不能拼出两个键（同一次查询白抓两遍）；
+  3. TTL 到了必须失效；
+  4. 被限流的那一轮**不能写缓存** —— 否则用户两小时内反复看到残缺结果。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from pathlib import Path
+
+import pytest
+
+from app.core.errors import UpstreamBlocked
+from app.services import reach_service as rs
+
+from helpers import make_service, noop_emit
+
+KEY_RE = re.compile(r"^v\d+\|[^|]+\|\d+\|\d{4}-\d{2}-\d{2}\|[GDC]+$")
+
+
+class _Stop(Exception):
+    """拿到缓存键就中止，避免真的发请求。"""
+
+
+def _capture_key(service, cache, types: list[str]) -> str:
+    captured: list[str] = []
+
+    def fake_get_reach(key: str, ttl: int):
+        captured.append(key)
+        raise _Stop
+
+    original = cache.get_reach
+    cache.get_reach = fake_get_reach  # type: ignore[assignment]
+    try:
+        with pytest.raises(_Stop):
+            asyncio.run(service.search("深圳", 120, None, types, False, noop_emit))
+    finally:
+        cache.get_reach = original  # type: ignore[assignment]
+    assert captured, "没有走到结果缓存查询"
+    return captured[0]
+
+
+def test_key_shape_carries_all_dimensions(tmp_path: Path):
+    repo, cache, service = make_service(tmp_path)
+    key = _capture_key(service, cache, ["G", "D", "C"])
+
+    assert KEY_RE.match(key), f"缓存键结构不对：{key}"
+    assert key.endswith("|GDC"), "默认车种的键必须保持 GDC，否则存量缓存全部失效"
+    cache.close()
+
+
+def test_train_type_order_does_not_change_key(tmp_path: Path):
+    """["G","D"] 和 ["D","G"] 语义相同，必须是同一个键。
+
+    否则同一次查询因为前端传参顺序不同就各抓一遍，既慢又多占一份缓存。
+    """
+    repo, cache, service = make_service(tmp_path)
+
+    first = _capture_key(service, cache, ["G", "D"])
+    second = _capture_key(service, cache, ["D", "G"])
+    repeated = _capture_key(service, cache, ["G", "D", "G"])
+
+    assert first == second, f"车种顺序影响了缓存键：{first} vs {second}"
+    assert repeated == first, f"重复车种不应改变缓存键：{repeated} vs {first}"
+    cache.close()
+
+
+def test_ttl_expires(tmp_path: Path):
+    _repo, cache, _service = make_service(tmp_path)
+    cache.put_reach("v14|测试市|180|2026-12-10|GDC", {"points": []})
+
+    assert cache.get_reach("v14|测试市|180|2026-12-10|GDC", 3600) is not None
+    assert cache.get_reach("v14|测试市|180|2026-12-10|GDC", -1) is None, "TTL 到点必须失效"
+    cache.close()
+
+
+def test_force_refresh_ignores_cached_result(tmp_path: Path):
+    repo, cache, service = make_service(tmp_path, offline=True)
+    date = service.normalize_date(None)
+    key = f"v14|{repo.resolve_city('深圳').name}|120|{date}|GDC"
+    cache.put_reach(key, {"points": [{"name": "伪造结果"}], "stats": {"station_count": 1}})
+
+    assert cache.get_reach(key, 3600) is not None  # 前提：缓存里确实有
+
+    result = asyncio.run(service.search("深圳", 120, None, ["G", "D", "C"], True, noop_emit))
+
+    assert result["stats"]["cached"] is False, "force_refresh 不该返回缓存结果"
+    assert all(p["name"] != "伪造结果" for p in result["points"])
+    cache.close()
+
+
+def test_blocked_run_is_not_cached(tmp_path: Path):
+    """被限流时只查了几条线路，这份残缺结果绝不能进缓存。"""
+    repo, cache, service = make_service(tmp_path)
+
+    async def fake_get_od(from_code: str, to_code: str, travel_date: str):
+        raise UpstreamBlocked("blocked")
+
+    service._get_od = fake_get_od  # type: ignore[assignment]
+
+    result = asyncio.run(service.search("深圳", 120, None, ["G", "D", "C"], False, noop_emit))
+
+    assert result["stats"]["blocked"] is True
+    date = service.normalize_date(None)
+    key = f"v14|{repo.resolve_city('深圳').name}|120|{date}|GDC"
+    assert cache.get_reach(key, 3600) is None, "限流结果不能写进结果缓存"
+    cache.close()
+
+
+def test_key_version_prefix_matches_constant():
+    """版本前缀写死在 f-string 里，容易被漏改 —— 至少保证它长得对。"""
+    source = Path(rs.__file__).read_text(encoding="utf-8")
+    found = re.findall(r'cache_key = f"(v\d+)\|', source)
+    assert found, "没找到结果缓存键的版本前缀"
+    assert len(set(found)) == 1, f"同一函数里出现多个版本前缀：{found}"

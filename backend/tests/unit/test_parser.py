@@ -15,7 +15,7 @@ from app.crawler.parser import (
     parse_result,
     summarize,
 )
-from conftest import load_sample
+from helpers import load_sample
 
 
 def test_parse_duration():
@@ -71,3 +71,18 @@ def test_summarize_respects_threshold():
     assert summary["train_count"] == len([t for t in trains if t.minutes <= 35])
 
     assert summarize(trains, max_minutes=1) is None
+
+
+def test_times_are_zero_padded():
+    """时刻必须是零填充的 HH:MM。
+
+    `first_dep` / `last_dep` 直接用字符串 min/max 求，一旦上游改成 "9:00"，
+    "9:00" > "10:00" 会成立 —— 首末班车静默颠倒，界面上看不出来。
+    """
+    import re
+
+    trains = parse_result(load_sample()["result"])
+    assert trains, "样本应解析出车次"
+    for t in trains:
+        assert re.fullmatch(r"\d{2}:\d{2}", t.dep), f"{t.code} 出发时刻格式异常：{t.dep!r}"
+        assert re.fullmatch(r"\d{2}:\d{2}", t.arr), f"{t.code} 到达时刻格式异常：{t.arr!r}"

@@ -13,7 +13,7 @@ import pytest
 from app.core.errors import UpstreamChanged
 from app.crawler.parser import parse_result
 
-FIXTURES = Path(__file__).parent / "fixtures" / "multicity"
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "multicity"
 FILES = sorted(FIXTURES.glob("*.json"))
 
 

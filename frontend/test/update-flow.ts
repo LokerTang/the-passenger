@@ -28,7 +28,9 @@ const newBundleBytes = Buffer.from(JSON.stringify(bundle), 'utf-8')
 const newSha = createHash('sha256').update(newBundleBytes).digest('hex')
 
 const manifest = {
-  schema: 2,
+  // 下面会覆盖成 SUPPORTED_SCHEMA：写死数字会在升 schema 时让测试假失败，
+  // 真正的"格式版本不匹配"用例单独用未来版本号验证。
+  schema: 0,
   data_version: NEW_VERSION,
   generated_at: '2999-01-01 00:00',
   city_count: bundle.index.cities.length,
@@ -62,9 +64,9 @@ globalThis.fetch = (async (input: any) => {
   }
 }) as any
 
-const { MANIFEST_URL, applyUpdate, checkForUpdate, currentDataInfo, resetToBuiltin } = await import(
-  '../src/dataUpdate'
-)
+const { MANIFEST_URL, SUPPORTED_SCHEMA, applyUpdate, checkForUpdate, currentDataInfo, resetToBuiltin } =
+  await import('../src/dataUpdate')
+manifest.schema = SUPPORTED_SCHEMA
 const { loadStaticIndex, loadStaticResult, resetStaticCache } = await import('../src/staticdata')
 
 function assert(cond: any, msg: string): void {
@@ -119,7 +121,18 @@ resetStaticCache()
 const idx = await loadStaticIndex()
 assert(idx.data_version === NEW_VERSION, '清单立刻读到新版本（无需重启）')
 const sz = await loadStaticResult(idx.cities.find((c) => c.city === '深圳')!, 3)
-assert(sz.points.length === 58, `新数据可用：深圳 3h ${sz.points.length} 站`)
+// 期望值从包里取，不写死数字：数据每发布一次站点数就会变（57→58 已经踩过一次）
+const expectedSz = bundle.cities['深圳']['3'].points.length
+assert(sz.points.length === expectedSz, `新数据可用：深圳 3h ${sz.points.length} 站`)
+
+// 3.5 未来格式的数据包必须被拒收，不能装进去把界面打空
+const futureSchema = manifest.schema
+manifest.schema = SUPPORTED_SCHEMA + 1
+const rFuture = await checkForUpdate(true)
+assert(!!rFuture.error && !rFuture.hasUpdate, `陌生 schema 直接拒收（${rFuture.error || '没有报错'}）`)
+const afterFuture = await currentDataInfo()
+assert(afterFuture?.data_version === NEW_VERSION, '拒收后仍是已装的那份数据')
+manifest.schema = futureSchema
 
 // 4. 版本相同就不该提示更新
 const r2 = await checkForUpdate(true)

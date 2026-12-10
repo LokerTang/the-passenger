@@ -35,6 +35,12 @@ PROBE_HUBS = ("BXP", "AOH", "IZQ")
 REP_RULE_VERSION = "hub-first-v5"
 ORIGIN_STATION_LIMIT = 1
 PROBE_STATION_LIMIT = 4
+# 车种的规范顺序。缓存键里拼的是这几个字母，必须与传入顺序无关：
+# 前端传 ["D","G"] 和 ["G","D"] 语义完全一样，却会拼出两个键，
+# 一次查询白抓一遍、还多占一份缓存。按固定顺序归一后同一个请求只有一个键。
+# 顺序特意保持 G→D→C（而不是字母序），这样默认请求的键仍是 "GDC"，
+# 不会因为这次归一而让存量缓存全部失效。
+TRAIN_ORDER = {"G": 0, "D": 1, "C": 2}
 # 入口站最多试几个：死站会让整座城市静默归零，宁可多花几次探测
 ANCHOR_TRIES = 3
 MAX_TRAINS_PER_STATION = 6
@@ -76,7 +82,10 @@ class ReachService:
     ) -> dict:
         started = time.perf_counter()
         travel_date = self.normalize_date(date)
-        types = [t.upper() for t in (train_types or ["G", "D", "C"]) if t.upper() in ("G", "D", "C")]
+        types = sorted(
+            {t.upper() for t in (train_types or ["G", "D", "C"]) if t.upper() in TRAIN_ORDER},
+            key=lambda t: TRAIN_ORDER[t],
+        )
         if not types:
             raise BadRequest("车种只能是 G/D/C 的组合")
         if max_minutes < 30 or max_minutes > self.settings.max_minutes_limit:
@@ -305,8 +314,13 @@ class ReachService:
         for station, dist in cands:
             by_city[station.city_norm].append((station, dist))
 
-        # 这个出发城市实际查过哪些目的地站 —— 命中它们就不用重新联网
-        od_to = self.cache.od_to_codes(origins[0].code) if origins else set()
+        # 这个出发城市实际查过哪些目的地站 —— 命中它们就不用重新联网。
+        # 逐个入口站取并集：现在虽然只选一个入口站（ORIGIN_STATION_LIMIT），
+        # 但一旦放开多入口，只取 origins[0] 会漏掉另一部分已抓过的目的地，
+        # 表现就是"换入口后整城重抓"。
+        od_to: set[str] = set()
+        for origin in origins:
+            od_to |= self.cache.od_to_codes(origin.code)
 
         # 整座城市都确认没高铁，才剪掉。
         # 但只要这座城市在本出发站有缓存，就不能剪：缓存是"确实查到过车"的
@@ -557,11 +571,15 @@ class ReachService:
                         stats["empty"] += 1
 
                     done = stats["queried"]
+                    # 在锁内拍一份快照：下面的进度事件要 await（不能持锁），
+                    # 而其它 worker 可能同时往 found 里塞新站。直接遍历 found.values()
+                    # 会撞上 "dictionary changed size during iteration"，把整次查询打断。
+                    snapshot = list(found.values())
                 if done % 4 == 0 or done == total:
                     # 边查边给：把当前已发现的站打成 partial 点回传。
                     # pairs 已按距离升序，found 自然由近到远累积，前端可"先近后远"地画。
                     partial: list[dict] = []
-                    for entry in found.values():
+                    for entry in snapshot:
                         trs = entry["trains"]
                         if not trs:
                             continue

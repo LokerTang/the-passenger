@@ -120,6 +120,12 @@ class CacheRepo:
         为什么要这个：时刻表一周都不会变，变的只是余票和折扣；而本产品判断的是
         「能不能到、要多久」。如果严格按日期查缓存，用户第二天打开就会全部失效，
         触发整城重抓 —— 既慢又必定撞风控。
+
+        排序里第一个条件是 `LENGTH(payload) <= 2`（即 `[]`），意思是**非空优先**：
+        窗口内只要有一天真查到过车次，就不该被另一天的空响应当成「没有直达」。
+        这条和 12-09 那次事故是同一类：空响应被当成结论，整座城市静默消失。
+        代价是可能展示一份几天前的时刻表 —— 在 30 天窗口里，时刻表基本不变，
+        比"能到的城市突然查不到"轻得多。
         """
         if max_days <= 0:
             return None
@@ -128,7 +134,8 @@ class CacheRepo:
                 "SELECT travel_date, payload FROM od_cache "
                 "WHERE from_code=? AND to_code=? "
                 "AND ABS(julianday(travel_date) - julianday(?)) <= ? "
-                "ORDER BY ABS(julianday(travel_date) - julianday(?)) ASC, fetched_at DESC LIMIT 1",
+                "ORDER BY (LENGTH(payload) <= 2) ASC, "
+                "ABS(julianday(travel_date) - julianday(?)) ASC, fetched_at DESC LIMIT 1",
                 (from_code, to_code, travel_date, max_days, travel_date),
             ).fetchone()
         if not row:
@@ -388,6 +395,7 @@ class CacheRepo:
         with self._lock:
             previous = self._conn.isolation_level
             self._conn.isolation_level = None  # 自动提交，ATTACH 才能执行
+            moved = 0
             try:
                 self._conn.execute("ATTACH DATABASE ? AS snap", (str(source),))
                 try:
