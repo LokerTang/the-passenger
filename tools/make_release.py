@@ -190,14 +190,14 @@ def ensure_release(version: str, body: str, token: str) -> dict:
     return data
 
 
-def upload_asset(release: dict, zip_path: Path, token: str) -> None:
+def upload_asset(release: dict, file_path: Path, token: str, content_type: str = "application/zip") -> None:
     release_id = release["id"]
-    local_size = zip_path.stat().st_size
+    local_size = file_path.stat().st_size
 
     # Gitee 的 assets 只给 name + url，没有 id，删不掉同名旧附件；
     # 所以按「大小一致就当已传好」处理，重试不会产生重复文件。
     for asset in release.get("assets") or []:
-        if asset.get("name") != zip_path.name:
+        if asset.get("name") != file_path.name:
             continue
         got = remote_size(asset.get("browser_download_url") or "")
         if got == local_size:
@@ -210,12 +210,12 @@ def upload_asset(release: dict, zip_path: Path, token: str) -> None:
         print(f"  同名附件存在但大小不同（远端 {got}，本地 {local_size}），Gitee 未返回附件 id，"
               f"继续上传会在网页上留下一个重复文件，传完去 Release 页手动删掉旧的即可")
 
-    with open(zip_path, "rb") as fh:
+    with open(file_path, "rb") as fh:
         resp = _api(
             "POST",
             f"/releases/{release_id}/attach_files",
             token,
-            files={"file": (zip_path.name, fh, "application/zip")},
+            files={"file": (file_path.name, fh, content_type)},
         )
     if resp.status_code not in (200, 201):
         raise SystemExit(f"上传附件失败：HTTP {resp.status_code} {resp.text[:300]}")
@@ -291,10 +291,14 @@ def commit_and_push_tag(version: str) -> None:
 
 
 # ------------------------------------------------------------------ #
-def default_body(version: str, zip_path: Path, digest: str, size: int) -> str:
+def default_body(version: str, zip_path: Path, digest: str, size: int, apk: Path | None = None) -> str:
+    apk_line = (
+        f"- Android：`{apk.name}`（{apk.stat().st_size / 1048576:.1f} MB）\n" if apk else ""
+    )
     return (
         f"### v{version}\n\n"
-        f"- 完整包：`{zip_path.name}`（{size / 1048576:.1f} MB）\n"
+        f"- Windows 完整包：`{zip_path.name}`（{size / 1048576:.1f} MB）\n"
+        f"{apk_line}"
         f"- sha256：`{digest}`\n\n"
         f"下载解压后运行 `ThePassenger.exe`。数据目录在 `%LOCALAPPDATA%\\ThePassenger`，"
         f"覆盖安装不丢历史数据。\n\n"
@@ -309,10 +313,16 @@ def main() -> None:
     ap.add_argument("--publish", action="store_true", help="一条命令发完：上传 + 提交 + 打 tag + 推 main")
     ap.add_argument("--skip-build", action="store_true", help="复用已有 zip 与 version.json，不重新构建")
     ap.add_argument("--notes", type=Path, help="用该文件的 Markdown 内容作为 Release 说明")
+    ap.add_argument("--apk", type=Path, help="可选：同时上传 Android APK 作为第二个附件")
     args = ap.parse_args()
 
     version = args.version.lstrip("v")
     zip_path = ROOT / "release" / f"ThePassenger-v{version}-win64.zip"
+
+    if args.apk is not None:
+        args.apk = args.apk if args.apk.is_absolute() else (ROOT / args.apk)
+        if not args.apk.exists():
+            raise SystemExit(f"APK 不存在：{args.apk}")
 
     if (args.upload or args.publish) and not args.skip_build and tag_exists(version):
         raise SystemExit(f"tag v{version} 已存在，换个版本号再发（不覆盖已发布版本）")
@@ -332,6 +342,10 @@ def main() -> None:
     print()
     print(f"✔ {zip_path}  {size / 1024 / 1024:.1f} MB")
     print(f"✔ sha256 {digest}")
+    if args.apk is not None:
+        apk_digest, apk_size = sha256_of(args.apk)
+        print(f"✔ {args.apk}  {apk_size / 1024 / 1024:.1f} MB")
+        print(f"✔ apk sha256 {apk_digest}")
     print("✔ version.json 已更新")
 
     url = f"https://gitee.com/{REPO}/releases/download/v{version}/{zip_path.name}"
@@ -351,7 +365,11 @@ def main() -> None:
             "建一个勾 projects 的令牌，然后 export GITEE_TOKEN=xxx 再跑"
         )
 
-    body = args.notes.read_text(encoding="utf-8") if args.notes else default_body(version, zip_path, digest, size)
+    body = (
+        args.notes.read_text(encoding="utf-8")
+        if args.notes
+        else default_body(version, zip_path, digest, size, args.apk)
+    )
 
     # 2) 先把提交和 tag 推上去（tag 不触发更新提示，main 才是开关）
     # 注意：--skip-build 也必须执行！它会 git add version.json 并提交。
@@ -365,6 +383,12 @@ def main() -> None:
     print("→ 发布 Gitee Release")
     release = ensure_release(version, body, token)
     upload_asset(release, zip_path, token)
+    if args.apk:
+        upload_asset(release, args.apk, token, "application/vnd.android.package-archive")
+        apk_url = f"https://gitee.com/{REPO}/releases/download/v{version}/{args.apk.name}"
+        if not verify_download(apk_url):
+            raise SystemExit(f"APK 下载地址验不通，先别推 main：{apk_url}")
+        print(f"  ✔ APK 下载地址已可访问  {apk_url}")
 
     if not verify_download(url):
         raise SystemExit(f"下载地址验不通，先别推 main：{url}")
