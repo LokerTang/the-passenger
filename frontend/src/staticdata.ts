@@ -1,17 +1,27 @@
 /**
  * 静态只读数据源（移动端 APK 用）。
  *
- * 数据有两层，读取时**上层优先**：
- *   1. IndexedDB —— 用户在「数据更新」里拉下来的新包（见 dataUpdate.ts）
- *   2. 内置 assets/public/static-data —— APK 自带的兜底数据，永远可读
+ * 数据有两层：
+ *   builtin —— APK 自带 assets/public/static-data，永远可读
+ *   remote  —— 用户在「数据更新」里拉下来的新包（见 dataUpdate.ts）
+ *
+ * **不是无条件「本地优先」**：如果应用升级带了更新的内置数据，而用户机器上还躺着
+ * 上一次下载的旧包，按「本地优先」会读到旧结构（比如缺 province，分组全变「其他」）。
+ * 所以这里比版本号，谁新用谁。
  *
  * 无论来自哪一层，返回结构都与后端 /api/reach 一致，上层逻辑无需分叉。
  */
 
-import { KEY_INDEX, cityKey, kvGet } from './dataStore'
+import { KEY_INDEX, KEY_STATE, cityKey, kvGet } from './dataStore'
 
 export interface StaticCityEntry {
   city: string
+  /** 省全称，如「广东省」；schema 3 起提供，老数据没有 */
+  province?: string
+  /** 全拼 shenzhen */
+  pinyin?: string
+  /** 首字母 sz */
+  py_initials?: string
   hours: number[]
   points: number
   center: [number, number] | null
@@ -19,13 +29,16 @@ export interface StaticCityEntry {
 
 export interface StaticIndex {
   generated_at: string
-  /** 形如 202612101106，用于和远端清单比新旧 */
+  /** 形如 202612101535，用于和远端清单比新旧 */
   data_version?: string
   note?: string
   cities: StaticCityEntry[]
 }
 
 const BASE = 'static-data'
+
+/** 当前生效的数据层，决定城市文件从 assets 还是 IndexedDB 取 */
+let layer: 'builtin' | 'remote' = 'builtin'
 
 // 内存缓存：一次会话内不重复读同一个文件（更新完成后由 resetStaticCache 清掉）
 let indexCache: StaticIndex | null = null
@@ -35,6 +48,12 @@ const cityCache = new Map<string, any>()
 export function resetStaticCache(): void {
   indexCache = null
   cityCache.clear()
+  layer = 'builtin'
+}
+
+function normalizeVersion(v: string | undefined | null): string {
+  if (!v) return ''
+  return String(v).replace(/\D/g, '')
 }
 
 async function readAsset(path: string): Promise<string | null> {
@@ -47,18 +66,38 @@ async function readAsset(path: string): Promise<string | null> {
   }
 }
 
-/** 先看覆盖层，再回落内置文件 */
-async function readData(key: string, assetPath: string): Promise<string | null> {
-  const local = await kvGet(key)
-  if (local) return local
-  return readAsset(assetPath)
+/** 覆盖层里装的版本号，只认用户主动更新过的那份 */
+async function installedVersion(): Promise<string> {
+  const raw = await kvGet(KEY_STATE)
+  if (!raw) return ''
+  try {
+    const st = JSON.parse(raw)
+    return st && st.source === 'remote' ? normalizeVersion(st.data_version) : ''
+  } catch {
+    return ''
+  }
 }
 
 export async function loadStaticIndex(): Promise<StaticIndex> {
   if (indexCache) return indexCache
-  const text = await readData(KEY_INDEX, 'index.json')
-  if (!text) throw new Error('静态数据缺失（index.json）')
-  indexCache = JSON.parse(text) as StaticIndex
+
+  const builtinText = await readAsset('index.json')
+  const builtin: StaticIndex | null = builtinText ? JSON.parse(builtinText) : null
+  const builtinVer = normalizeVersion(builtin?.data_version)
+
+  const remoteVer = await installedVersion()
+  if (remoteVer && remoteVer > builtinVer) {
+    const localText = await kvGet(KEY_INDEX)
+    if (localText) {
+      indexCache = JSON.parse(localText) as StaticIndex
+      layer = 'remote'
+      return indexCache
+    }
+  }
+
+  if (!builtin) throw new Error('静态数据缺失（index.json）')
+  indexCache = builtin
+  layer = 'builtin'
   return indexCache
 }
 
@@ -79,7 +118,10 @@ export async function loadStaticResult(
 ): Promise<any> {
   let all = cityCache.get(entry.city)
   if (!all) {
-    const text = await readData(cityKey(entry.city), `${entry.city}.json`)
+    const text =
+      layer === 'remote'
+        ? (await kvGet(cityKey(entry.city))) || (await readAsset(`${entry.city}.json`))
+        : await readAsset(`${entry.city}.json`)
     if (!text) throw new Error('静态数据缺失（城市文件）')
     all = JSON.parse(text)
     cityCache.set(entry.city, all)

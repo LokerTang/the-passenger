@@ -1,9 +1,14 @@
 <script setup lang="ts">
 /**
- * 移动端结果列表：省 → 市 两级。
+ * 移动端结果列表：省 → 市 → 站 三级。
  *
- * 为什么只到"市"：到这个层级用户还没决定去哪个站，列具体车次/时刻/票价只是噪音。
- * 所以市级只给「二等座价格区间 + 耗时区间」，天气则直接给到市（用该市最快的那个站代表）。
+ * 层级设计：
+ *   省   —— 只显示「几个市 / 最快多久」，一眼看范围
+ *   市   —— 价格区间、耗时区间、天气；到这里用户才开始挑地方
+ *   站   —— 点开才出：站名、最快、票价、趟数、首末班
+ *
+ * 为什么站点要折叠：一个市可能有十几个站（东莞 16 个），全铺开会把列表拉成一屏
+ * 十几行的噪音；先给「这个市大概什么水平」，想看细节再点。
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import type { WeatherPoint } from './weather'
@@ -14,6 +19,8 @@ const props = defineProps<{
   weatherState: 'ok' | 'loading' | 'offline' | 'none'
   /** 地图上点了某个省：展开它、滚到它、短暂高亮 */
   focusProvince?: string | null
+  /** 每个市默认露出几个站，多的折起来 */
+  stationPreview?: number
 }>()
 
 const SPECIAL_PROV: Record<string, string> = {
@@ -32,8 +39,12 @@ function normProv(name: string | undefined | null): string {
   return name.replace(/(省|市|特别行政区|自治区)$/, '')
 }
 
-/** 展开的省；只有一个省时自动展开（用户只有一个选择，不必再点一次） */
+/** 展开的省 */
 const expanded = ref<Set<string>>(new Set())
+/** 展开的市（key = 省|市） */
+const openCity = ref<Set<string>>(new Set())
+/** 省市里「还有 N 个站」被点开的 */
+const showAllStations = ref<Set<string>>(new Set())
 
 watch(
   () => props.groups,
@@ -45,6 +56,13 @@ watch(
     // 不必先点一次才知道里面长什么样
     if (!next.size && gs.length) next.add(gs[0].province || '其他')
     expanded.value = next
+
+    const alive = new Set<string>()
+    for (const g of gs) {
+      for (const c of g.cities || []) alive.add(`${g.province || '其他'}|${c.city}`)
+    }
+    openCity.value = new Set([...openCity.value].filter((k) => alive.has(k)))
+    showAllStations.value = new Set([...showAllStations.value].filter((k) => alive.has(k)))
   },
   { immediate: true, deep: false },
 )
@@ -56,6 +74,18 @@ function toggle(prov: string) {
   expanded.value = next
 }
 
+function cityKey(province: string, city: string): string {
+  return `${province || '其他'}|${city}`
+}
+
+function toggleCity(province: string, city: string) {
+  const k = cityKey(province, city)
+  const next = new Set(openCity.value)
+  if (next.has(k)) next.delete(k)
+  else next.add(k)
+  openCity.value = next
+}
+
 /** 价格/时长都取「全部区县」的范围，而不是只看最快的那个 */
 function cityStats(city: any) {
   const counties = city.counties || []
@@ -65,6 +95,45 @@ function cityStats(city: any) {
     price: prices.length ? [Math.min(...prices), Math.max(...prices)] : null,
     minutes: mins.length ? [Math.min(...mins), Math.max(...mins)] : null,
   }
+}
+
+/** 该市所有站，按最快排 —— 用户要的是「哪个站最近」 */
+const stationCache = new WeakMap<object, any[]>()
+function stationsOf(city: any): any[] {
+  const hit = stationCache.get(city)
+  if (hit) return hit
+  const list: any[] = []
+  for (const co of city.counties || []) {
+    for (const s of co.stations || []) {
+      list.push({ ...s, county: s.county || co.county })
+    }
+  }
+  list.sort((a, b) => (a.minutes ?? 9999) - (b.minutes ?? 9999))
+  stationCache.set(city, list)
+  return list
+}
+
+const PREVIEW = computed(() => props.stationPreview ?? 4)
+
+function visibleStations(province: string, city: any): any[] {
+  const all = stationsOf(city)
+  // 展开时如果只有 1 个站，预览数就是全部，不必出现「还有 0 个」
+  if (showAllStations.value.has(cityKey(province, city.city)) || all.length <= PREVIEW.value) {
+    return all
+  }
+  return all.slice(0, PREVIEW.value)
+}
+
+function hiddenCount(province: string, city: any): number {
+  const all = stationsOf(city)
+  if (showAllStations.value.has(cityKey(province, city.city))) return 0
+  return Math.max(0, all.length - PREVIEW.value)
+}
+
+function expandStations(province: string, city: any) {
+  const next = new Set(showAllStations.value)
+  next.add(cityKey(province, city.city))
+  showAllStations.value = next
 }
 
 function money(v: number): string {
@@ -167,13 +236,37 @@ watch(
 
       <div v-if="p.open" class="city-list">
         <div v-for="c in p.cities" :key="c.city" class="city">
-          <div class="city-top">
+          <button class="city-top" @click="toggleCity(p.province, c.city)">
             <span class="city-name">{{ c.city }}</span>
             <span class="city-num">
               {{ span(cityStats(c).price, money) }} · {{ span(cityStats(c).minutes, duration) }}
             </span>
-          </div>
+            <span class="city-chev" :class="{ open: openCity.has(cityKey(p.province, c.city)) }"></span>
+          </button>
           <div class="city-wx">{{ weatherLine(c) }}</div>
+
+          <div v-if="openCity.has(cityKey(p.province, c.city))" class="stations">
+            <div v-for="s in visibleStations(p.province, c)" :key="s.code || s.station" class="st">
+              <span class="st-name">{{ s.station }}</span>
+              <span class="st-county" v-if="s.county && s.county !== c.city">{{ s.county }}</span>
+              <span class="st-meta">{{ duration(s.minutes) }}</span>
+              <span class="st-price">{{ s.price ? money(s.price) : '—' }}</span>
+              <span class="st-trips">{{ s.train_count ? s.train_count + ' 趟' : '' }}</span>
+            </div>
+            <div
+              v-if="hiddenCount(p.province, c)"
+              class="st-more"
+              @click="expandStations(p.province, c)"
+            >
+              还有 {{ hiddenCount(p.province, c) }} 个站 ›
+            </div>
+            <div
+              v-else-if="stationsOf(c).length && stationsOf(c)[0].first_dep"
+              class="st-tip"
+            >
+              首末班 {{ stationsOf(c)[0].first_dep }}–{{ stationsOf(c)[0].last_dep }}
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -243,6 +336,14 @@ watch(
   display: flex;
   align-items: baseline;
   gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
 }
 .city-name {
   font-size: 14px;
@@ -255,9 +356,81 @@ watch(
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.city-chev {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-right: 1.3px solid var(--line-strong);
+  border-bottom: 1.3px solid var(--line-strong);
+  transform: rotate(45deg) translateY(-1px);
+  transition: transform 0.15s ease;
+  margin-left: 2px;
+}
+.city-chev.open {
+  transform: rotate(-135deg) translateY(-1px);
+}
 .city-wx {
   margin-top: 3px;
   font-size: 11.5px;
+  color: var(--muted);
+}
+/* ── 站点层 ── */
+.stations {
+  margin: 8px 0 2px;
+  padding: 4px 10px 6px;
+  border-left: 2px solid var(--line);
+  background: rgba(0, 0, 0, 0.015);
+  border-radius: 0 8px 8px 0;
+}
+.st {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 5px 0;
+  font-size: 12.5px;
+}
+.st-name {
+  color: var(--ink);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-county {
+  font-size: 10.5px;
+  color: var(--muted);
+  flex: none;
+}
+.st-meta {
+  margin-left: auto;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.st-price {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  min-width: 38px;
+  text-align: right;
+}
+.st-trips {
+  color: var(--muted);
+  font-size: 11px;
+  flex: none;
+  min-width: 34px;
+  text-align: right;
+}
+.st-more {
+  padding: 6px 0 2px;
+  font-size: 12px;
+  color: var(--teal);
+  cursor: pointer;
+}
+.st-tip {
+  padding: 5px 0 1px;
+  font-size: 11px;
   color: var(--muted);
 }
 .wx-credit {

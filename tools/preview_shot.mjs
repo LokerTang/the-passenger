@@ -24,6 +24,7 @@ const OUT = resolve(arg('out', '.tmp_shot/shot.png'))
 const W = Number(arg('width', '390'))
 const H = Number(arg('height', '844'))
 const CLICK = arg('click', '')
+const EVAL = arg('eval', '')
 const WAIT = Number(arg('wait', '2500'))
 const AFTER = Number(arg('after', '1500'))
 const PORT = Number(arg('port', '9333'))
@@ -54,7 +55,9 @@ async function ensureBrowser() {
       '--no-first-run',
       `--window-size=${W},${H}`,
       `--remote-debugging-port=${PORT}`,
-      '--user-data-dir=' + resolve('.tmp_shot/profile'),
+      // 每次用全新 profile：复用会命中 index.html / 旧 JS 的缓存，
+      // 改完代码截图却还是旧界面，白排查半天
+      '--user-data-dir=' + resolve('.tmp_shot/profile-' + Date.now()),
       'about:blank',
     ],
     { stdio: 'ignore' },
@@ -137,6 +140,13 @@ async function main() {
     await sleep(AFTER)
   }
 
+  if (EVAL) {
+    const r = await send(ws, 'Runtime.evaluate', { expression: EVAL, returnByValue: true, awaitPromise: true })
+    if (r.exceptionDetails) console.log('eval 异常:', r.exceptionDetails.exception?.description?.slice(0, 200))
+    else console.log('eval:', JSON.stringify(r.result.value).slice(0, 200))
+    await sleep(900)
+  }
+
   const diag = await send(ws, 'Runtime.evaluate', {
     returnByValue: true,
     awaitPromise: true,
@@ -170,6 +180,13 @@ async function main() {
         out.wxCache = Object.keys(c).length;
       } catch { out.wxCache = 'err'; }
       out.cityLine = (document.querySelector('.city')?.textContent || '').slice(0, 120);
+      try {
+        const idx = await fetch('static-data/index.json').then(r => r.json());
+        out.idxSchema = idx.schema;
+        out.domProv = [...document.querySelectorAll('.prov-head .pname')].slice(0,6).map(e => e.textContent);
+        out.itemProv = document.querySelector('.item')?.getAttribute('data-prov') || '';
+        out.idxFirst = JSON.stringify(idx.cities[0]).slice(0, 160);
+      } catch (e) { out.idxFirst = 'ERR ' + (e && e.message); }
       return out;
     })()`,
   })
@@ -191,6 +208,8 @@ async function main() {
   }
   console.log('Open-Meteo 可达性:', v.meteo, '| 天气缓存条数:', v.wxCache)
   console.log('首个城市行:', v.cityLine)
+  console.log('清单 schema:', v.idxSchema)
+  console.log('选择器省行:', v.domProv, '| item data-prov:', v.itemProv)
   console.log('正文片段:', (v.text || '').replace(/\n/g, ' | ').slice(0, 260))
   console.log('截图', OUT)
   ws.close()

@@ -1,17 +1,29 @@
 <script setup lang="ts">
 /**
- * 移动端城市选择器：手动输入 + 已覆盖城市列表。
+ * 移动端城市选择器：手动输入 + 「省 → 市」列表。
  *
  * 只列**装在这份数据里**的城市。选到没覆盖的城市（东莞、拉萨）不再甩一句
- * 「换个别的地方」，而是明确说明未覆盖，并给出最近可用的替代 —— 用户输入
- * 一个城市被直接拒绝，是最伤的一步。
+ * 「换个别的地方」，而是明确说明未覆盖并给出可替代的出发地 —— 用户输入一个
+ * 城市被直接拒绝，是最伤的一步。
+ *
+ * 搜索支持三种打法：中文（深圳）、全拼（shenzhen）、首字母（sz）。
+ * 首字母由导出脚本预先生成：拼音是连写的，前端拿不到音节边界。
  */
 import { computed, nextTick, ref, watch } from 'vue'
+
+interface CityOpt {
+  city: string
+  province: string
+  pinyin: string
+  py_initials: string
+  points: number
+  hours: number[]
+}
 
 const props = defineProps<{
   open: boolean
   current: string
-  cities: { city: string; points: number; hours: number[] }[]
+  cities: CityOpt[]
 }>()
 
 const emit = defineEmits<{
@@ -21,18 +33,23 @@ const emit = defineEmits<{
 
 const q = ref('')
 const inputEl = ref<HTMLInputElement | null>(null)
+const expandedProv = ref<Set<string>>(new Set())
 
-watch(
-  () => props.open,
-  async (v) => {
-    if (!v) return
-    q.value = ''
-    await nextTick()
-    inputEl.value?.focus()
-  },
-)
+const SPECIAL: Record<string, string> = {
+  内蒙古自治区: '内蒙古',
+  广西壮族自治区: '广西',
+  宁夏回族自治区: '宁夏',
+  新疆维吾尔自治区: '新疆',
+  西藏自治区: '西藏',
+  香港特别行政区: '香港',
+  澳门特别行政区: '澳门',
+}
+function shortProv(p: string | undefined | null): string {
+  if (!p) return '其他'
+  if (SPECIAL[p]) return SPECIAL[p]
+  return p.replace(/(省|市|特别行政区|自治区)$/, '')
+}
 
-/** 去掉行政区划后缀再比，让「深圳市」「深圳地区」都能命中 */
 function norm(s: string): string {
   return s
     .trim()
@@ -40,23 +57,76 @@ function norm(s: string): string {
     .replace(/(特别行政区|自治区|自治州|自治县|地区|新区|盟|市|县|区)$/u, '')
 }
 
-const filtered = computed(() => {
-  const key = norm(q.value)
-  if (!key) return props.cities
-  return props.cities.filter((c) => norm(c.city).includes(key))
+/** 打开时清空搜索，并展开当前城市所在省 */
+watch(
+  () => props.open,
+  async (v) => {
+    if (!v) return
+    q.value = ''
+    const cur = props.cities.find((c) => c.city === props.current)
+    expandedProv.value = cur?.province ? new Set([cur.province]) : new Set()
+    await nextTick()
+    inputEl.value?.focus()
+  },
+)
+
+interface ProvGroup {
+  province: string
+  cities: CityOpt[]
+}
+
+const groups = computed<ProvGroup[]>(() => {
+  const m = new Map<string, CityOpt[]>()
+  for (const c of props.cities) {
+    const key = c.province || ''
+    if (!m.has(key)) m.set(key, [])
+    m.get(key)!.push(c)
+  }
+  return [...m.entries()]
+    .map(([province, cities]) => ({ province, cities }))
+    .sort((a, b) => shortProv(a.province).localeCompare(shortProv(b.province), 'zh'))
 })
 
-/** 城市名里第一个字相同就当作「就近参考」，只是提示，不做地理计算 */
-const nearby = computed(() => {
-  const key = norm(q.value)
-  if (!key || filtered.value.length) return []
-  const head = key.slice(0, 1)
-  return props.cities.filter((c) => norm(c.city).startsWith(head)).slice(0, 4)
+const key = computed(() => q.value.trim())
+const searching = computed(() => key.value.length > 0)
+
+function hit(c: CityOpt): boolean {
+  const k = key.value
+  if (!k) return true
+  const lower = k.toLowerCase()
+  const han = norm(k)
+  if (han && norm(c.city).includes(han)) return true
+  // 拼音只做前缀匹配：输入「an」不该把「长安」也翻出来
+  if (/^[a-z]+$/.test(lower)) {
+    return c.pinyin.startsWith(lower) || c.py_initials.startsWith(lower)
+  }
+  return false
+}
+
+const results = computed(() => (searching.value ? props.cities.filter(hit) : []))
+
+/** 没覆盖时给点参考：同省有城市就给同省，再看同首字 */
+const nearby = computed<CityOpt[]>(() => {
+  if (!searching.value || results.value.length) return []
+  const k = norm(key.value)
+  if (!k) return []
+  const head = k.slice(0, 1)
+  const sameHead = props.cities.filter((c) => norm(c.city).startsWith(head))
+  return sameHead.slice(0, 4)
 })
+
+function toggleProv(p: string): void {
+  const next = new Set(expandedProv.value)
+  if (next.has(p)) next.delete(p)
+  else next.add(p)
+  expandedProv.value = next
+}
 
 function submit(): void {
-  const first = filtered.value[0]
-  if (first) emit('pick', first.city)
+  if (results.value.length) emit('pick', results.value[0].city)
+  else if (groups.value.length === 1 && groups.value[0].cities.length === 1) {
+    emit('pick', groups.value[0].cities[0].city)
+  }
 }
 </script>
 
@@ -72,7 +142,7 @@ function submit(): void {
             v-model="q"
             class="input"
             type="search"
-            placeholder="输入城市名，如 深圳"
+            placeholder="城市名 / 拼音 / 首字母，如 深圳 sz"
             enterkeyhint="go"
             @keyup.enter="submit"
           />
@@ -80,33 +150,58 @@ function submit(): void {
         </div>
 
         <div class="list">
-          <template v-if="filtered.length">
-            <button
-              v-for="c in filtered"
-              :key="c.city"
-              class="item"
-              :class="{ on: c.city === current }"
-              @click="emit('pick', c.city)"
-            >
-              <span class="nm">{{ c.city }}</span>
-              <span class="meta">{{ c.hours.length }} 档 · {{ c.points }} 站</span>
-            </button>
+          <!-- 搜索态：平铺结果，不再按省分组 -->
+          <template v-if="searching">
+            <template v-if="results.length">
+              <button
+                v-for="c in results"
+                :key="c.city"
+                class="item"
+                :class="{ on: c.city === current }"
+                @click="emit('pick', c.city)"
+              >
+                <span class="nm">{{ c.city }}</span>
+                <span class="meta">{{ shortProv(c.province) }} · {{ c.points }} 站</span>
+              </button>
+            </template>
+
+            <div v-else class="empty">
+              <p class="empty-title">暂时还没有「{{ key }}」的数据</p>
+              <p class="empty-sub">离线数据覆盖 {{ cities.length }} 座城市，还没轮到它。</p>
+              <template v-if="nearby.length">
+                <p class="empty-sub">可以先从这些出发：</p>
+                <div class="near">
+                  <button v-for="c in nearby" :key="c.city" class="item small" @click="emit('pick', c.city)">
+                    {{ c.city }}
+                  </button>
+                </div>
+              </template>
+            </div>
           </template>
 
-          <div v-else class="empty">
-            <p class="empty-title">暂时还没有「{{ q.trim() }}」的数据</p>
-            <p class="empty-sub">
-              现在的离线数据覆盖 {{ cities.length }} 座城市，还没轮到它。
-            </p>
-            <template v-if="nearby.length">
-              <p class="empty-sub">可以先从这些出发：</p>
-              <div class="near">
-                <button v-for="c in nearby" :key="c.city" class="item small" @click="emit('pick', c.city)">
-                  {{ c.city }}
+          <!-- 浏览态：省 → 市 两级 -->
+          <template v-else>
+            <div v-for="g in groups" :key="g.province || '其他'" class="prov">
+              <button class="prov-head" @click="toggleProv(g.province)">
+                <span class="pname">{{ shortProv(g.province) }}</span>
+                <span class="pmeta">{{ g.cities.length }} 城</span>
+                <span class="chev" :class="{ open: expandedProv.has(g.province) }"></span>
+              </button>
+              <div v-if="expandedProv.has(g.province)" class="grid">
+                <button
+                  v-for="c in g.cities"
+                  :key="c.city"
+                  class="item"
+                  :data-prov="g.province || '(空)'"
+                  :class="{ on: c.city === current }"
+                  @click="emit('pick', c.city)"
+                >
+                  <span class="nm">{{ c.city }}</span>
+                  <span class="meta">{{ c.hours.length }} 档 · {{ c.points }} 站</span>
                 </button>
               </div>
-            </template>
-          </div>
+            </div>
+          </template>
         </div>
 
         <p class="foot">数据来自 12306 公开查询，仅供出行参考</p>
@@ -175,13 +270,16 @@ function submit(): void {
 }
 .list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding-bottom: 8px;
+}
+.grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
   gap: 8px;
-  align-content: start;
-  padding-bottom: 8px;
+  padding: 4px 0 10px;
 }
 .item {
   display: flex;
@@ -209,9 +307,50 @@ function submit(): void {
 .meta {
   font-size: 11px;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prov {
+  border-bottom: 1px solid var(--line);
+}
+.prov:last-child {
+  border-bottom: 0;
+}
+.prov-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 13px 4px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.pname {
+  font-family: var(--serif);
+  font-size: 15px;
+  color: var(--ink);
+}
+.pmeta {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.chev {
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform 0.18s;
+  margin-right: 3px;
+}
+.chev.open {
+  transform: rotate(-135deg);
 }
 .empty {
-  grid-column: 1 / -1;
   padding: 26px 4px;
 }
 .empty-title {

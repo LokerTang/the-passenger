@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import csv
 import json
 import sys
 import time
@@ -48,7 +49,42 @@ COUNTY_KEYS = ("county", "minutes", "price", "station_count")
 # 数据结构版本：mobile-data 包与 APK 内置数据共用同一口径。
 # 改动 JSON 结构（增删字段、改层级）时必须 +1，客户端的 SUPPORTED_SCHEMA 同步改，
 # 否则旧 APK 会拉到解析不了的数据。
-SCHEMA = 2
+#
+# v3：城市条目新增 province / pinyin，供移动端做「省→市」分组与拼音搜索。
+#     缺这两个字段时旧客户端只是不做分组，但新客户端分组会退化成「其他」，
+#     所以升版本、重发数据包，两边口径保持一致。
+SCHEMA = 3
+
+
+def _load_provinces() -> dict[str, str]:
+    """city_norm → 省全称。stations.csv 里每个站都带 province，够用了。"""
+    path = BACKEND / "data" / "stations.csv"
+    out: dict[str, str] = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for row in csv.DictReader(fh):
+                key = row.get("city_norm") or row.get("city")
+                prov = row.get("province")
+                if key and prov:
+                    out.setdefault(key, prov)
+    except Exception as exc:  # noqa: BLE001
+        print(f"读取省份失败（{exc}），province 将留空")
+    return out
+
+
+def _pinyin(city: str) -> tuple[str, str]:
+    """城市全拼与首字母：搜索支持「shenzhen」「sz」两种打法。
+
+    首字母必须在这里算：拼音是连写的（shijiazhuang），前端拿不到音节边界。
+    缺库时两者都留空，前端退回纯中文匹配。
+    """
+    try:
+        from pypinyin import lazy_pinyin
+
+        parts = lazy_pinyin(city)
+        return "".join(parts), "".join(p[0] for p in parts if p)
+    except Exception:  # noqa: BLE001
+        return "", ""
 
 
 def _slim(res: dict) -> dict:
@@ -106,6 +142,7 @@ async def run(
         return None
 
     out.mkdir(parents=True, exist_ok=True)
+    provinces = _load_provinces()
     index_cities = []
     total_points = 0
     # 打包用的整包缓存：避免为了生成 bundle 再读一遍 29 个文件
@@ -113,6 +150,7 @@ async def run(
 
     for city in cities:
         per_city: dict[str, dict] = {}
+        py_full, py_init = _pinyin(city)
         lines = 0
         center = None
         for h in hours:
@@ -142,6 +180,9 @@ async def run(
         index_cities.append(
             {
                 "city": city,
+                "province": provinces.get(city, ""),
+                "pinyin": py_full,
+                "py_initials": py_init,
                 "hours": sorted(int(k) for k in per_city),
                 "points": n,
                 "center": center,

@@ -24,7 +24,7 @@ export const MANIFEST_URL =
   'https://gitee.com/loker2077/the-passenger/raw/main/mobile-data/manifest.json'
 
 /** 当前客户端认识的包结构版本；服务端 schema 不一致就拒收 */
-export const SUPPORTED_SCHEMA = 2
+export const SUPPORTED_SCHEMA = 3
 
 const CHECK_INTERVAL_MS = 7 * 24 * 3600 * 1000
 const CHECKED_AT_KEY = 'tp.dataCheckedAt'
@@ -174,26 +174,38 @@ async function readLocalState(): Promise<LocalState | null> {
   }
 }
 
-/** 当前生效的数据信息：装过更新就用更新的，否则读内置 index.json */
+/**
+ * 当前生效的数据信息：谁版本新用谁。
+ *
+ * 不能简单地「装过更新就用更新」：应用升级后内置数据往往比用户上次下载的包新，
+ * 再按旧包走会让界面读到旧结构（少字段、少城市）。
+ */
 export async function currentDataInfo(): Promise<LocalDataInfo | null> {
-  const state = await readLocalState()
-  if (state && state.source === 'remote') return state
-
+  let builtin: LocalDataInfo | null = null
   try {
     const r = await fetch('static-data/index.json', { cache: 'force-cache' })
-    if (!r.ok) return null
-    const idx = await r.json()
-    const cities = idx.cities || []
-    return {
-      data_version: normalizeVersion(idx.data_version) || normalizeVersion(idx.generated_at),
-      generated_at: idx.generated_at || '',
-      city_count: cities.length,
-      points: cities.reduce((n: number, c: any) => n + (c.points || 0), 0),
-      source: 'builtin',
+    if (r.ok) {
+      const idx = await r.json()
+      const cities = idx.cities || []
+      builtin = {
+        data_version: normalizeVersion(idx.data_version) || normalizeVersion(idx.generated_at),
+        generated_at: idx.generated_at || '',
+        city_count: cities.length,
+        points: cities.reduce((n: number, c: any) => n + (c.points || 0), 0),
+        source: 'builtin',
+      }
     }
   } catch {
-    return null
+    builtin = null
   }
+
+  const state = await readLocalState()
+  if (state && state.source === 'remote') {
+    const newerThanBuiltin =
+      !builtin || normalizeVersion(state.data_version) > normalizeVersion(builtin.data_version)
+    if (newerThanBuiltin) return state
+  }
+  return builtin
 }
 
 function lastCheckedAt(): number {

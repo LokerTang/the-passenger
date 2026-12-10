@@ -32,6 +32,39 @@ def _app_title() -> str:
         return APP_TITLE
 
 
+def _window_geometry(desired_w: int, desired_h: int) -> tuple[int | None, int | None, int, int]:
+    """按主屏工作区居中，并把尺寸夹进可见范围。
+
+    pywebview 在不给 x/y 时交给系统决定位置，Windows 上会落在偏右下，
+    1360×880 在 1366×768 这类笔记本屏上会有一截直接跑到屏幕外、连标题栏都够不着。
+    这里显式算一次：取工作区（不含任务栏）→ 留边距 → 居中。
+    """
+    if sys.platform != "win32":
+        return None, None, desired_w, desired_h
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        rect = wintypes.RECT()
+        SPI_GETWORKAREA = 0x0030
+        if not ctypes.windll.user32.SystemParametersInfoW(
+            SPI_GETWORKAREA, 0, ctypes.byref(rect), 0
+        ):
+            return None, None, desired_w, desired_h
+
+        left, top = rect.left, rect.top
+        avail_w, avail_h = rect.right - rect.left, rect.bottom - rect.top
+        margin = 64
+        # 小屏上先保「完整可见」，再谈尺寸好看
+        w = max(880, min(desired_w, avail_w - margin))
+        h = max(600, min(desired_h, avail_h - margin))
+        x = left + max(0, (avail_w - w) // 2)
+        y = top + max(0, (avail_h - h) // 2)
+        return x, y, w, h
+    except Exception:  # noqa: BLE001
+        return None, None, desired_w, desired_h
+
+
 def _bootstrap() -> None:
     backend = Path(__file__).resolve().parents[1] / "backend"
     if str(backend) not in sys.path:
@@ -109,12 +142,16 @@ def main() -> int:
     try:
         import webview
 
+        win_x, win_y, win_w, win_h = _window_geometry(1360, 880)
+        log.info("窗口位置 (%s, %s) 尺寸 %s×%s", win_x, win_y, win_w, win_h)
         webview.create_window(
             _app_title(),
             url,
-            width=1360,
-            height=880,
-            min_size=(1080, 700),
+            width=win_w,
+            height=win_h,
+            x=win_x,
+            y=win_y,
+            min_size=(880, 600),
             background_color="#f7f3ec",
             text_select=True,
         )

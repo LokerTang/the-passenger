@@ -125,6 +125,9 @@ const lastQuery = ref<{ origin: string; hours: number } | null>(null)
 const mobileCities = computed(() =>
   (staticIndex.value?.cities || []).map((c) => ({
     city: c.city,
+    province: c.province || '',
+    pinyin: c.pinyin || '',
+    py_initials: c.py_initials || '',
     points: c.points,
     hours: c.hours,
   })),

@@ -66,9 +66,11 @@ function resetDrag(): void {
 
 function onDown(e: PointerEvent): void {
   if (!props.open || e.button !== 0) return
-  // 点到按钮/输入框时不接管，避免影响点击与输入
+  // 只排除「真正的输入控件」：列表里的省行/市行也是 button，
+  // 如果一并排除，用户在列表上往下拉就再也返回不了。
+  // 拖拽超过阈值时浏览器不会补发 click，所以从按钮起手是安全的。
   const target = e.target as HTMLElement | null
-  if (target && target.closest('button, a, input, textarea, select, [data-noswipe]')) return
+  if (target && target.closest('input, textarea, select, a[href], [data-noswipe]')) return
   const sc = scroller()
   track = {
     id: e.pointerId,
