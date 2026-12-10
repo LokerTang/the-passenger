@@ -12,6 +12,7 @@
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import type { WeatherPoint } from './weather'
+import WeatherMark from './WeatherMark.vue'
 
 const props = defineProps<{
   groups: any[]
@@ -165,14 +166,53 @@ function cityWeather(city: any): WeatherPoint | null {
   return null
 }
 
-function weatherLine(city: any): string {
-  if (props.weatherState === 'offline') return '离线时无天气'
+type WxView = {
+  state: 'ok' | 'loading' | 'offline' | 'none'
+  kind: WeatherPoint['kind']
+  main: string
+  extra: string
+  text: string
+}
+
+const EMPTY_WX: WxView = { state: 'none', kind: 'cloud', main: '', extra: '', text: '' }
+
+function buildWx(city: any): WxView {
+  if (props.weatherState === 'offline') {
+    return { ...EMPTY_WX, state: 'offline', text: '离线时不显示天气' }
+  }
   const w = cityWeather(city)
-  if (!w) return props.weatherState === 'loading' ? '天气加载中…' : ''
-  const parts = [`${w.icon}${w.text} ${w.temp === null ? '—' : w.temp + '°'}`]
-  if (w.feels !== null && w.feels !== undefined) parts.push(`体感${w.feels}°`)
-  if (w.humidity !== null && w.humidity !== undefined) parts.push(`湿度${Math.round(w.humidity)}%`)
-  return parts.join(' · ')
+  if (!w) {
+    return props.weatherState === 'loading'
+      ? { ...EMPTY_WX, state: 'loading', text: '天气加载中…' }
+      : EMPTY_WX
+  }
+  // 一行里只放温度和体感：湿度对"要不要出门"影响很小，
+  // 三个数字并排会把这一行读成噪声（8 行列表就是 24 个数字）
+  const extra: string[] = []
+  if (w.feels !== null && w.feels !== undefined) extra.push(`体感 ${w.feels}°`)
+  return {
+    state: 'ok',
+    kind: w.kind,
+    main: `${w.text} ${w.temp === null ? '—' : w.temp + '°'}`,
+    extra: extra.slice(0, 2).join(' · '),
+    text: '',
+  }
+}
+
+/**
+ * 一次算好所有城市的天气展示，避免模板里每行调四遍。
+ * 天气本身是懒加载的，props.weather 变了它会自动重算。
+ */
+const wxMap = computed<Map<string, WxView>>(() => {
+  const out = new Map<string, WxView>()
+  for (const g of props.groups) {
+    for (const c of g.cities || []) out.set(`${g.province || '其他'}|${c.city}`, buildWx(c))
+  }
+  return out
+})
+
+function wxOf(province: string | undefined, city: string): WxView {
+  return wxMap.value.get(`${province || '其他'}|${city}`) || EMPTY_WX
 }
 
 const provinceRows = computed(() =>
@@ -239,11 +279,22 @@ watch(
           <button class="city-top" @click="toggleCity(p.province, c.city)">
             <span class="city-name">{{ c.city }}</span>
             <span class="city-num">
-              {{ span(cityStats(c).price, money) }} · {{ span(cityStats(c).minutes, duration) }}
+              <!-- 票价用强调色、时长用灰：全表统一成"红=钱、灰=时间"，扫起来不用再分辨 -->
+              <span class="num-price">{{ span(cityStats(c).price, money) }}</span>
+              <span class="num-dur">{{ span(cityStats(c).minutes, duration) }}</span>
             </span>
             <span class="city-chev" :class="{ open: openCity.has(cityKey(p.province, c.city)) }"></span>
           </button>
-          <div class="city-wx">{{ weatherLine(c) }}</div>
+          <div class="city-wx">
+            <template v-if="wxOf(p.province, c.city).state === 'ok'">
+              <WeatherMark :kind="wxOf(p.province, c.city).kind" />
+              <span class="wx-main">{{ wxOf(p.province, c.city).main }}</span>
+              <span class="wx-extra" v-if="wxOf(p.province, c.city).extra">
+                {{ wxOf(p.province, c.city).extra }}
+              </span>
+            </template>
+            <span v-else class="wx-muted">{{ wxOf(p.province, c.city).text }}</span>
+          </div>
 
           <div v-if="openCity.has(cityKey(p.province, c.city))" class="stations">
             <div v-for="s in visibleStations(p.province, c)" :key="s.code || s.station" class="st">
@@ -303,12 +354,15 @@ watch(
 }
 .prov-name {
   font-family: var(--serif);
-  font-size: 15px;
+  font-size: 15.5px;
+  letter-spacing: 0.04em;
 }
 .prov-meta {
   margin-left: auto;
   font-size: 11px;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
 }
 /* 用旋转的边框画箭头，省一个图标资源 */
 .chev {
@@ -326,8 +380,8 @@ watch(
   padding: 0 16px 6px;
 }
 .city {
-  padding: 9px 0 10px;
-  border-top: 1px dashed var(--line);
+  padding: 11px 0 12px;
+  border-top: 1px solid var(--line);
 }
 .city:first-child {
   border-top: 0;
@@ -346,15 +400,31 @@ watch(
   font: inherit;
 }
 .city-name {
-  font-size: 14px;
+  font-size: 15px;
+  font-weight: 500;
   color: var(--ink);
+  letter-spacing: 0.01em;
 }
 .city-num {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   margin-left: auto;
-  font-size: 12px;
-  color: var(--ink-2);
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  letter-spacing: 0.01em;
+}
+.num-price {
+  color: var(--accent);
+}
+.num-dur {
+  color: var(--muted);
+}
+.num-dur::before {
+  content: '·';
+  margin-right: 6px;
+  color: var(--line-strong);
 }
 .city-chev {
   width: 5px;
@@ -370,17 +440,36 @@ watch(
   transform: rotate(-135deg) translateY(-1px);
 }
 .city-wx {
-  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
   font-size: 11.5px;
   color: var(--muted);
 }
+.wx-main {
+  color: var(--ink-2);
+}
+.wx-extra {
+  color: var(--muted);
+  opacity: 0.9;
+}
+.wx-extra::before {
+  content: '·';
+  margin-right: 4px;
+  opacity: 0.55;
+}
+.wx-muted {
+  color: var(--muted);
+  opacity: 0.8;
+}
 /* ── 站点层 ── */
 .stations {
-  margin: 8px 0 2px;
-  padding: 4px 10px 6px;
-  border-left: 2px solid var(--line);
-  background: rgba(0, 0, 0, 0.015);
-  border-radius: 0 8px 8px 0;
+  margin: 9px 0 2px;
+  padding: 4px 12px 6px;
+  border-left: 1px solid var(--line-strong);
+  background: rgba(21, 28, 25, 0.022);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 .st {
   display: flex;
@@ -423,10 +512,11 @@ watch(
   text-align: right;
 }
 .st-more {
-  padding: 6px 0 2px;
-  font-size: 12px;
-  color: var(--teal);
+  padding: 7px 0 2px;
+  font-size: 11.5px;
+  color: var(--ink-2);
   cursor: pointer;
+  letter-spacing: 0.02em;
 }
 .st-tip {
   padding: 5px 0 1px;
@@ -434,9 +524,10 @@ watch(
   color: var(--muted);
 }
 .wx-credit {
-  padding: 12px 16px 0;
+  padding: 14px 16px 0;
   font-size: 9px;
   color: var(--muted);
-  opacity: 0.7;
+  opacity: 0.55;
+  letter-spacing: 0.02em;
 }
 </style>

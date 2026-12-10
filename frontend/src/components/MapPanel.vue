@@ -36,9 +36,10 @@ const hasData = ref(false)
 // 两种状态：概览（锁定视野，只看可达省份的淡色轮廓） / 明细（可漫游，只看红点车站）
 const detailMode = ref(false)
 
-const COLORS = ['#2f7f6f', '#5f9a63', '#a3ac4c', '#d9a441', '#c4552d']
-// 概览用的淡色填充：低饱和、浅，避免大块浓色显得廉价
-const LIGHT = ['#e3ece5', '#e8eedb', '#eef0d6', '#f3e8d4', '#f4e0d3']
+// 车程分档只用同一个色相（青灰绿）的深浅，不用"绿-黄-橙-红"彩虹渐变：
+// 彩虹式分档看起来像默认的仪表盘配色，而且会让"红=慢"和"红点=车站"两个语义打架。
+// 近的浅、远的深，唯一的高饱和色留给车站圆点。
+const LIGHT = ['#dde6df', '#d7e2da', '#d1ded5', '#cbdad0', '#c5d6cb']
 
 // 省份名归一化：数据里是「河北省/内蒙古自治区」全称，china.json 里是「河北/内蒙古」简称
 const SPECIAL_PROV: Record<string, string> = {
@@ -171,8 +172,8 @@ function render(animate = false) {
         return a
           ? {
               name,
-              itemStyle: { areaColor: lightFor(a.minMinutes), borderColor: '#cbbfa6', borderWidth: 0.8 },
-              label: { show: true, formatter: name, color: '#6b6154', fontSize: 10 },
+              itemStyle: { areaColor: lightFor(a.minMinutes), borderColor: '#b3c4b8', borderWidth: 0.8 },
+              label: { show: true, formatter: name, color: '#3f4d45', fontSize: 10 },
             }
           : {
               name,
@@ -182,11 +183,11 @@ function render(animate = false) {
       })
     : provAgg.value.map((a) => ({
         name: a.prov,
-        itemStyle: { areaColor: lightFor(a.minMinutes), borderColor: '#d3c7ae', borderWidth: 0.9 },
+        itemStyle: { areaColor: lightFor(a.minMinutes), borderColor: '#b3c4b8', borderWidth: 0.9 },
         label: {
           show: true,
           formatter: a.prov,
-          color: '#5c5449',
+          color: '#3f4d45',
           fontSize: 11,
           fontWeight: 'normal',
         },
@@ -220,8 +221,8 @@ function render(animate = false) {
           ...(props.readonly ? {} : { rippleEffect: { scale: 2, brushType: 'stroke', period: 5 } }),
           symbolSize: props.readonly ? 8 : 7,
           itemStyle: {
-            color: '#b4552d',
-            borderColor: '#fff',
+            color: '#151c19',
+            borderColor: '#fbfaf5',
             borderWidth: 2,
           },
           zlevel: 3,
@@ -242,9 +243,11 @@ function render(animate = false) {
         aspectScale: 0.9,
         boundingCoords: detail ? reachBBox.value : currentBBox.value,
         regions,
-        itemStyle: { areaColor: '#ece3d1', borderColor: '#c9b99b', borderWidth: 0.8 },
+        // 陆地比图版底色亮一档，省界用比陆地深一档的细线：地图靠这两级色差立住，
+        // 不再用阴影或渐变
+        itemStyle: { areaColor: '#f8f6ef', borderColor: '#ddd9cd', borderWidth: 0.8 },
         emphasis: {
-          itemStyle: { areaColor: '#ece3d1' },
+          itemStyle: { areaColor: '#f2efe5' },
           label: { show: false },
         },
         select: { disabled: true },
@@ -294,7 +297,7 @@ function render(animate = false) {
                 coordinateSystem: 'geo',
                 data: scatter,
                 itemStyle: {
-                  color: '#c4552d',
+                  color: '#a13b23',
                   borderColor: 'rgba(255,255,255,0.85)',
                   borderWidth: 0.6,
                   // 阴影在几百个点上逐个合成非常慢，只读模式直接去掉
@@ -304,7 +307,7 @@ function render(animate = false) {
                 },
                 emphasis: {
                   scale: props.readonly ? 1 : 1.7,
-                  itemStyle: { color: '#9e3f1c', borderColor: '#221f1b', borderWidth: 1.2 },
+                  itemStyle: { color: '#7d2c19', borderColor: '#151c19', borderWidth: 1.2 },
                 },
                 zlevel: 2,
               },
@@ -465,15 +468,15 @@ defineExpose({ resetView, exportImage, toggleDetail })
     <div ref="el" class="map-canvas"></div>
 
     <div v-if="ready && !hasData && !readonly" class="map-empty">
-      <div class="hint">选定出发城市与时长，看看能走多远</div>
-      <div>结果会同时出现在这张地图上</div>
+      <div class="hint">选定城市与时长后，可达范围会画在这张图上</div>
     </div>
 
-    <div v-if="!readonly" class="map-legend">
+    <!-- 没有结果时不摆图例：一个写着"0 个省可抵达"的图例只会让人以为查失败了 -->
+    <div v-if="!readonly && hasData" class="map-legend">
       <div v-if="!detailMode">可抵达省份</div>
       <div v-else>可直达车站（红点）</div>
       <div class="legend-row">
-        <span class="swatch" :style="{ background: detailMode ? '#c4552d' : LIGHT[1] }"></span>
+        <span class="swatch" :style="{ background: detailMode ? '#a13b23' : LIGHT[1] }"></span>
         <span v-if="!detailMode">{{ provAgg.length }} 个省可抵达</span>
         <span v-else>{{ points.length }} 个车站</span>
       </div>

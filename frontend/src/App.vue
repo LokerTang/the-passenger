@@ -113,7 +113,8 @@ const dataSummary = computed(() => {
   // 而不是把「离线数据」当成版本摘要又显示一遍（重复两次）
   if (!c) return ''
   const when = (c.generated_at || '').slice(0, 10)
-  return `${when} · ${c.city_count} 城 ${c.points} 站`
+  // 覆盖了多少城市是用户关心的；总点数（7374 站）是内部数据量，摆出来只会让人困惑
+  return `${when} · ${c.city_count} 城`
 })
 
 // ---- 移动端两页：查询页 / 结果页 ----
@@ -1031,12 +1032,10 @@ onBeforeUnmount(() => {
         <span class="tag">以车程丈量周末，而不是公里</span>
       </div>
       <div class="meta-pill">
-        <span class="dot"></span>
-        <span>车站 {{ dataset.stations }} · 城市 {{ dataset.cities }}</span>
-        <span style="color: var(--line-strong)">|</span>
-        <span>离线缓存 {{ dataset.od_cache_entries }} 条</span>
-        <span style="color: var(--line-strong)">|</span>
-        <button class="gear" title="设置（快捷键 /）" @click="openSettings">⚙</button>
+        <span v-if="dataset.stations">
+          <span class="num">{{ dataset.stations.toLocaleString() }}</span> 座车站已收录
+        </span>
+        <button class="gear" title="设置（快捷键 /）" @click="openSettings">设置</button>
       </div>
     </header>
 
@@ -1098,10 +1097,7 @@ onBeforeUnmount(() => {
             step="1"
             :style="{ background: sliderBg }"
           />
-          <div class="time-hint">
-            按「最短直达历时」判定，不是直线距离。{{ hours }} 小时以内 ≈
-            {{ Math.round(hours * 210 * 1.3) }} 公里半径参与筛选。
-          </div>
+          <div class="time-hint">只看 {{ hours }} 小时内能直达的车次</div>
         </div>
 
         <div>
@@ -1173,7 +1169,13 @@ onBeforeUnmount(() => {
           </span>
         </button>
 
-        <div v-if="result" class="stat-grid">
+        <!-- 静态数据里没有"实际出发站"统计，这一格为 0 时直接不显示，
+             免得用户看到"发车站 0"以为查询失败 -->
+        <div
+          v-if="result"
+          class="stat-grid"
+          :style="{ gridTemplateColumns: `repeat(${departureCount > 0 ? 3 : 2}, 1fr)` }"
+        >
           <div class="stat">
             <div class="v">{{ result.stats.station_count }}</div>
             <div class="k">可达车站</div>
@@ -1182,24 +1184,24 @@ onBeforeUnmount(() => {
             <div class="v">{{ result.stats.county_count }}</div>
             <div class="k">县 / 区</div>
           </div>
-          <div class="stat">
+          <div v-if="departureCount > 0" class="stat">
             <div class="v">{{ departureCount }}</div>
-            <div class="k">出发站</div>
+            <div class="k">发车站</div>
           </div>
         </div>
 
-        <div v-if="result" style="font-size: 11px; color: var(--muted); line-height: 1.8">
+        <div v-if="result" class="result-meta">
           <div v-if="result.query.departures?.length">
             实际出发站：{{ result.query.departures.map((d: any) => d.name).join('、') }}
           </div>
-          <div v-else>出发站：{{ result.query.origin_stations.join('、') }}</div>
-          <div>数据抓取于 {{ result.query.fetched_at.replace('T', ' ') }}</div>
+          <div v-else-if="result.query.origin_stations?.length">
+            出发站：{{ result.query.origin_stations.join('、') }}
+          </div>
+          <div v-if="result.query.fetched_at">抓取于 {{ result.query.fetched_at.replace('T', ' ') }}</div>
           <div v-if="result.query.reference_date">
             时刻表参考 {{ result.query.reference_date }}（跨日复用，车次可能微调）
           </div>
-          <div style="margin-top: 6px">
-            <a href="#" style="color: var(--teal)" @click.prevent="runSearch(true)">重新查询</a>
-          </div>
+          <button class="link-btn" @click="runSearch(true)">重新查询</button>
         </div>
 
         <!-- 在线更新：查到新版本才出现，不打扰 -->

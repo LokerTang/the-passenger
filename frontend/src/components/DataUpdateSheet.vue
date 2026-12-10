@@ -132,7 +132,7 @@ function busyText(): string {
   max-height: 86vh;
   overflow-y: auto;
   background: var(--paper, #fbf8f3);
-  border-radius: 18px 18px 0 0;
+  border-radius: 14px 14px 0 0;
   padding: 6px 18px calc(18px + env(safe-area-inset-bottom));
   box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.16);
 }
@@ -175,7 +175,7 @@ function busyText(): string {
 }
 .card {
   border: 1px solid var(--line, #e6e0d6);
-  border-radius: 12px;
+  border-radius: var(--radius, 10px);
   background: var(--paper-2, #f4efe6);
   padding: 10px 12px;
   margin-bottom: 10px;
@@ -208,7 +208,7 @@ function busyText(): string {
 .tag {
   display: inline-block;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: 4px;
   font-size: 11px;
   line-height: 1.6;
 }
@@ -217,8 +217,8 @@ function busyText(): string {
   color: var(--ink-2, #6f675d);
 }
 .tag-new {
-  background: var(--teal, #2f7d73);
-  color: #fff;
+  background: var(--ink, #151c19);
+  color: var(--bar-ink, #f4f1e8);
 }
 .notes {
   margin: 8px 0 0;
@@ -240,7 +240,7 @@ function busyText(): string {
 }
 .btn {
   width: 100%;
-  border-radius: 11px;
+  border-radius: var(--radius-sm, 6px);
   padding: 12px;
   font-size: 14px;
   cursor: pointer;
@@ -251,8 +251,8 @@ function busyText(): string {
   cursor: default;
 }
 .primary {
-  background: var(--teal, #2f7d73);
-  color: #fff;
+  background: var(--ink, #151c19);
+  color: var(--bar-ink, #f4f1e8);
 }
 .ghost {
   margin-top: 8px;

@@ -69,7 +69,7 @@ function toggleProvince(prov: string) {
           <template v-if="hideVisited && visibleCards.length !== flatCards.length">
             （已隐藏 {{ flatCards.length - visibleCards.length }} 处去过的）
           </template>
-          · 按 {{ sortLabel[sortBy] }}排列
+          · 按{{ sortLabel[sortBy] }}排列
         </span>
       </div>
       <div class="sort-tabs" v-if="hasResult">
@@ -136,7 +136,11 @@ function toggleProvince(prov: string) {
     <div v-for="g in groupedCards" :key="g.province" class="province-block">
       <button class="province-head" :class="{ open: expanded.has(g.province) }" @click="toggleProvince(g.province)">
         <span class="province-name">{{ g.province }}</span>
-        <span class="province-meta">{{ g.cards.length }} 处</span>
+        <!-- 收起状态也给一点实底：最快多久、最低多少钱，扫一眼就知道值不值得点开 -->
+        <span class="province-meta">
+          {{ g.cards.length }} 处 · 最快 {{ fmtMinutes(g.cards[0]?.minutes || 0) }}
+          <template v-if="g.cards[0]?.price"> · ¥{{ g.cards[0].price }} 起</template>
+        </span>
         <span class="chev" :class="{ open: expanded.has(g.province) }"></span>
       </button>
       <div v-if="expanded.has(g.province)" class="cards">

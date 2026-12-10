@@ -4,6 +4,8 @@
  * 纯展示，收藏/去过状态与动作由父级注入。
  */
 
+import WeatherMark from './WeatherMark.vue'
+
 defineProps<{
   card: any
   favorite: boolean
@@ -64,7 +66,7 @@ function fmtMinutes(m: number) {
         </template>
         <template v-else-if="weather && weatherState === 'ok'">
           <div class="wx-main">
-            <span class="wx-icon">{{ weather.icon }}</span>
+            <WeatherMark :kind="weather.kind" class="wx-icon" />
             <span class="wx-temp">{{ weather.temp === null ? '--' : weather.temp }}°</span>
             <span class="wx-text">{{ weather.text }}</span>
           </div>

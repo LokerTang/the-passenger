@@ -224,8 +224,8 @@ function submit(): void {
   flex-direction: column;
   width: 100%;
   max-height: 88vh;
-  padding: 6px 16px calc(12px + env(safe-area-inset-bottom));
-  border-radius: 18px 18px 0 0;
+  padding: 6px 18px calc(12px + env(safe-area-inset-bottom));
+  border-radius: 14px 14px 0 0;
   background: var(--paper);
 }
 .bar {
@@ -248,22 +248,22 @@ function submit(): void {
 .input {
   flex: 1;
   min-width: 0;
-  padding: 11px 13px;
-  border: 1px solid var(--line-strong);
-  border-radius: 11px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   background: var(--paper-2);
   color: var(--ink);
   font-size: 15px;
   outline: none;
 }
 .input:focus {
-  border-color: var(--teal);
+  border-color: var(--ink);
 }
 .cancel {
   flex: none;
   border: 0;
   background: transparent;
-  color: var(--teal);
+  color: var(--ink-2);
   font-size: 14px;
   padding: 10px 4px;
   cursor: pointer;
@@ -285,16 +285,17 @@ function submit(): void {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 11px 10px;
+  padding: 11px 11px;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-sm);
   background: var(--paper-2);
   text-align: left;
   cursor: pointer;
 }
+/* 选中用墨色描边：红色在这套界面里只表示"可达/车程"这类数据 */
 .item.on {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-color: var(--ink);
+  background: #f5f3ec;
 }
 .item.small {
   padding: 7px 12px;

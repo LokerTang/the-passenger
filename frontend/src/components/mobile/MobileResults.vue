@@ -80,12 +80,15 @@ function onProvince(p: string): void {
         <span class="lg-lbl">近</span>
         <span class="lg-lbl">远</span>
       </div>
+      <div class="map-fade"></div>
     </div>
 
     <div class="summary">
-      <span>{{ provinceCount }} 省 · {{ cityCount }} 市 · {{ stationCount }} 站</span>
+      <span class="sm-num">
+        <b>{{ provinceCount }}</b> 省 <i>/</i> <b>{{ cityCount }}</b> 市 <i>/</i>
+        <b>{{ stationCount }}</b> 站
+      </span>
       <span v-if="weatherState === 'loading'" class="wx">天气加载中…</span>
-      <span v-else-if="weatherState === 'ok'" class="wx">天气已就绪</span>
     </div>
 
     <div class="scroll" data-pager-scroll>
@@ -111,11 +114,11 @@ function onProvince(p: string): void {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 48px;
+  height: 52px;
   flex: none;
-  padding: 0 8px 0 4px;
+  padding: 0 12px 0 4px;
   border-bottom: 1px solid var(--line);
-  background: var(--paper-2);
+  background: var(--paper);
 }
 .back {
   width: 40px;
@@ -136,26 +139,32 @@ function onProvince(p: string): void {
 }
 .city {
   font-family: var(--serif);
-  font-size: 16.5px;
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .dur {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--muted);
   flex: none;
+  letter-spacing: 0.02em;
 }
 .edit {
   flex: none;
-  padding: 6px 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--teal);
-  font-size: 12.5px;
+  color: var(--ink-2);
+  font-size: 12px;
   cursor: pointer;
+}
+.edit:active {
+  background: var(--paper-2);
 }
 .m-results :deep(.map-wrap) {
   height: 100%;
@@ -176,51 +185,78 @@ function onProvince(p: string): void {
 .map {
   position: relative;
   flex: none;
-  height: 26vh;
-  min-height: 150px;
-  background: var(--paper);
+  height: 23vh;
+  min-height: 132px;
+  background: #e9e6dd;
   /* 只读地图：不接收任何触摸手势，避免与整页下拉返回抢事件 */
   touch-action: pan-y;
+  overflow: hidden;
+}
+
+/* 地图与列表之间加一层渐隐，避免图版下缘和列表第一行直接硬碰 */
+.map-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 18px;
+  background: linear-gradient(180deg, rgba(233, 230, 221, 0), #e9e6dd);
+  pointer-events: none;
 }
 .legend {
   position: absolute;
   right: 10px;
-  bottom: 8px;
+  bottom: 6px;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(255, 253, 249, 0.86);
-  backdrop-filter: blur(4px);
-  font-size: 10px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(251, 250, 245, 0.82);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
   color: var(--muted);
   pointer-events: none;
 }
 .lg-bar {
-  width: 46px;
-  height: 6px;
-  border-radius: 3px;
-  background: linear-gradient(90deg, #e3ece5, #e8eedb, #eef0d6, #f3e8d4, #f4e0d3);
+  width: 42px;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #dfe8e2, #c8d8cf, #b0c8bc, #97b7a8, #7ea694);
 }
 .lg-hint {
   color: var(--ink-2);
 }
 .summary {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 8px;
   flex: none;
-  padding: 8px 16px;
+  padding: 9px 16px 10px;
   border-bottom: 1px solid var(--line);
-  font-size: 12px;
-  color: var(--ink-2);
+  font-size: 11.5px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
   background: var(--paper);
+}
+.sm-num {
+  font-variant-numeric: tabular-nums;
+}
+.sm-num b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.sm-num i {
+  font-style: normal;
+  color: var(--line-strong);
+  padding: 0 2px;
 }
 .wx {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 11px;
 }
 .scroll {
   flex: 1;

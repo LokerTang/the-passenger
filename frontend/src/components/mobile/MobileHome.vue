@@ -30,10 +30,6 @@ const emit = defineEmits<{
 }>()
 
 const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
-
-function radius(h: number): number {
-  return Math.round(h * 210 * 1.3)
-}
 </script>
 
 <template>
@@ -76,7 +72,7 @@ function radius(h: number): number {
           {{ h }}h
         </button>
       </div>
-      <p class="hint">{{ hours }} 小时以内 ≈ {{ radius(hours) }} 公里半径参与筛选</p>
+      <p class="hint">只看 {{ hours }} 小时内能直达的地方</p>
     </section>
     </div>
 
@@ -109,127 +105,148 @@ function radius(h: number): number {
 </template>
 
 <style scoped>
+/* 平面纸底：不铺装饰性渐变，靠留白和一条分隔线立住版面 */
 .home {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 0 20px calc(14px + env(safe-area-inset-bottom));
-  padding-top: calc(14px + env(safe-area-inset-top));
+  padding: 0 22px calc(14px + env(safe-area-inset-bottom));
+  padding-top: calc(16px + env(safe-area-inset-top));
   overflow-y: auto;
-  background:
-    radial-gradient(120% 60% at 50% 0%, rgba(180, 85, 45, 0.06), transparent 60%),
-    var(--paper);
+  background: var(--paper);
 }
 .head {
-  padding: 6px 0 20px;
+  flex: none;
+  padding: 8px 0 18px;
+  border-bottom: 1px solid var(--line);
 }
 .m-brand {
   font-family: var(--serif);
-  font-size: 22px;
-  letter-spacing: 0.08em;
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
   color: var(--ink);
 }
 .tagline {
-  margin-top: 5px;
+  margin-top: 6px;
   font-size: 12.5px;
   color: var(--muted);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
 }
+/*
+ * 表单紧接标题往下排，不再垂直居中：居中会把大片空白塞在标题和第一个区块之间，
+ * 读起来像页面没加载完。底部留白交给下面的弹性占位，主按钮始终贴着拇指。
+ */
 .body {
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 22px;
+  /* 两块表单紧挨着排（它们是一件事），空白统一落在表单与主按钮之间：
+     拆分同等重要的两个字段，会让人以为中间漏了内容 */
+  justify-content: flex-start;
+  gap: 26px;
+  padding: 28px 0 0;
   min-height: 0;
 }
+/* 主按钮固定在底部（拇指够得到），上面压一条细线，让中间的空白显得是有意的 */
 .foot {
   flex: none;
+  margin-top: auto;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
 }
 .block {
   margin: 0;
 }
 .label {
   display: block;
-  font-size: 12px;
+  font-size: 11.5px;
+  font-weight: 600;
   color: var(--muted);
-  letter-spacing: 0.06em;
-  margin-bottom: 9px;
+  letter-spacing: 0.08em;
+  margin-bottom: 10px;
 }
 .city-btn {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   width: 100%;
-  padding: 13px 14px;
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  padding: 15px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
   background: var(--paper-2);
   cursor: pointer;
   text-align: left;
 }
 .city-btn:active {
-  background: var(--accent-soft);
+  background: #f5f3ec;
 }
 .city-name {
   font-family: var(--serif);
-  font-size: 20px;
+  font-size: 21px;
   color: var(--ink);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
 }
 .city-act {
-  font-size: 12px;
-  color: var(--teal);
+  font-size: 11.5px;
+  color: var(--muted);
+  letter-spacing: 0.04em;
 }
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   margin-top: 10px;
 }
 .chip {
-  padding: 6px 12px;
+  padding: 7px 10px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-2);
-  font-size: 12.5px;
+  font-size: 12px;
   cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
 }
+.chip:active {
+  border-color: var(--ink-2);
+}
+/* 选中态用墨色：红色只留给"可达、车程、票价"这些数据 */
 .chip.on {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bar-ink);
 }
 .seg {
   display: flex;
-  gap: 6px;
-  padding: 4px;
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.035);
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper-2);
 }
 .seg-btn {
   flex: 1;
-  padding: 10px 0;
+  padding: 11px 0;
   border: 0;
-  border-radius: 9px;
+  border-radius: 4px;
   background: transparent;
   color: var(--ink-2);
-  font-size: 14px;
+  font-size: 13.5px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
 }
 .seg-btn.on {
-  background: var(--paper-2);
-  color: var(--accent);
+  background: var(--ink);
+  color: var(--bar-ink);
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(60, 46, 30, 0.12);
 }
 .hint {
-  margin: 8px 0 0;
+  margin: 9px 0 0;
   font-size: 11.5px;
   color: var(--muted);
+  letter-spacing: 0.02em;
 }
 .msg {
   margin: 0 0 10px;
@@ -244,24 +261,33 @@ function radius(h: number): number {
   width: 100%;
   margin-bottom: 10px;
   padding: 11px;
-  border: 1px dashed var(--line-strong);
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-2);
   font-size: 12.5px;
   cursor: pointer;
 }
+
+.resume:active {
+  background: var(--paper-2);
+}
 .go {
   width: 100%;
-  padding: 15px;
+  padding: 16px;
   border: 0;
-  border-radius: 13px;
-  background: linear-gradient(180deg, #c2612f, #a94b26);
-  color: #fff;
-  font-size: 15.5px;
-  letter-spacing: 0.1em;
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: var(--bar-ink);
+  font-size: 14.5px;
+  letter-spacing: 0.16em;
   cursor: pointer;
-  box-shadow: 0 6px 16px rgba(169, 75, 38, 0.25);
+  transition: background 0.15s, transform 0.12s;
+}
+
+.go:active:not(:disabled) {
+  transform: translateY(1px);
+  background: #24312b;
 }
 .go:disabled {
   opacity: 0.65;
@@ -287,12 +313,14 @@ function radius(h: number): number {
   min-width: 0;
 }
 .dr-label {
-  font-size: 11.5px;
-  color: var(--ink-2);
-}
-.dr-meta {
   font-size: 11px;
   color: var(--muted);
+  letter-spacing: 0.06em;
+}
+.dr-meta {
+  font-size: 10.5px;
+  color: var(--muted);
+  opacity: 0.85;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
