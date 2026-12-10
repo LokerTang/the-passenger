@@ -337,13 +337,36 @@ class CacheRepo:
             )
 
     # ---------------------------------------------------------------- #
-    def export_snapshot(self, target: Path) -> Path:
-        """把缓存导出成一个可随包分发的快照库（冷启动数据）。"""
+    def export_snapshot(self, target: Path, slim: bool = True) -> Path:
+        """把缓存导出成一个可随包分发的快照库（冷启动数据）。
+
+        slim 做了两件事，都是为了让发布包能塞进 Gitee 单附件 100MB 的上限：
+          * 删掉 reach_cache —— 它是聚合产物，首次查询会从 od_cache 本地重算，
+            实测占 41MB（194MB → 150MB）；
+          * 同一对线路只保留最新一天 —— 时刻表按日期重复抓过多次，
+            老日期只是冗余，实测再省 14MB（150MB → 135MB）。
+        覆盖的线路数不变（每对至少留一条），只是不再保留历史日期。
+        """
         target.parent.mkdir(parents=True, exist_ok=True)
         with self._lock:
             dest = sqlite3.connect(str(target))
             try:
                 self._conn.backup(dest)
+            finally:
+                dest.close()
+        if slim:
+            dest = sqlite3.connect(str(target))
+            try:
+                dest.execute("DELETE FROM reach_cache")
+                dest.execute(
+                    "DELETE FROM od_cache WHERE rowid IN ("
+                    "SELECT o.rowid FROM od_cache o WHERE o.travel_date < ("
+                    "SELECT MAX(travel_date) FROM od_cache x "
+                    "WHERE x.from_code=o.from_code AND x.to_code=o.to_code))"
+                )
+                dest.commit()
+                dest.isolation_level = None
+                dest.execute("VACUUM")
             finally:
                 dest.close()
         return target
