@@ -150,7 +150,12 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "frontend" / "public" / "static-data"))
     ap.add_argument("--hours", default="1,2,3,4,5")
-    ap.add_argument("--min-lines", type=int, default=40, help="单城少于多少站就不导出")
+    ap.add_argument(
+        "--min-lines",
+        type=int,
+        default=10,
+        help="单城「各档位里最多的那档」少于多少站就不导出（默认 10，避免把残包发出去）",
+    )
     ap.add_argument("--cities", default="", help="逗号分隔，默认用 build_queue 的队列")
     args = ap.parse_args()
 
