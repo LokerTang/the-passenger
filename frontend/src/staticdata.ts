@@ -1,12 +1,14 @@
 /**
  * 静态只读数据源（移动端 APK 用）。
  *
- * 移动端没有后端、不联网，直接读打包进 APK 的 /static-data：
- *   index.json          —— 城市清单（含中心坐标、可用档位）
- *   <city>.json         —— 该城各档位的可达结果
+ * 数据有两层，读取时**上层优先**：
+ *   1. IndexedDB —— 用户在「数据更新」里拉下来的新包（见 dataUpdate.ts）
+ *   2. 内置 assets/public/static-data —— APK 自带的兜底数据，永远可读
  *
- * 返回结构与后端 /api/reach 的结果保持一致，前端其余逻辑无需分叉。
+ * 无论来自哪一层，返回结构都与后端 /api/reach 一致，上层逻辑无需分叉。
  */
+
+import { KEY_INDEX, cityKey, kvGet } from './dataStore'
 
 export interface StaticCityEntry {
   city: string
@@ -17,16 +19,47 @@ export interface StaticCityEntry {
 
 export interface StaticIndex {
   generated_at: string
+  /** 形如 202612101106，用于和远端清单比新旧 */
+  data_version?: string
   note?: string
   cities: StaticCityEntry[]
 }
 
 const BASE = 'static-data'
 
+// 内存缓存：一次会话内不重复读同一个文件（更新完成后由 resetStaticCache 清掉）
+let indexCache: StaticIndex | null = null
+const cityCache = new Map<string, any>()
+
+/** 数据更新 / 恢复内置之后必须调用，否则界面还在用旧数据 */
+export function resetStaticCache(): void {
+  indexCache = null
+  cityCache.clear()
+}
+
+async function readAsset(path: string): Promise<string | null> {
+  try {
+    const r = await fetch(`${BASE}/${path}`, { cache: 'force-cache' })
+    if (!r.ok) return null
+    return await r.text()
+  } catch {
+    return null
+  }
+}
+
+/** 先看覆盖层，再回落内置文件 */
+async function readData(key: string, assetPath: string): Promise<string | null> {
+  const local = await kvGet(key)
+  if (local) return local
+  return readAsset(assetPath)
+}
+
 export async function loadStaticIndex(): Promise<StaticIndex> {
-  const r = await fetch(`${BASE}/index.json`, { cache: 'force-cache' })
-  if (!r.ok) throw new Error('静态数据缺失（index.json）')
-  return (await r.json()) as StaticIndex
+  if (indexCache) return indexCache
+  const text = await readData(KEY_INDEX, 'index.json')
+  if (!text) throw new Error('静态数据缺失（index.json）')
+  indexCache = JSON.parse(text) as StaticIndex
+  return indexCache
 }
 
 /** 取某城最接近目标小时数的那一档（不插值，避免误导） */
@@ -44,9 +77,14 @@ export async function loadStaticResult(
   entry: StaticCityEntry,
   hours: number,
 ): Promise<any> {
-  const r = await fetch(`${BASE}/${entry.city}.json`, { cache: 'force-cache' })
-  if (!r.ok) throw new Error('静态数据缺失（城市文件）')
-  const all = await r.json()
+  let all = cityCache.get(entry.city)
+  if (!all) {
+    const text = await readData(cityKey(entry.city), `${entry.city}.json`)
+    if (!text) throw new Error('静态数据缺失（城市文件）')
+    all = JSON.parse(text)
+    cityCache.set(entry.city, all)
+  }
+
   const hour = pickHour(entry.hours, hours)
   if (hour === null || !all[String(hour)]) throw new Error('这座城市暂无该时长档位的数据')
   const d = all[String(hour)]

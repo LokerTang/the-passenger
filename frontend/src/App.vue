@@ -4,9 +4,18 @@ import MapPanel from './components/MapPanel.vue'
 import CountyDrawer from './components/CountyDrawer.vue'
 import ResultList from './components/ResultList.vue'
 import MobileResultList from './components/MobileResultList.vue'
+import DataUpdateSheet from './components/DataUpdateSheet.vue'
 import { fetchWeatherDirect } from './weather'
 import SettingsPanel from './components/SettingsPanel.vue'
 import { loadStaticIndex, loadStaticResult, type StaticIndex } from './staticdata'
+import {
+  applyUpdate as applyDataUpdate,
+  checkForUpdate,
+  currentDataInfo,
+  resetToBuiltin,
+  type DataManifest,
+  type LocalDataInfo,
+} from './dataUpdate'
 import { loadKeys, loadLastQuery, placeKey, saveKeys, saveLastQuery } from './storage'
 import {
   applyUpdate,
@@ -75,6 +84,113 @@ const STATIC_MODE = import.meta.env.VITE_STATIC === '1'
 const isMobile = ref(typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches)
 const sidebarOpen = ref(!isMobile.value)
 const staticIndex = ref<StaticIndex | null>(null)
+
+// ---- 移动端「数据更新」状态 ----
+// 只换离线数据包，不走联网查询；入口在查询页底部，没有新版时只点一个小红点
+const dataSheetOpen = ref(false)
+const dataCurrent = ref<LocalDataInfo | null>(null)
+const dataRemote = ref<DataManifest | null>(null)
+const dataHasUpdate = ref(false)
+const dataChecking = ref(false)
+const dataApplying = ref(false)
+const dataProgress = ref('')
+const dataError = ref('')
+const dataNotice = ref('')
+
+const dataSummary = computed(() => {
+  const c = dataCurrent.value
+  if (!c) return '离线数据'
+  const when = (c.generated_at || '').slice(0, 10)
+  return `${when} · ${c.city_count} 城 ${c.points} 站`
+})
+
+async function refreshDataInfo(): Promise<void> {
+  try {
+    dataCurrent.value = await currentDataInfo()
+  } catch {
+    /* 读不到就保持原样，不影响查询 */
+  }
+}
+
+async function checkData(force: boolean, silent = false): Promise<void> {
+  if (dataChecking.value || dataApplying.value) return
+  dataChecking.value = true
+  if (!silent) {
+    dataError.value = ''
+    dataNotice.value = ''
+  }
+  try {
+    const r = await checkForUpdate(force)
+    if (r.current) dataCurrent.value = r.current
+    dataRemote.value = r.remote
+    dataHasUpdate.value = r.hasUpdate
+    // 静默检查只负责点亮红点，任何提示都不弹
+    if (silent) return
+    if (r.error) dataError.value = r.error
+    else if (!r.hasUpdate) dataNotice.value = r.skipped ? '刚刚已经检查过了。' : '已是最新的离线数据。'
+  } catch (e: any) {
+    if (!silent) dataError.value = e?.message || '检查更新失败'
+  } finally {
+    dataChecking.value = false
+  }
+}
+
+function openDataSheet(): void {
+  dataSheetOpen.value = true
+  dataError.value = ''
+  dataNotice.value = ''
+  refreshDataInfo()
+  // 用户主动打开就算一次显式检查，不受 7 天节流限制
+  checkData(true)
+}
+
+async function doDataUpdate(): Promise<void> {
+  const m = dataRemote.value
+  if (!m || dataApplying.value) return
+  dataApplying.value = true
+  dataError.value = ''
+  dataNotice.value = ''
+  dataProgress.value = '正在下载…'
+  try {
+    await applyDataUpdate(m, (p) => {
+      if (p.phase === 'download') {
+        dataProgress.value = p.total ? `正在下载 ${Math.round((p.done / p.total) * 100)}%` : '正在下载…'
+      } else if (p.phase === 'verify') {
+        dataProgress.value = '正在校验完整性…'
+      } else {
+        dataProgress.value = '正在写入本地…'
+      }
+    })
+    dataHasUpdate.value = false
+    dataNotice.value = '数据已更新，立即生效。'
+    await refreshDataInfo()
+  } catch (e: any) {
+    dataError.value = e?.message || '更新失败'
+  } finally {
+    dataApplying.value = false
+    dataProgress.value = ''
+  }
+}
+
+async function doDataReset(): Promise<void> {
+  if (dataApplying.value) return
+  dataApplying.value = true
+  dataError.value = ''
+  dataNotice.value = ''
+  try {
+    await resetToBuiltin()
+    dataHasUpdate.value = false
+    dataRemote.value = null
+    dataNotice.value = '已恢复应用内置数据。'
+    staticIndex.value = await loadStaticIndex().catch(() => null)
+    await refreshDataInfo()
+  } catch (e: any) {
+    dataError.value = e?.message || '恢复失败'
+  } finally {
+    dataApplying.value = false
+  }
+}
+
 
 // 本地偏好：收藏 / 去过（localStorage，桌面与移动端通用）
 const favorites = ref<string[]>([])
@@ -709,10 +825,12 @@ onMounted(() => {
   visited.value = loadKeys('visited')
 
   if (STATIC_MODE) {
-    // 无后端：只加载静态索引，不做统计/更新检查
+    // 无后端：只加载静态索引，不做统计检查
     loadStaticIndex()
       .then((d) => (staticIndex.value = d))
       .catch(() => {})
+    // 静默看一眼有没有新数据包：7 天最多一次，有新版只在底部入口点个红点
+    refreshDataInfo().then(() => checkData(false, true))
   } else {
     const mq = window.matchMedia('(max-width: 860px)')
     const onMq = (e: MediaQueryListEvent) => (isMobile.value = e.matches)
@@ -893,6 +1011,18 @@ onBeforeUnmount(() => {
           <button v-if="sharePath" class="notice-link" @click="openFolder">打开文件夹</button>
         </div>
 
+        <!-- 移动端：离线数据版本 + 更新入口（桌面端走设置面板，这里不显示） -->
+        <button v-if="isMobile && STATIC_MODE" class="data-entry" @click="openDataSheet">
+          <span class="de-left">
+            <span class="de-title">离线数据</span>
+            <span class="de-meta">{{ dataSummary }}</span>
+          </span>
+          <span class="de-right">
+            <span v-if="dataHasUpdate" class="de-new">有新数据</span>
+            <span class="de-chev">›</span>
+          </span>
+        </button>
+
         <div v-if="result" class="stat-grid">
           <div class="stat">
             <div class="v">{{ result.stats.station_count }}</div>
@@ -1023,10 +1153,81 @@ onBeforeUnmount(() => {
       @clear-cache="onClearCache"
       @export-diagnostics="onExportDiagnostics"
     />
+
+    <!-- 移动端数据更新抽屉 -->
+    <DataUpdateSheet
+      v-if="STATIC_MODE"
+      :open="dataSheetOpen"
+      :current="dataCurrent"
+      :remote="dataRemote"
+      :has-update="dataHasUpdate"
+      :checking="dataChecking"
+      :applying="dataApplying"
+      :progress-text="dataProgress"
+      :error="dataError"
+      :notice="dataNotice"
+      @close="dataSheetOpen = false"
+      @check="checkData(true)"
+      @apply="doDataUpdate"
+      @reset="doDataReset"
+    />
   </div>
 </template>
 
 <style scoped>
+/* 移动端「离线数据」入口：一行，不喧宾夺主，但有新版时能一眼看见 */
+.data-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.data-entry:active {
+  background: var(--paper-2);
+}
+.de-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.de-title {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.de-meta {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.de-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.de-new {
+  font-size: 11px;
+  color: #fff;
+  background: var(--teal);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+.de-chev {
+  color: var(--muted);
+  font-size: 15px;
+}
+
 .update-card {
   margin-top: 18px;
   padding: 12px;

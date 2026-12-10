@@ -8,10 +8,13 @@
   python backend/scripts/export_static.py --out dist-data      # 自定义输出目录
   python backend/scripts/export_static.py --hours 3,5          # 只导部分档位
   python backend/scripts/export_static.py --min-lines 60       # 数据太薄的城市跳过
+  python backend/scripts/export_static.py --bundle release/mobile-data.json
+                                                               # 额外产出整包，给移动端「数据更新」用
 
 产物：
-  静态目录/index.json          —— 城市清单 + 元信息（版本、生成时间）
+  静态目录/index.json          —— 城市清单 + 元信息（schema、data_version、生成时间）
   静态目录/<city>.json         —— 单城的 { "3": <结果>, "5": <结果> }
+  整包文件（可选）              —— { schema, data_version, index, cities }，一次下载全部城市
 
 离线模式即可运行（只读本地缓存，不碰 12306）。
 """
@@ -41,6 +44,11 @@ POINT_KEYS = ("name", "place", "city", "province", "lng", "lat", "minutes", "pri
 STATION_KEYS = ("station", "code", "city", "county", "province", "minutes", "price",
                 "discount", "train_count", "first_dep", "last_dep")
 COUNTY_KEYS = ("county", "minutes", "price", "station_count")
+
+# 数据结构版本：mobile-data 包与 APK 内置数据共用同一口径。
+# 改动 JSON 结构（增删字段、改层级）时必须 +1，客户端的 SUPPORTED_SCHEMA 同步改，
+# 否则旧 APK 会拉到解析不了的数据。
+SCHEMA = 2
 
 
 def _slim(res: dict) -> dict:
@@ -79,7 +87,14 @@ def _slim(res: dict) -> dict:
     }
 
 
-async def run(cities: list[str], hours: list[int], out: Path, min_lines: int) -> None:
+async def run(
+    cities: list[str],
+    hours: list[int],
+    out: Path,
+    min_lines: int,
+    bundle_path: Path | None = None,
+    data_version: str = "",
+) -> None:
     settings = Settings()
     settings.offline = True  # 只读缓存，绝不联网
     repo = get_station_repo(settings.data_dir)
@@ -93,6 +108,8 @@ async def run(cities: list[str], hours: list[int], out: Path, min_lines: int) ->
     out.mkdir(parents=True, exist_ok=True)
     index_cities = []
     total_points = 0
+    # 打包用的整包缓存：避免为了生成 bundle 再读一遍 29 个文件
+    payloads: dict[str, dict] = {}
 
     for city in cities:
         per_city: dict[str, dict] = {}
@@ -119,6 +136,7 @@ async def run(cities: list[str], hours: list[int], out: Path, min_lines: int) ->
         (out / f"{city}.json").write_text(
             json.dumps(per_city, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
         )
+        payloads[city] = per_city
         n = sum(len(v["points"]) for v in per_city.values())
         total_points += n
         index_cities.append(
@@ -131,8 +149,16 @@ async def run(cities: list[str], hours: list[int], out: Path, min_lines: int) ->
         )
         print(f"✔ {city}：{len(per_city)} 档 / {n} 点")
 
+    # data_version 用「到分钟」的时间戳：单调可比较，客户端直接按字符串比大小。
+    # schema 是数据结构版本，未来改 JSON 结构时必须升它，否则旧 APK 会拉到
+    # 自己解析不了的数据 —— 客户端见到陌生的 schema 会直接拒收。
+    finished_at = time.time()
+    if not data_version:
+        data_version = time.strftime("%Y%m%d%H%M", time.localtime(finished_at))
     index = {
-        "generated_at": time.strftime("%Y-%m-%d %H:%M"),
+        "schema": SCHEMA,
+        "data_version": data_version,
+        "generated_at": time.strftime("%Y-%m-%d %H:%M", time.localtime(finished_at)),
         "note": "静态只读数据：移动端用，不含实时抓取",
         "cities": index_cities,
     }
@@ -141,6 +167,25 @@ async def run(cities: list[str], hours: list[int], out: Path, min_lines: int) ->
     )
     size_mb = sum(f.stat().st_size for f in out.glob("*.json")) / 1048576
     print(f"\n完成：{len(index_cities)} 城 / {total_points} 点 / {size_mb:.1f} MB → {out}")
+
+    if bundle_path is not None:
+        bundle = {
+            "schema": SCHEMA,
+            "data_version": data_version,
+            "generated_at": index["generated_at"],
+            "city_count": len(index_cities),
+            "points": total_points,
+            "index": index,
+            "cities": payloads,
+        }
+        bundle_path.parent.mkdir(parents=True, exist_ok=True)
+        bundle_path.write_text(
+            json.dumps(bundle, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
+        )
+        print(
+            f"整包：{bundle_path.name} "
+            f"{bundle_path.stat().st_size / 1048576:.2f} MB / 版本 {data_version} → {bundle_path}"
+        )
 
     await client.close()
     cache.close()
@@ -157,11 +202,18 @@ def main() -> int:
         help="单城「各档位里最多的那档」少于多少站就不导出（默认 10，避免把残包发出去）",
     )
     ap.add_argument("--cities", default="", help="逗号分隔，默认用 build_queue 的队列")
+    ap.add_argument(
+        "--bundle",
+        default="",
+        help="额外输出一个整包 JSON（index + 全部城市），供移动端「数据更新」下载",
+    )
+    ap.add_argument("--data-version", default="", help="覆盖整包版本号，默认取导出完成的分钟时间戳")
     args = ap.parse_args()
 
     hours = [int(x) for x in args.hours.split(",") if x.strip()]
     cities = [c.strip() for c in args.cities.split(",") if c.strip()] or QUEUE
-    asyncio.run(run(cities, hours, Path(args.out), args.min_lines))
+    bundle = Path(args.bundle) if args.bundle else None
+    asyncio.run(run(cities, hours, Path(args.out), args.min_lines, bundle, args.data_version))
     return 0
 
 

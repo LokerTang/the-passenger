@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "build:mobile": "vite build --mode static",
-    "sync:android": "npm run build:mobile && cap sync android"
+    "sync:android": "npm run build:mobile && cap sync android",
+    "test:data": "node test/run.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
@@ -20,6 +21,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.2.1",
+    "fake-indexeddb": "^6.2.9",
     "typescript": "^5.6.3",
     "vite": "^6.0.3"
   }
