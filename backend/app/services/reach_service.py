@@ -94,7 +94,9 @@ class ReachService:
         #      重算只读 od_cache，不联网，单城 0.2~0.3 秒。
         # v13: 修掉「空响应被当成无高铁证据」导致的代表站漂移。受影响的结果
         #      里 4h/5h 会整片丢站（贵阳 4h 比 3h 少 10 站），必须重算。
-        cache_key = f"v13|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
+        # v14: 离线导出改为「缓存优先」选入口站（原先按站名选，抓取在重庆西、
+        #      导出用重庆北，192 条线路离线未命中）。入口变了结果就变，旧键作废。
+        cache_key = f"v14|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
 
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
@@ -197,8 +199,6 @@ class ReachService:
         ranked = sorted(city.stations, key=score)
         if not ranked:
             return []
-        if self.settings.offline:
-            return ranked[:1]
 
         # 缓存优先：历史数据落在哪个站，就继续用哪个站。
         # 12306 按城市扩展，同一个城市任意站查出来的车次基本一样，
@@ -232,6 +232,13 @@ class ReachService:
                 best = self.repo.get(best_code)
                 if best is not None:
                     return [best]
+
+        # 离线（移动端静态导出）只能读缓存，不能联网探测，按站名兜底即可。
+        # 这一句必须放在上面两条「缓存优先」之后：曾经写在最前面，导致抓取用
+        # 重庆西（372 条缓存）、导出按站名选重庆北（74 条），整城大半线路离线
+        # 未命中，5 小时只剩 63 站（实际 74 站）。
+        if self.settings.offline:
+            return ranked[:1]
 
         # 2) 未命中：任意一个站查出去都会展开成全城，所以只查一次。
         #    但「能展开」本身必须验证：蔺家楼/常庄/历城 这类不办客的死站查出去是 0 趟，
