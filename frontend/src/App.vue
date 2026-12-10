@@ -5,6 +5,10 @@ import CountyDrawer from './components/CountyDrawer.vue'
 import ResultList from './components/ResultList.vue'
 import MobileResultList from './components/MobileResultList.vue'
 import DataUpdateSheet from './components/DataUpdateSheet.vue'
+import MobilePager from './components/mobile/MobilePager.vue'
+import MobileHome from './components/mobile/MobileHome.vue'
+import MobileResults from './components/mobile/MobileResults.vue'
+import MobileCityPicker from './components/mobile/MobileCityPicker.vue'
 import { fetchWeatherDirect } from './weather'
 import SettingsPanel from './components/SettingsPanel.vue'
 import { loadStaticIndex, loadStaticResult, type StaticIndex } from './staticdata'
@@ -81,7 +85,13 @@ const livePoints = ref<ReachResult['points']>([])
 const STATIC_MODE = import.meta.env.VITE_STATIC === '1'
 
 // 移动端布局：<860px 用省→市两级列表（与桌面端的两套 DOM，CSS 断点无法表达差异）
-const isMobile = ref(typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches)
+// ?mobile=1 可在任意宽度的窗口里强制走移动端布局，方便在桌面浏览器验证/截图
+const FORCE_MOBILE =
+  typeof location !== 'undefined' && new URLSearchParams(location.search).get('mobile') === '1'
+const isMobile = ref(
+  FORCE_MOBILE ||
+    (typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches),
+)
 const sidebarOpen = ref(!isMobile.value)
 const staticIndex = ref<StaticIndex | null>(null)
 
@@ -99,10 +109,61 @@ const dataNotice = ref('')
 
 const dataSummary = computed(() => {
   const c = dataCurrent.value
-  if (!c) return '离线数据'
+  // 没读到之前返回空串：查询页会退化成「已覆盖 N 城」，
+  // 而不是把「离线数据」当成版本摘要又显示一遍（重复两次）
+  if (!c) return ''
   const when = (c.generated_at || '').slice(0, 10)
   return `${when} · ${c.city_count} 城 ${c.points} 站`
 })
+
+// ---- 移动端两页：查询页 / 结果页 ----
+// 查询页只放查询，结果页只放结果；两者上下叠放，点查询后结果页从下方推上来
+const mobileView = ref<'home' | 'results'>('home')
+const pickerOpen = ref(false)
+const lastQuery = ref<{ origin: string; hours: number } | null>(null)
+
+const mobileCities = computed(() =>
+  (staticIndex.value?.cities || []).map((c) => ({
+    city: c.city,
+    points: c.points,
+    hours: c.hours,
+  })),
+)
+
+const lastLabel = computed(() =>
+  lastQuery.value ? `${lastQuery.value.origin} · ${lastQuery.value.hours} 小时` : '',
+)
+
+function backToHome(): void {
+  mobileView.value = 'home'
+}
+
+function editQuery(): void {
+  mobileView.value = 'home'
+  // 等转场走完再弹选择器，两个动画叠在一起会很乱
+  window.setTimeout(() => (pickerOpen.value = true), 320)
+}
+
+function onMobilePick(city: string): void {
+  origin.value = city
+  pickerOpen.value = false
+}
+
+function onMobileSetHours(h: number): void {
+  if (h >= 1 && h <= 5) hours.value = h
+}
+
+function onMobileSearch(): void {
+  runSearch(false)
+}
+
+function onMobileResume(): void {
+  if (lastQuery.value) {
+    origin.value = lastQuery.value.origin
+    hours.value = lastQuery.value.hours
+  }
+  runSearch(false)
+}
 
 async function refreshDataInfo(): Promise<void> {
   try {
@@ -323,7 +384,9 @@ const listWeatherState = computed<'ok' | 'loading' | 'offline' | 'none'>(() => {
   if (weatherByPlace.value.size) return 'ok'
   if (weatherLoading.value) return 'loading'
   if (typeof navigator !== 'undefined' && !navigator.onLine) return 'offline'
-  return weatherFailed.value ? 'none' : 'loading'
+  // 兜底是「没有天气」而不是「加载中」：请求压根没发出去时 loading 恒为 false，
+  // 旧写法会让界面永远停在「天气加载中…」（踩过）
+  return 'none'
 })
 
 const drawerWeatherState = computed<'offline' | 'loading' | 'error' | 'ok' | 'none'>(() => {
@@ -436,7 +499,9 @@ function handleEvent(evt: ProgressEvent) {
       else notice.value = ''
     }
     const mq = window.matchMedia('(max-width: 860px)')
-    const onMq = (e: MediaQueryListEvent) => (isMobile.value = e.matches)
+    const onMq = (e: MediaQueryListEvent) => {
+      if (!FORCE_MOBILE) isMobile.value = e.matches
+    }
     mq.addEventListener('change', onMq)
     fetchStats().then((d) => (dataset.value = d)).catch(() => {})
   }
@@ -473,6 +538,12 @@ async function runSearch(force = false) {
       result.value = r
       busy.value = false
       rememberQuery()
+      // 静态模式没有后端事件回调，天气要自己触发一次，否则列表永远没有天气
+      weatherByPlace.value = new Map()
+      weatherFailed.value = false
+      prefetchWeather()
+      // 结果就绪后才转场：查询失败不把用户带到一个空结果页
+      mobileView.value = 'results'
     } catch (e: any) {
       busy.value = false
       errorMsg.value = e?.message || '静态数据读取失败'
@@ -610,9 +681,12 @@ async function prefetchWeather() {
   weatherLoading.value = true
   weatherFailed.value = false
   try {
+    // 列表只展示到「市」，天气也只需要每个区县一个代表点。
+    // 之前按站点坐标去重，深圳 3 小时就有 58 个坐标；按区县去重后通常只剩二三十个，
+    // 一个批次就能取完，不必等十几秒。
     const uniq = new Map<string, [number, number]>()
-    for (const p of pts) uniq.set(`${p.lng.toFixed(2)},${p.lat.toFixed(2)}`, [p.lng, p.lat])
-    const coords = [...uniq.values()].slice(0, 300)
+    for (const p of pts) if (!uniq.has(p.place)) uniq.set(p.place, [p.lng, p.lat])
+    const coords = [...uniq.values()]
     // APK 是静态包没有后端，直连 Open-Meteo；桌面端走服务端（带缓存）
     const res = STATIC_MODE ? await fetchWeatherDirect(coords) : await fetchWeather(coords)
     const m = new Map<string, WeatherPoint>()
@@ -833,7 +907,9 @@ onMounted(() => {
     refreshDataInfo().then(() => checkData(false, true))
   } else {
     const mq = window.matchMedia('(max-width: 860px)')
-    const onMq = (e: MediaQueryListEvent) => (isMobile.value = e.matches)
+    const onMq = (e: MediaQueryListEvent) => {
+      if (!FORCE_MOBILE) isMobile.value = e.matches
+    }
     mq.addEventListener('change', onMq)
     fetchStats().then((d) => (dataset.value = d)).catch(() => {})
     fetchRuntime()
@@ -853,6 +929,8 @@ onMounted(() => {
       origin.value = last.origin
       hours.value = last.hours
       if (last.date) dateStr.value = last.date
+      // 移动端查询页的「继续查看」入口用它，不自动跳页
+      lastQuery.value = { origin: last.origin, hours: last.hours }
     }
   }
   if (params.get('q')) origin.value = params.get('q')!
@@ -873,7 +951,76 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell">
+  <!--
+    移动端（静态包）走独立的两页结构：查询页只放查询，结果页只放结果。
+    桌面端与「移动端但连着后端」的情况完全沿用原来的单屏布局，互不影响。
+  -->
+  <div v-if="isMobile && STATIC_MODE" class="mobile-shell">
+    <MobilePager :open="mobileView === 'results'" @close="backToHome">
+      <template #home>
+        <MobileHome
+          :origin="origin"
+          :hours="hours"
+          :busy="busy"
+          :error="errorMsg"
+          :notice="notice"
+          :city-count="staticIndex ? staticIndex.cities.length : 0"
+          :generated-at="staticIndex ? staticIndex.generated_at : ''"
+          :data-summary="dataSummary"
+          :has-data-update="dataHasUpdate"
+          :has-last="!!lastQuery"
+          :last-label="lastLabel"
+          @search="onMobileSearch"
+          @pick="onMobilePick"
+          @set-hours="onMobileSetHours"
+          @open-picker="pickerOpen = true"
+          @open-data="openDataSheet"
+          @resume="onMobileResume"
+        />
+      </template>
+
+      <template #results>
+        <MobileResults
+          v-if="result"
+          :result="result"
+          :origin="origin"
+          :hours="hours"
+          :weather="weatherByPlace"
+          :weather-state="listWeatherState"
+          :busy="busy"
+          @back="backToHome"
+          @edit="editQuery"
+        />
+        <div v-else class="mr-placeholder">正在准备结果…</div>
+      </template>
+    </MobilePager>
+
+    <MobileCityPicker
+      :open="pickerOpen"
+      :current="origin"
+      :cities="mobileCities"
+      @close="pickerOpen = false"
+      @pick="onMobilePick"
+    />
+
+    <DataUpdateSheet
+      :open="dataSheetOpen"
+      :current="dataCurrent"
+      :remote="dataRemote"
+      :has-update="dataHasUpdate"
+      :checking="dataChecking"
+      :applying="dataApplying"
+      :progress-text="dataProgress"
+      :error="dataError"
+      :notice="dataNotice"
+      @close="dataSheetOpen = false"
+      @check="checkData(true)"
+      @apply="doDataUpdate"
+      @reset="doDataReset"
+    />
+  </div>
+
+  <div v-else class="app-shell">
     <header class="topbar">
       <div class="brand">
         <h1>高铁旅人</h1>

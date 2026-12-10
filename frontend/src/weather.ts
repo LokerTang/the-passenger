@@ -11,7 +11,10 @@ import type { WeatherPoint } from './api'
 const API = 'https://api.open-meteo.com/v1/forecast'
 const SOURCE = 'Weather data by Open-Meteo.com'
 const TTL_MS = 30 * 60 * 1000
-const BATCH = 200
+// Open-Meteo 的多坐标请求是拼在 URL 上的：200 个坐标会让 URL 长到 3KB+，
+// 经常迟迟不返回甚至被拒。缩小批次 + 单批超时，宁可少几个天气也不能挂住
+const BATCH = 30
+const BATCH_TIMEOUT_MS = 8000
 const CACHE_KEY = 'tp_wx_v1'
 
 const WMO: Record<number, [string, string, WeatherPoint['kind']]> = {
@@ -109,7 +112,15 @@ export async function fetchWeatherDirect(points: Array<[number, number]>): Promi
       timezone: 'Asia/Shanghai',
     })
     try {
-      const resp = await fetch(`${API}?${params}`)
+      // 没有超时的 fetch 在网络差的时候会一直挂着，界面上就永远显示「加载中」
+      const ac = new AbortController()
+      const timer = setTimeout(() => ac.abort(), BATCH_TIMEOUT_MS)
+      let resp: Response
+      try {
+        resp = await fetch(`${API}?${params}`, { signal: ac.signal })
+      } finally {
+        clearTimeout(timer)
+      }
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       const data = await resp.json()
       const rows = Array.isArray(data) ? data : [data]

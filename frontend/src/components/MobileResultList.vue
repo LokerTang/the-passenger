@@ -5,14 +5,32 @@
  * 为什么只到"市"：到这个层级用户还没决定去哪个站，列具体车次/时刻/票价只是噪音。
  * 所以市级只给「二等座价格区间 + 耗时区间」，天气则直接给到市（用该市最快的那个站代表）。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { WeatherPoint } from './weather'
 
 const props = defineProps<{
   groups: any[]
   weather: Map<string, WeatherPoint>
   weatherState: 'ok' | 'loading' | 'offline' | 'none'
+  /** 地图上点了某个省：展开它、滚到它、短暂高亮 */
+  focusProvince?: string | null
 }>()
+
+const SPECIAL_PROV: Record<string, string> = {
+  内蒙古自治区: '内蒙古',
+  广西壮族自治区: '广西',
+  宁夏回族自治区: '宁夏',
+  新疆维吾尔自治区: '新疆',
+  西藏自治区: '西藏',
+  香港特别行政区: '香港',
+  澳门特别行政区: '澳门',
+}
+/** 地图上的省名是归一化过的（广东），数据里是全称（广东省），比对前统一 */
+function normProv(name: string | undefined | null): string {
+  if (!name) return ''
+  if (SPECIAL_PROV[name]) return SPECIAL_PROV[name]
+  return name.replace(/(省|市|特别行政区|自治区)$/, '')
+}
 
 /** 展开的省；只有一个省时自动展开（用户只有一个选择，不必再点一次） */
 const expanded = ref<Set<string>>(new Set())
@@ -21,10 +39,11 @@ watch(
   () => props.groups,
   (gs) => {
     const next = new Set<string>()
-    if (gs.length === 1) next.add(gs[0].province)
     // 换城市/时长后保留仍存在的展开项，其余清理
     for (const p of expanded.value) if (gs.some((g) => g.province === p)) next.add(p)
-    if (gs.length === 1) next.add(gs[0].province)
+    // 一个都没展开时，默认展开最快的那个省：用户进来就能看到具体城市，
+    // 不必先点一次才知道里面长什么样
+    if (!next.size && gs.length) next.add(gs[0].province || '其他')
     expanded.value = next
   },
   { immediate: true, deep: false },
@@ -95,11 +114,51 @@ const provinceRows = computed(() =>
     minMinutes: g.cities?.[0]?.minutes ?? 0,
   })),
 )
+
+// ── 地图点省 → 列表定位 ──
+// 地图只负责发信号，滚动/展开/高亮都在列表这侧做，地图自己不动
+const provEls = ref<Record<string, HTMLElement | null>>({})
+const flashProv = ref<string | null>(null)
+let flashTimer = 0
+
+function bindProv(name: string, el: any): void {
+  provEls.value[name] = (el as HTMLElement) || null
+}
+
+watch(
+  () => props.focusProvince,
+  async (prov) => {
+    if (!prov) return
+    const row = props.groups.find((g) => normProv(g.province) === normProv(prov))
+    if (!row) return
+    const name = row.province || '其他'
+
+    // 已经展开的省不重复展开，但依然要滚过去
+    if (!expanded.value.has(name)) {
+      const next = new Set(expanded.value)
+      next.add(name)
+      expanded.value = next
+    }
+
+    flashProv.value = name
+    window.clearTimeout(flashTimer)
+    flashTimer = window.setTimeout(() => (flashProv.value = null), 1600)
+
+    await nextTick()
+    provEls.value[name]?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  },
+)
 </script>
 
 <template>
   <div class="mobile-list">
-    <div v-for="p in provinceRows" :key="p.province" class="prov">
+    <div
+      v-for="p in provinceRows"
+      :key="p.province"
+      :ref="(el) => bindProv(p.province, el)"
+      class="prov"
+      :class="{ flash: flashProv === p.province }"
+    >
       <button class="prov-head" :class="{ open: p.open }" @click="toggle(p.province)">
         <span class="prov-name">{{ p.province }}</span>
         <span class="prov-meta">{{ p.cities.length }} 市 · 最快 {{ duration(p.minMinutes) }}</span>
@@ -129,6 +188,13 @@ const provinceRows = computed(() =>
 }
 .prov {
   border-bottom: 1px solid var(--line);
+  scroll-margin-top: 8px;
+  transition: background 0.4s ease;
+}
+/* 地图点省后的落点提示：背景闪一下，1.6s 后自行消退 */
+.prov.flash {
+  background: var(--accent-soft);
+  transition: background 0.15s ease;
 }
 .prov-head {
   width: 100%;

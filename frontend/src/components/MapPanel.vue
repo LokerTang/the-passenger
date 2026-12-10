@@ -13,9 +13,19 @@ const props = defineProps<{
   isochrones?: ReachResult['isochrones']
   /** 查询进行中：用渐进点先画出来，视野自动跟随但保持锁定 */
   live?: boolean
+  /**
+   * 只读示意（移动端）：不可拖动/缩放、无涟漪、无阴影、无 tooltip。
+   * 唯一交互是「点省份」，只 emit 事件，不切换视图状态。
+   */
+  readonly?: boolean
+  /** 只读模式下当前聚焦的省：只有它画站点，其余只画省界，避免一次画几百个点 */
+  focusProvince?: string | null
 }>()
 
-const emit = defineEmits<{ (e: 'select', place: string): void }>()
+const emit = defineEmits<{
+  (e: 'select', place: string): void
+  (e: 'selectProvince', province: string): void
+}>()
 
 const el = ref<HTMLDivElement | null>(null)
 const chart = shallowRef<ECharts | null>(null)
@@ -143,9 +153,14 @@ function render(animate = false) {
   hasData.value = props.points.length > 0
 
   const aggMap = new Map(provAgg.value.map((a) => [a.prov, a]))
-  const detail = detailMode.value && hasData.value
+  // 只读模式永远停在概览态：即使有人调了 toggleDetail 也不进明细
+  const detail = !props.readonly && detailMode.value && hasData.value
   // 查询进行中也先画红点（渐进），让用户看到结果一点点冒出来；此态仍锁定视野
-  const showDots = detail || (!!props.live && hasData.value)
+  // 只读模式：只有当前聚焦的省画站点，其余省份只保留省界，避免一次画几百个点
+  const focus = props.readonly ? (props.focusProvince || null) : null
+  const showDots = props.readonly
+    ? !!focus && hasData.value
+    : detail || (!!props.live && hasData.value)
 
   // 省份着色
   // 概览：可达省淡色填充 + 省名；不可达省保持浅米色底（有地理参照，不喧宾夺主）
@@ -178,8 +193,11 @@ function render(animate = false) {
       }))
 
   // 明细或查询中才画车站（纯红点，不再有等时圈彩圈）
+  const dotPoints = focus
+    ? props.points.filter((p) => normProv(p.province) === focus || p.province === focus)
+    : props.points
   const scatter = showDots
-    ? props.points.map((p) => ({
+    ? dotPoints.map((p) => ({
         name: p.name,
         value: [p.lng, p.lat, p.minutes],
         place: p.place,
@@ -194,12 +212,18 @@ function render(animate = false) {
   const originSeries = props.origin
     ? [
         {
-          type: 'effectScatter',
+          // 只读模式用静态圆点：effectScatter 的 period 循环会让整张图每帧重绘，
+          // 移动端这是拖动卡顿的主要来源之一
+          type: props.readonly ? 'scatter' : 'effectScatter',
           coordinateSystem: 'geo',
           data: [[props.origin.lng, props.origin.lat]],
-          rippleEffect: { scale: 2, brushType: 'stroke', period: 5 },
-          symbolSize: 7,
-          itemStyle: { color: '#b4552d', borderColor: '#fff', borderWidth: 2 },
+          ...(props.readonly ? {} : { rippleEffect: { scale: 2, brushType: 'stroke', period: 5 } }),
+          symbolSize: props.readonly ? 8 : 7,
+          itemStyle: {
+            color: '#b4552d',
+            borderColor: '#fff',
+            borderWidth: 2,
+          },
           zlevel: 3,
           tooltip: { show: false },
         },
@@ -209,9 +233,11 @@ function render(animate = false) {
   c.setOption(
     {
       backgroundColor: 'transparent',
+      // 只读模式关掉全部动画：入场过渡、渐进渲染在低端机上都会掉帧
+      animation: !props.readonly,
       geo: {
         map: 'china',
-        roam: detail, // 概览锁定，禁止缩放拖动；明细允许自由漫游
+        roam: props.readonly ? false : detail, // 概览锁定，禁止缩放拖动；明细允许自由漫游
         silent: false,
         aspectScale: 0.9,
         boundingCoords: detail ? reachBBox.value : currentBBox.value,
@@ -224,6 +250,7 @@ function render(animate = false) {
         select: { disabled: true },
       },
       tooltip: {
+        show: !props.readonly,
         trigger: 'item',
         backgroundColor: 'rgba(255,253,249,0.97)',
         borderColor: '#ddd3c0',
@@ -270,11 +297,13 @@ function render(animate = false) {
                   color: '#c4552d',
                   borderColor: 'rgba(255,255,255,0.85)',
                   borderWidth: 0.6,
-                  shadowBlur: 3,
-                  shadowColor: 'rgba(120,50,20,0.25)',
+                  // 阴影在几百个点上逐个合成非常慢，只读模式直接去掉
+                  ...(props.readonly
+                    ? {}
+                    : { shadowBlur: 3, shadowColor: 'rgba(120,50,20,0.25)' }),
                 },
                 emphasis: {
-                  scale: 1.7,
+                  scale: props.readonly ? 1 : 1.7,
                   itemStyle: { color: '#9e3f1c', borderColor: '#221f1b', borderWidth: 1.2 },
                 },
                 zlevel: 2,
@@ -346,12 +375,17 @@ onMounted(async () => {
       emit('select', params.data.place)
       return
     }
-    // 概览态点任意可达省份直接进明细，和按空格等价；
-    // 只认「可达省」，点空白/不可达省不动作，避免误触。
-    if (params.componentType === 'geo' && !detailMode.value && hasData.value) {
-      const prov = normProv(params.name)
-      if (reachProvSet.value.has(prov)) toggleDetail()
+    if (params.componentType !== 'geo') return
+    const prov = normProv(params.name)
+    // 只认「可达省」，点空白/不可达省不动作，避免误触
+    if (!reachProvSet.value.has(prov)) return
+    // 移动端只读：点省份只通知列表定位，地图自己不动
+    if (props.readonly) {
+      emit('selectProvince', prov)
+      return
     }
+    // 概览态点任意可达省份直接进明细，和按空格等价
+    if (!detailMode.value && hasData.value) toggleDetail()
   })
 
   // 明细态的漫游限制：拖动/缩放后把中心点夹回可达包围盒，避免拖出到空白区
@@ -383,6 +417,7 @@ onMounted(async () => {
   onBeforeUnmount(() => window.removeEventListener('keydown', onSpace))
 
   function onSpace(e: KeyboardEvent) {
+    if (props.readonly) return
     if (e.code !== 'Space' && e.key !== ' ') return
     const tag = document.activeElement?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
@@ -396,9 +431,18 @@ watch(
   () => {
     // 换城市/时长：回到概览并重新缓动聚焦
     detailMode.value = false
-    render(true)
+    // 只读模式不做视野缓动：那是每帧 setOption，移动端换档位会明显卡一下
+    render(!props.readonly)
   },
   { deep: true },
+)
+
+// 只读模式切换聚焦省份：只重画站点层，视野不动
+watch(
+  () => props.focusProvince,
+  () => {
+    if (props.readonly) render(false)
+  },
 )
 
 onBeforeUnmount(() => {
@@ -420,12 +464,12 @@ defineExpose({ resetView, exportImage, toggleDetail })
   <div class="map-wrap">
     <div ref="el" class="map-canvas"></div>
 
-    <div v-if="ready && !hasData" class="map-empty">
+    <div v-if="ready && !hasData && !readonly" class="map-empty">
       <div class="hint">选定出发城市与时长，看看能走多远</div>
       <div>结果会同时出现在这张地图上</div>
     </div>
 
-    <div class="map-legend">
+    <div v-if="!readonly" class="map-legend">
       <div v-if="!detailMode">可抵达省份</div>
       <div v-else>可直达车站（红点）</div>
       <div class="legend-row">
@@ -435,7 +479,7 @@ defineExpose({ resetView, exportImage, toggleDetail })
       </div>
     </div>
 
-    <div class="map-actions">
+    <div v-if="!readonly" class="map-actions">
       <button v-if="hasData" class="ghost-btn detail-btn" @click="toggleDetail">
         {{ detailMode ? '← 返回概览' : '查看明细' }}
         <span class="kbd-hint">空格</span>
