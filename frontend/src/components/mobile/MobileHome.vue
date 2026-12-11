@@ -151,7 +151,9 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
  * 读起来像页面没加载完。底部留白交给下面的弹性占位，主按钮始终贴着拇指。
  */
 .body {
-  flex: 1 1 auto;
+  /* 只伸不缩：横屏时可用高度只有 390，一缩页面的块就会溢出到按钮下面叠住
+     （实测 844x390 里「3h」那一行被按钮盖掉）。让它保持内容高度，交给外层滚动 */
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   /* 两块表单紧挨着排（它们是一件事），空白统一落在表单与主按钮之间：
@@ -170,6 +172,9 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
 }
 .block {
   margin: 0;
+  /* 横屏（可用高度只有 390）时 flex 会把这两块压扁，压到 2px 什么都不剩。
+     让它们保持自身高度、由外层滚动，而不是被挤 */
+  flex: none;
 }
 .label {
   display: block;
@@ -293,6 +298,7 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
 }
 /* 本机信息卡：1px 描边 + 纸底，不用投影；两行之间只隔一条发丝线 */
 .meta {
+  flex: none;
   margin-top: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);

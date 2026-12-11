@@ -281,7 +281,10 @@ watch(
     >
       <button class="prov-head" :class="{ open: p.open }" @click="toggle(p.province)">
         <span class="prov-name">{{ p.province }}</span>
-        <span class="prov-meta">{{ p.cities.length }} 市 · 最快 {{ duration(p.minMinutes) }}</span>
+        <span class="prov-meta">
+          <span class="pm-cities">{{ p.cities.length }} 市</span>
+          <span class="pm-fast">最快 {{ duration(p.minMinutes) }}</span>
+        </span>
         <span class="chev" :class="{ open: p.open }"></span>
       </button>
 
@@ -368,11 +371,20 @@ watch(
   letter-spacing: 0.04em;
 }
 .prov-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   margin-left: auto;
   font-size: 11px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
+}
+/* 「最快 300分」最长五六个字，给固定宽度右对齐：各省级行的时间才会竖着对齐 */
+.pm-fast {
+  width: 5.6em;
+  text-align: right;
+  white-space: nowrap;
 }
 /* 用旋转的边框画箭头，省一个图标资源 */
 .chev {
@@ -524,25 +536,34 @@ watch(
   color: var(--muted);
   flex: none;
 }
+/*
+ * 站点行三列也固定宽：min-width 只在值短的时候顶用，值一长（¥107、128 趟）
+ * 整列就被推歪。固定宽 + 右对齐，右边缘才真的成一条线。
+ */
 .st-meta {
   margin-left: auto;
+  width: 5.4em;
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
   flex: none;
+  text-align: right;
+  white-space: nowrap;
 }
 .st-price {
   color: var(--accent);
   font-variant-numeric: tabular-nums;
   flex: none;
-  min-width: 38px;
+  width: 4.8em;
   text-align: right;
+  white-space: nowrap;
 }
 .st-trips {
   color: var(--muted);
   font-size: 11px;
   flex: none;
-  min-width: 34px;
+  width: 4.2em;
   text-align: right;
+  white-space: nowrap;
 }
 .st-more {
   padding: 7px 0 2px;
@@ -556,6 +577,30 @@ watch(
   font-size: 11px;
   color: var(--muted);
 }
+/*
+ * 320 宽的老机型（Galaxy A 系列、部分千元机）：三列固定宽加起来会把站名挤没，
+ * 「东莞南」只剩 30px 就被裁了。窄屏把列收窄、两侧留白也收一档。
+ */
+@media (max-width: 360px) {
+  .st-meta {
+    width: 4.6em;
+  }
+  .st-price {
+    width: 4.2em;
+  }
+  .st-trips {
+    width: 3.2em;
+  }
+  .stations {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .city-list {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}
+
 .wx-credit {
   padding: 14px 16px 0;
   font-size: 9px;
