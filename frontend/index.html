@@ -15,7 +15,38 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="高铁旅人" />
-    <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png" />
+    <!--
+      为什么这段要在 head 里同步跑：
+
+      iOS「添加到主屏幕」抓图标时，会另发一个**不带 Cookie** 的请求。当前托管
+      （WorkBuddy）在没有 Cookie 时对所有子资源一律 403 —— 实测同一路径带
+      ?sharecode= 立刻 200，且不依赖 Cookie。于是 Safari 取不到图标，退回用标题
+      首字画一个「高」字方块，首页上就是那个丑图标。
+
+      图标是在用户点「添加到主屏幕」时才抓的（页面脚本早已执行完），所以这里按
+      当前 URL 的 sharecode 把三条链接改写一次就够。换到无门禁的托管（Cloudflare
+      Pages）后这段等于空操作，留着也无害。
+    -->
+    <script>
+      ;(function () {
+        var code
+        try {
+          code = new URLSearchParams(location.search).get('sharecode')
+        } catch (e) {
+          return
+        }
+        if (!code) return
+        var links = document.querySelectorAll(
+          'link[rel="apple-touch-icon"], link[rel="icon"], link[rel="manifest"]'
+        )
+        for (var i = 0; i < links.length; i++) {
+          var el = links[i]
+          if (el.href.indexOf('sharecode=') !== -1) continue
+          el.href = el.href + (el.href.indexOf('?') === -1 ? '?' : '&') + 'sharecode=' + encodeURIComponent(code)
+        }
+      })()
+    </script>
     <title>高铁旅人 · The Passenger</title>
   </head>
   <body>

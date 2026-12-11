@@ -311,3 +311,35 @@ python tools/visit_stats.py --ns tp-verify   # 验证用的临时命名空间
   `launch / d-20261211 / newdevice / search / theme-dark` 五个键都能按预期加一。
 
 隐私口径：只有计数，没有 Cookie、没有设备标识、不传城市名与任何查询内容。
+
+---
+
+## 9. iOS 首页图标变成「高」字方块（已修，2026-12-11）
+
+现象：iPhone 上「添加到主屏幕」后，图标不是车厢图案，而是一个灰底大字「高」。
+
+根因不在图标本身（`apple-touch-icon-180.png` 是 180×180、不透明 RGB、奶油底），
+而在**这个托管抓图标的请求不带 Cookie**。实测：
+
+| 请求 | 结果 |
+|---|---|
+| `GET /icons/apple-touch-icon-180.png`（无 Cookie） | **403** |
+| `GET /icons/apple-touch-icon-180.png?sharecode=…`（无 Cookie） | 200 `image/png` 11041 B |
+
+Safari 拿不到图，就退回用页面标题首字画一个方块 —— 标题是「高铁旅人」，于是成了「高」。
+
+修法：`index.html` 的 `<head>` 里放一段同步脚本，按当前 URL 的 `sharecode`
+把 `apple-touch-icon` / `icon` / `manifest` 三条链接各加一个查询参数。
+图标是在用户点「添加到主屏幕」时才抓的，那时脚本早已执行完，所以来得及。
+
+换到无门禁的托管（Cloudflare Pages）后这段等于空操作，留着也无害。
+
+### 已经加过旧图标的人怎么换
+
+iOS 会缓存图标，光删掉重加有时还是旧图。按这个顺序：
+
+1. 长按桌面图标 → 删除 App
+2. Safari 里打开**带 `?sharecode=` 的完整链接**，下拉刷新一次
+3. 分享 ↑ → 添加到主屏幕
+
+新链接的图标 URL 带了 `?sharecode=`，等于换了个地址，缓存自然失效。
