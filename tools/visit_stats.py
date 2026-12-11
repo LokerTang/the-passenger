@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import urllib.error
+import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -27,18 +28,30 @@ BASE = "https://abacus.jasoncameron.dev"
 DEFAULT_NS = "the-passenger"
 
 
-def read(ns: str, key: str) -> int:
-    """读一个计数器。还没人碰过的键是 404，按 0 算。"""
+def read(ns: str, key: str, tries: int = 3) -> int:
+    """读一个计数器。还没人碰过的键是 404，按 0 算。
+
+    并发多了这个服务会掐连接（URLError），所以带两次重试、并发也压在 4 —— 键一共
+    十来个，顺序读也就两秒，没必要为快一倍把准确性搭进去。
+    """
     url = f"{BASE}/get/{ns}/{urllib.parse.quote(key)}"
-    try:
-        with urllib.request.urlopen(url, timeout=12) as r:
-            return int(json.loads(r.read().decode("utf-8")).get("value") or 0)
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return 0
-        raise
-    except (urllib.error.URLError, TimeoutError):
-        return -1  # 网络不通：和"真的是 0"分开，否则会误判成没人用
+    for attempt in range(tries):
+        try:
+            with urllib.request.urlopen(url, timeout=12) as r:
+                return int(json.loads(r.read().decode("utf-8")).get("value") or 0)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return 0
+            if e.code in (429, 500, 502, 503) and attempt < tries - 1:
+                time.sleep(0.4 * (attempt + 1))
+                continue
+            raise
+        except (urllib.error.URLError, TimeoutError):
+            if attempt < tries - 1:
+                time.sleep(0.4 * (attempt + 1))
+                continue
+            return -1  # 网络不通：和"真的是 0"分开，否则会误判成没人用
+    return -1
 
 
 def bar(n: int, width: int = 24) -> str:
@@ -62,7 +75,7 @@ def main() -> int:
     fixed = ["launch", "launch-app", "launch-desktop", "newdevice", "standalone", "search",
              "theme-light", "theme-dark", "theme-auto"]
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         day_vals = list(pool.map(lambda k: read(args.ns, k), day_keys))
         vals = dict(zip(fixed, pool.map(lambda k: read(args.ns, k), fixed)))
 
