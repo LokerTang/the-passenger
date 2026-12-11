@@ -464,7 +464,9 @@ watch(
 .city-wx {
   display: flex;
   align-items: center;
-  gap: 6px;
+  /* 词槽 4 个字宽，三字的词天然留出半个字空档；再叠一个大间距，
+     数字就被推得离词很远。槽宽不动，间距收到 2px */
+  gap: 2px;
   margin-top: 5px;
   font-size: 11.5px;
   color: var(--muted);
@@ -477,14 +479,17 @@ watch(
 }
 .mwx-temp {
   flex: none;
-  width: 3.4em;
+  width: 3.1em;
   text-align: right;
+  white-space: nowrap;
   color: var(--ink-2);
 }
 .mwx-feel {
   flex: none;
-  width: 4.8em;
+  /* 「体感 12.1°」放 4.6em 会折成两行 —— 折行比留白更难看，宁可放宽 */
+  width: 5.4em;
   text-align: right;
+  white-space: nowrap;
   color: var(--muted);
 }
 .wx-muted {
