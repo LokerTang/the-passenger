@@ -18,6 +18,8 @@ defineProps<{
   hasDataUpdate: boolean
   hasLast: boolean
   lastLabel: string
+  /** 当前外观的中文名（日常 / 深色 / 跟随系统），只用来显示 */
+  appearance: string
 }>()
 
 const emit = defineEmits<{
@@ -27,6 +29,7 @@ const emit = defineEmits<{
   (e: 'open-picker'): void
   (e: 'open-data'): void
   (e: 'resume'): void
+  (e: 'open-appearance'): void
 }>()
 
 const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
@@ -91,6 +94,11 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
       <button v-if="hasLast" class="meta-row" @click="emit('resume')">
         <span class="mr-key">最近查询</span>
         <span class="mr-val">{{ lastLabel }}</span>
+        <span class="mr-chev">›</span>
+      </button>
+      <button class="meta-row" @click="emit('open-appearance')">
+        <span class="mr-key">外观</span>
+        <span class="mr-val">{{ appearance }}</span>
         <span class="mr-chev">›</span>
       </button>
     </section>
@@ -184,7 +192,7 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
   text-align: left;
 }
 .city-btn:active {
-  background: #f5f3ec;
+  background: var(--hover);
 }
 .city-name {
   font-family: var(--serif);
@@ -216,11 +224,11 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
 .chip:active {
   border-color: var(--ink-2);
 }
-/* 选中态用墨色：红色只留给"可达、车程、票价"这些数据 */
+/* 选中态用控件色：红色只留给"可达、车程、票价"这些数据 */
 .chip.on {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: var(--bar-ink);
+  border-color: var(--control);
+  background: var(--control);
+  color: var(--control-ink);
 }
 .seg {
   display: flex;
@@ -243,8 +251,8 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
   transition: background 0.15s, color 0.15s;
 }
 .seg-btn.on {
-  background: var(--ink);
-  color: var(--bar-ink);
+  background: var(--control);
+  color: var(--control-ink);
   font-weight: 600;
 }
 .hint {
@@ -267,8 +275,8 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
   padding: 16px;
   border: 0;
   border-radius: var(--radius-sm);
-  background: var(--ink);
-  color: var(--bar-ink);
+  background: var(--control);
+  color: var(--control-ink);
   font-size: 14.5px;
   letter-spacing: 0.16em;
   cursor: pointer;
@@ -277,7 +285,7 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
 
 .go:active:not(:disabled) {
   transform: translateY(1px);
-  background: #24312b;
+  background: var(--control-press);
 }
 .go:disabled {
   opacity: 0.65;
@@ -306,7 +314,7 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
   border-top: 1px solid var(--line);
 }
 .meta-row:active {
-  background: #f5f3ec;
+  background: var(--hover);
 }
 .mr-key {
   flex: none;

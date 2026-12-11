@@ -292,10 +292,10 @@ function submit(): void {
   text-align: left;
   cursor: pointer;
 }
-/* 选中用墨色描边：红色在这套界面里只表示"可达/车程"这类数据 */
+/* 选中用控件色描边：红色在这套界面里只表示"可达/车程"这类数据 */
 .item.on {
-  border-color: var(--ink);
-  background: #f5f3ec;
+  border-color: var(--control);
+  background: var(--hover);
 }
 .item.small {
   padding: 7px 12px;

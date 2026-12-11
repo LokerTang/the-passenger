@@ -4,8 +4,9 @@
  * 三条取舍：
  *   1. 深墨绿只出现在顶栏一条（"站牌"），其余全是浅色纸面 —— 靠结构而不是
  *      阴影/渐变制造层级，去掉一层装饰反而更贵气；
- *   2. 唯一的强调色（氧化铁红）只服务"可达、车程、票价"这类数据，
- *      界面控件一律用墨色深浅表达状态，避免到处是橙红色按钮；
+ *   2. 唯一的强调色（氧化铁红）只服务"可达、车程、票价"这类数据；
+ *      控件用自己的深松色，与正文的墨分开 —— 早先两者共用一个 --ink，
+ *      结果主按钮在纸面上像一块黑铁，调浅又会把正文一起带灰；
  *   3. 圆角收到 6/10，取消投影与渐变，改用 1px 描边和底色差。
  */
 
@@ -24,11 +25,108 @@
   /* 站牌深色条 */
   --bar: #141b18;
   --bar-ink: #f4f1e8;
+
+  /* 控件色：主按钮、选中城市、选中时段、排序标签共用一套。
+     和正文墨分开之后，按钮可以比字浅一档而不影响可读性 */
+  --control: #27473c;
+  --control-ink: #f4f1e8;
+  --control-press: #1e3a30;
+  --hover: #f5f3ec;
+  --card-hover: #fdfcf8;
+
+  /* 地图图版：底比纸深一档，陆地比底亮一档，可达省再亮一档 */
+  --shade: #e9e6dd;
+  --map-land: #f8f6ef;
+  --map-land-hi: #f2efe5;
+  --map-line: #ddd9cd;
+  --map-edge: #b3c4b8;
+  --map-label: #3f4d45;
+  --map-1: #dde6df;
+  --map-2: #d7e2da;
+  --map-3: #d1ded5;
+  --map-4: #cbdad0;
+  --map-5: #c5d6cb;
+  /* 起点圆点：外圈用纸色把点和图版隔开 */
+  --map-origin: #151c19;
+  --map-origin-ring: #fbfaf5;
+  --map-dot-ring: rgba(255, 255, 255, 0.85);
+  --map-tip-bg: rgba(255, 253, 249, 0.97);
+  --map-tip-line: #ddd3c0;
+  --map-tip-ink: #221f1b;
+  --legend-bg: rgba(251, 250, 245, 0.82);
+
+  --warn-text: #8a5a1e;
+  --warn-bg: #fdf3e0;
+  --warn-line: #f0dcb8;
+  --warn-dot: #d89b2c;
+  --scroll: #d8cfbf;
+  --scroll-hi: #c4b8a2;
+
   --shadow: 0 2px 10px rgba(28, 34, 30, 0.07);
   --radius: 10px;
   --radius-sm: 6px;
   --serif: 'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', 'STSong', SimSun, serif;
   --sans: 'PingFang SC', 'Microsoft YaHei', 'Hiragino Sans GB', system-ui, -apple-system, sans-serif;
+
+  /* 让原生控件（滚动条、搜索框光标、日期选择器）跟着主题走 */
+  color-scheme: light;
+}
+
+/*
+ * 深色：不是把浅色反过来，而是另起一张"夜里的纸"。
+ * 底色带一点绿，字是暖白 —— 纯黑配纯白会像开发工具，也不像出行产品。
+ * 控件从深松提亮到 #35604f：在深底上若还压着 #27473c，按钮会陷进背景里。
+ */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --paper: #141816;
+  --paper-2: #1c2220;
+  --ink: #e9e6dc;
+  --ink-2: #c0c5bb;
+  --muted: #8c948a;
+  --line: #2b322e;
+  --line-strong: #3c443f;
+  --accent: #cf7050;
+  --accent-soft: #2b211c;
+  --teal: #6fa891;
+  --teal-soft: #1d2925;
+  --bar: #0e1210;
+  --bar-ink: #e9e6dc;
+
+  --control: #35604f;
+  --control-ink: #eef7f2;
+  --control-press: #2a4d40;
+  --hover: #222927;
+  --card-hover: #232a27;
+
+  --shade: #101413;
+  --map-land: #1a211d;
+  --map-land-hi: #212925;
+  --map-line: #313a34;
+  --map-edge: #4d6a5b;
+  --map-label: #b9c3ba;
+  /* 近亮远暗，和浅色下"近浅远深"是同一个方向 */
+  --map-1: #446a55;
+  --map-2: #3c5f4c;
+  --map-3: #345343;
+  --map-4: #2d473a;
+  --map-5: #263d32;
+  --map-origin: #e9e6dc;
+  --map-origin-ring: #1c2220;
+  --map-dot-ring: rgba(20, 24, 22, 0.7);
+  --map-tip-bg: rgba(28, 34, 32, 0.97);
+  --map-tip-line: #3c443f;
+  --map-tip-ink: #e9e6dc;
+  --legend-bg: rgba(20, 24, 22, 0.82);
+
+  --warn-text: #dda95f;
+  --warn-bg: #2a2318;
+  --warn-line: #4a3d26;
+  --warn-dot: #d89b2c;
+  --scroll: #38403b;
+  --scroll-hi: #4a524c;
+
+  --shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 }
 
 * {
@@ -59,11 +157,11 @@ button {
   height: 9px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #d8cfbf;
+  background: var(--scroll);
   border-radius: 8px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #c4b8a2;
+  background: var(--scroll-hi);
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -151,7 +249,7 @@ button {
   background: var(--teal);
 }
 .dot.warn {
-  background: #d89b2c;
+  background: var(--warn-dot);
 }
 
 /* ---------------------------------------------------------------- layout */
@@ -273,11 +371,11 @@ button {
   color: var(--ink);
 }
 
-/* 选中态用墨色而不是强调红：红只留给数据 */
+/* 选中态用控件色而不是强调红：红只留给数据 */
 .chip.on {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--bar-ink);
+  background: var(--control);
+  border-color: var(--control);
+  color: var(--control-ink);
 }
 
 /* slider */
@@ -376,14 +474,14 @@ input[type='range']:focus-visible {
   padding: 15px;
   font-size: 14.5px;
   letter-spacing: 0.14em;
-  color: var(--bar-ink);
-  background: var(--ink);
+  color: var(--control-ink);
+  background: var(--control);
   cursor: pointer;
   transition: background 0.15s, transform 0.12s;
 }
 
 .primary-btn:hover:not(:disabled) {
-  background: #24312b;
+  background: var(--control-press);
 }
 
 .primary-btn:active:not(:disabled) {
@@ -462,9 +560,9 @@ input[type='range']:focus-visible {
 .notice {
   font-size: 12px;
   line-height: 1.7;
-  color: #8a5a1e;
-  background: #fdf3e0;
-  border: 1px solid #f0dcb8;
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-line);
   border-radius: 10px;
   padding: 10px 12px;
 }
@@ -499,7 +597,7 @@ input[type='range']:focus-visible {
   position: relative;
   min-height: 0;
   border-bottom: 1px solid var(--line);
-  background: #e9e6dd;
+  background: var(--shade);
 }
 
 .map-canvas {
@@ -539,7 +637,7 @@ input[type='range']:focus-visible {
   height: 5px;
   border-radius: 3px;
   margin: 6px 0 4px;
-  background: linear-gradient(90deg, #dfe8e2, #c8d8cf, #b0c8bc, #97b7a8, #7ea694);
+  background: linear-gradient(90deg, var(--map-1), var(--map-2), var(--map-3), var(--map-4), var(--map-5));
 }
 
 .legend-ticks {
@@ -619,8 +717,8 @@ input[type='range']:focus-visible {
 }
 
 .sort-tabs button.on {
-  background: var(--ink);
-  color: var(--bar-ink);
+  background: var(--control);
+  color: var(--control-ink);
 }
 
 .sort-tabs button.share-btn {
@@ -712,7 +810,7 @@ input[type='range']:focus-visible {
 /* 悬停只换描边与底色：位移+投影是"通用卡片"的默认动作，这里刻意不用 */
 .card:hover {
   border-color: var(--line-strong);
-  background: #fdfcf8;
+  background: var(--card-hover);
 }
 
 .card.active {
@@ -1141,8 +1239,8 @@ input[type='range']:focus-visible {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: var(--ink);
-  color: #fff;
+  background: var(--control);
+  color: var(--control-ink);
   font-size: 11px;
   display: flex;
   align-items: center;
@@ -1311,4 +1409,23 @@ input[type='range']:focus-visible {
 .empty-state.onboard .big {
   font-size: 16px;
   margin-bottom: 2px;
+}
+
+/* ------------------------------------------------- 移动端底部抽屉 */
+/* 数据更新与外观两个抽屉共用同一套进出场：遮罩淡入，面板从下往上推 */
+.sheet-enter-active,
+.sheet-leave-active {
+  transition: opacity 0.22s ease;
+}
+.sheet-enter-active .panel,
+.sheet-leave-active .panel {
+  transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.sheet-enter-from,
+.sheet-leave-to {
+  opacity: 0;
+}
+.sheet-enter-from .panel,
+.sheet-leave-to .panel {
+  transform: translateY(100%);
 }

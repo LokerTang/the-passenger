@@ -187,7 +187,7 @@ function onProvince(p: string): void {
   flex: none;
   height: 23vh;
   min-height: 132px;
-  background: #e9e6dd;
+  background: var(--shade);
   /* 只读地图：不接收任何触摸手势，避免与整页下拉返回抢事件 */
   touch-action: pan-y;
   overflow: hidden;
@@ -200,7 +200,7 @@ function onProvince(p: string): void {
   right: 0;
   bottom: 0;
   height: 18px;
-  background: linear-gradient(180deg, rgba(233, 230, 221, 0), #e9e6dd);
+  background: linear-gradient(180deg, transparent, var(--shade));
   pointer-events: none;
 }
 .legend {
@@ -213,7 +213,7 @@ function onProvince(p: string): void {
   gap: 5px;
   padding: 3px 7px;
   border-radius: 4px;
-  background: rgba(251, 250, 245, 0.82);
+  background: var(--legend-bg);
   font-size: 9.5px;
   letter-spacing: 0.02em;
   color: var(--muted);
@@ -223,7 +223,7 @@ function onProvince(p: string): void {
   width: 42px;
   height: 4px;
   border-radius: 2px;
-  background: linear-gradient(90deg, #dfe8e2, #c8d8cf, #b0c8bc, #97b7a8, #7ea694);
+  background: linear-gradient(90deg, var(--map-1), var(--map-2), var(--map-3), var(--map-4), var(--map-5));
 }
 .lg-hint {
   color: var(--ink-2);

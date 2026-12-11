@@ -171,3 +171,25 @@ def test_home_cities_have_static_data():
 
     missing = required - available
     assert not missing, f"首页会点到的城市没有离线数据（打开即查不到）：{sorted(missing)}"
+
+
+def _theme_blocks() -> tuple[set[str], set[str]]:
+    css = (ROOT / "frontend" / "src" / "styles.css").read_text(encoding="utf-8")
+    light = re.search(r":root\s*\{(.*?)\n\}", css, re.S)
+    dark = re.search(r":root\[data-theme='dark'\]\s*\{(.*?)\n\}", css, re.S)
+    assert light and dark, "styles.css 缺少 :root 或 :root[data-theme='dark']"
+    names = lambda block: set(re.findall(r"(--[\w-]+)\s*:", block.group(1)))  # noqa: E731
+    return names(light), names(dark)
+
+
+def test_dark_theme_covers_every_color_token():
+    """深色主题必须覆盖日常主题的全部颜色令牌。
+
+    漏一个的后果不会报错：那块地方在深色下会悄悄用浅色值，比如整页变深之后
+    卡片还是米白，或者按钮糊在背景里 —— 只有人肉眼能发现。这条断言把它挡在提交前。
+    结构类令牌（圆角、字体）两套共用，不必重复声明。
+    """
+    light, dark = _theme_blocks()
+    shared = {"--radius", "--radius-sm", "--serif", "--sans"}
+    missing = (light - shared) - dark
+    assert not missing, f"深色主题缺少这些令牌：{sorted(missing)}"

@@ -233,7 +233,7 @@ function busyText(): string {
   color: var(--ink-2, #6f675d);
 }
 .msg-err {
-  color: #b4462f;
+  color: var(--accent);
 }
 .msg-ok {
   color: var(--teal, #2f7d73);
@@ -267,20 +267,4 @@ function busyText(): string {
   color: var(--muted, #6f675d);
 }
 
-.sheet-enter-active,
-.sheet-leave-active {
-  transition: opacity 0.22s ease;
-}
-.sheet-enter-active .panel,
-.sheet-leave-active .panel {
-  transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1);
-}
-.sheet-enter-from,
-.sheet-leave-to {
-  opacity: 0;
-}
-.sheet-enter-from .panel,
-.sheet-leave-to .panel {
-  transform: translateY(100%);
-}
 </style>

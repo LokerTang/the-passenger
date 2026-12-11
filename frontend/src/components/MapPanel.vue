@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 // 首屏不必等它下载/解析（type-only 导入不参与打包）。
 import type { ECharts } from 'echarts'
 import type { ReachResult } from '../api'
+import { resolvedTheme } from '../theme'
 
 const props = defineProps<{
   points: ReachResult['points']
@@ -39,7 +40,57 @@ const detailMode = ref(false)
 // 车程分档只用同一个色相（青灰绿）的深浅，不用"绿-黄-橙-红"彩虹渐变：
 // 彩虹式分档看起来像默认的仪表盘配色，而且会让"红=慢"和"红点=车站"两个语义打架。
 // 近的浅、远的深，唯一的高饱和色留给车站圆点。
-const LIGHT = ['#dde6df', '#d7e2da', '#d1ded5', '#cbdad0', '#c5d6cb']
+//
+// 颜色本身写在 styles.css 的令牌里（深色主题另有一套）：canvas 读不到 CSS 变量，
+// 只能在这里取一次计算值。所以主题一变必须重画，否则地图会停在旧配色上。
+function cssVar(name: string): string {
+  if (typeof window === 'undefined') return ''
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+}
+
+interface Palette {
+  ramp: string[]
+  edge: string
+  label: string
+  land: string
+  landHi: string
+  line: string
+  origin: string
+  originRing: string
+  dotRing: string
+  dotHi: string
+  accent: string
+  tipBg: string
+  tipLine: string
+  tipInk: string
+  paper: string
+}
+
+function palette(): Palette {
+  return {
+    ramp: [1, 2, 3, 4, 5].map((i) => cssVar(`--map-${i}`)),
+    edge: cssVar('--map-edge'),
+    label: cssVar('--map-label'),
+    land: cssVar('--map-land'),
+    landHi: cssVar('--map-land-hi'),
+    line: cssVar('--map-line'),
+    origin: cssVar('--map-origin'),
+    originRing: cssVar('--map-origin-ring'),
+    dotRing: cssVar('--map-dot-ring'),
+    dotHi: cssVar('--accent'),
+    accent: cssVar('--accent'),
+    tipBg: cssVar('--map-tip-bg'),
+    tipLine: cssVar('--map-tip-line'),
+    tipInk: cssVar('--map-tip-ink'),
+    paper: cssVar('--paper'),
+  }
+}
+
+// 图例小色块的底色（模板里要用，跟着主题走）
+const swatchColor = computed(() => {
+  resolvedTheme.value
+  return detailMode.value ? cssVar('--accent') : cssVar('--map-2')
+})
 
 // 省份名归一化：数据里是「河北省/内蒙古自治区」全称，china.json 里是「河北/内蒙古」简称
 const SPECIAL_PROV: Record<string, string> = {
@@ -112,10 +163,10 @@ const NATION_BBOX: number[][] = [
   [136, 54],
 ]
 
-function lightFor(minutes: number): string {
+function lightFor(minutes: number, ramp: string[]): string {
   const max = Math.max(props.maxMinutes, 60)
   const t = Math.min(1, Math.max(0, minutes / max))
-  return LIGHT[Math.min(LIGHT.length - 1, Math.floor(t * LIGHT.length))]
+  return ramp[Math.min(ramp.length - 1, Math.floor(t * ramp.length))]
 }
 
 function fmtMinutes(m: number): string {
@@ -151,6 +202,7 @@ function animateBBox(target: number[][], duration = 520) {
 function render(animate = false) {
   const c = chart.value
   if (!c) return
+  const p = palette()
   hasData.value = props.points.length > 0
 
   const aggMap = new Map(provAgg.value.map((a) => [a.prov, a]))
@@ -172,8 +224,8 @@ function render(animate = false) {
         return a
           ? {
               name,
-              itemStyle: { areaColor: lightFor(a.minMinutes), borderColor: '#b3c4b8', borderWidth: 0.8 },
-              label: { show: true, formatter: name, color: '#3f4d45', fontSize: 10 },
+              itemStyle: { areaColor: lightFor(a.minMinutes, p.ramp), borderColor: p.edge, borderWidth: 0.8 },
+              label: { show: true, formatter: name, color: p.label, fontSize: 10 },
             }
           : {
               name,
@@ -183,11 +235,11 @@ function render(animate = false) {
       })
     : provAgg.value.map((a) => ({
         name: a.prov,
-        itemStyle: { areaColor: lightFor(a.minMinutes), borderColor: '#b3c4b8', borderWidth: 0.9 },
+        itemStyle: { areaColor: lightFor(a.minMinutes, p.ramp), borderColor: p.edge, borderWidth: 0.9 },
         label: {
           show: true,
           formatter: a.prov,
-          color: '#3f4d45',
+          color: p.label,
           fontSize: 11,
           fontWeight: 'normal',
         },
@@ -195,18 +247,19 @@ function render(animate = false) {
 
   // 明细或查询中才画车站（纯红点，不再有等时圈彩圈）
   const dotPoints = focus
-    ? props.points.filter((p) => normProv(p.province) === focus || p.province === focus)
+    ? props.points.filter((pt) => normProv(pt.province) === focus || pt.province === focus)
     : props.points
+  // 注意别用 p 当回调参数：外层 p 是调色板，重名后颜色会跟着变成站点对象
   const scatter = showDots
-    ? dotPoints.map((p) => ({
-        name: p.name,
-        value: [p.lng, p.lat, p.minutes],
-        place: p.place,
-        city: p.city,
-        province: p.province,
-        price: p.price,
-        trains: p.trains,
-        symbolSize: Math.min(13, 4.5 + Math.log2(p.trains + 1) * 2),
+    ? dotPoints.map((pt) => ({
+        name: pt.name,
+        value: [pt.lng, pt.lat, pt.minutes],
+        place: pt.place,
+        city: pt.city,
+        province: pt.province,
+        price: pt.price,
+        trains: pt.trains,
+        symbolSize: Math.min(13, 4.5 + Math.log2(pt.trains + 1) * 2),
       }))
     : []
 
@@ -221,8 +274,8 @@ function render(animate = false) {
           ...(props.readonly ? {} : { rippleEffect: { scale: 2, brushType: 'stroke', period: 5 } }),
           symbolSize: props.readonly ? 8 : 7,
           itemStyle: {
-            color: '#151c19',
-            borderColor: '#fbfaf5',
+            color: p.origin,
+            borderColor: p.originRing,
             borderWidth: 2,
           },
           zlevel: 3,
@@ -245,9 +298,9 @@ function render(animate = false) {
         regions,
         // 陆地比图版底色亮一档，省界用比陆地深一档的细线：地图靠这两级色差立住，
         // 不再用阴影或渐变
-        itemStyle: { areaColor: '#f8f6ef', borderColor: '#ddd9cd', borderWidth: 0.8 },
+        itemStyle: { areaColor: p.land, borderColor: p.line, borderWidth: 0.8 },
         emphasis: {
-          itemStyle: { areaColor: '#f2efe5' },
+          itemStyle: { areaColor: p.landHi },
           label: { show: false },
         },
         select: { disabled: true },
@@ -255,11 +308,11 @@ function render(animate = false) {
       tooltip: {
         show: !props.readonly,
         trigger: 'item',
-        backgroundColor: 'rgba(255,253,249,0.97)',
-        borderColor: '#ddd3c0',
+        backgroundColor: p.tipBg,
+        borderColor: p.tipLine,
         borderWidth: 1,
         padding: [9, 12],
-        textStyle: { color: '#221f1b', fontSize: 12 },
+        textStyle: { color: p.tipInk, fontSize: 12 },
         formatter: (p: any) => {
           if (p.seriesType === 'scatter') {
             const d = p.data || {}
@@ -274,14 +327,14 @@ function render(animate = false) {
             const trains = Number.isFinite(d.trains) ? `${d.trains} 趟` : '—'
             const dur = hasMin ? `${h ? h + ' 小时 ' : ''}${m} 分` : '—'
             return `<b style="font-family:serif;font-size:14px">${place}</b>
-              <div style="color:#867e73;font-size:11px;margin-top:2px">${where} · ${d.name || ''}</div>
+              <div style="color:var(--muted);font-size:11px;margin-top:2px">${where} · ${d.name || ''}</div>
               <div style="margin-top:6px">最快 <b>${dur}</b> · ${price} · ${trains}</div>`
           }
           if (!detail && p.componentType === 'geo') {
             const a = aggMap.get(p.name)
             if (!a) return ''
             return `<b style="font-family:serif;font-size:14px">${a.prov}</b>
-              <div style="margin-top:4px;color:#867e73;font-size:11px">可直达 ${a.count} 站 · ${a.cities} 个市</div>
+              <div style="margin-top:4px;color:var(--muted);font-size:11px">可直达 ${a.count} 站 · ${a.cities} 个市</div>
               <div style="margin-top:2px">最快 <b>${fmtMinutes(a.minMinutes)}</b></div>`
           }
           return ''
@@ -297,8 +350,8 @@ function render(animate = false) {
                 coordinateSystem: 'geo',
                 data: scatter,
                 itemStyle: {
-                  color: '#a13b23',
-                  borderColor: 'rgba(255,255,255,0.85)',
+                  color: p.accent,
+                  borderColor: p.dotRing,
                   borderWidth: 0.6,
                   // 阴影在几百个点上逐个合成非常慢，只读模式直接去掉
                   ...(props.readonly
@@ -307,7 +360,7 @@ function render(animate = false) {
                 },
                 emphasis: {
                   scale: props.readonly ? 1 : 1.7,
-                  itemStyle: { color: '#7d2c19', borderColor: '#151c19', borderWidth: 1.2 },
+                  itemStyle: { color: p.accent, borderColor: p.origin, borderWidth: 1.2 },
                 },
                 zlevel: 2,
               },
@@ -448,6 +501,10 @@ watch(
   },
 )
 
+// 切主题：canvas 里的颜色是取出来就定死的，不会跟着 CSS 变，必须重画一遍。
+// 这里不缓动——色调变化时视野也一起动，会让人以为查询重新跑了
+watch(resolvedTheme, () => render(false))
+
 onBeforeUnmount(() => {
   cancelAnimationFrame(rafId)
   chart.value?.dispose()
@@ -457,7 +514,7 @@ onBeforeUnmount(() => {
 function exportImage(): string | null {
   const c = chart.value
   if (!c || !hasData.value) return null
-  return c.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#f7f3ec' })
+  return c.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: cssVar('--paper') })
 }
 
 defineExpose({ resetView, exportImage, toggleDetail })
@@ -476,7 +533,7 @@ defineExpose({ resetView, exportImage, toggleDetail })
       <div v-if="!detailMode">可抵达省份</div>
       <div v-else>可直达车站（红点）</div>
       <div class="legend-row">
-        <span class="swatch" :style="{ background: detailMode ? '#a13b23' : LIGHT[1] }"></span>
+        <span class="swatch" :style="{ background: swatchColor }"></span>
         <span v-if="!detailMode">{{ provAgg.length }} 个省可抵达</span>
         <span v-else>{{ points.length }} 个车站</span>
       </div>

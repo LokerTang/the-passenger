@@ -5,6 +5,7 @@ import CountyDrawer from './components/CountyDrawer.vue'
 import ResultList from './components/ResultList.vue'
 import MobileResultList from './components/MobileResultList.vue'
 import DataUpdateSheet from './components/DataUpdateSheet.vue'
+import MobileAppearanceSheet from './components/mobile/MobileAppearanceSheet.vue'
 import MobilePager from './components/mobile/MobilePager.vue'
 import MobileHome from './components/mobile/MobileHome.vue'
 import MobileResults from './components/mobile/MobileResults.vue'
@@ -21,6 +22,7 @@ import {
   type LocalDataInfo,
 } from './dataUpdate'
 import { loadKeys, loadLastQuery, placeKey, saveKeys, saveLastQuery } from './storage'
+import { setThemeMode, themeMode, THEME_LABEL, type ThemeMode } from './theme'
 import {
   applyUpdate,
   checkUpdate,
@@ -121,6 +123,7 @@ const dataSummary = computed(() => {
 // 查询页只放查询，结果页只放结果；两者上下叠放，点查询后结果页从下方推上来
 const mobileView = ref<'home' | 'results'>('home')
 const pickerOpen = ref(false)
+const appearanceOpen = ref(false)
 const lastQuery = ref<{ origin: string; hours: number } | null>(null)
 
 const mobileCities = computed(() =>
@@ -159,6 +162,11 @@ function onMobileSetHours(h: number): void {
 
 function onMobileSearch(): void {
   runSearch(false)
+}
+
+function onPickTheme(mode: ThemeMode): void {
+  setThemeMode(mode)
+  appearanceOpen.value = false
 }
 
 function onMobileResume(): void {
@@ -974,12 +982,14 @@ onBeforeUnmount(() => {
           :has-data-update="dataHasUpdate"
           :has-last="!!lastQuery"
           :last-label="lastLabel"
+          :appearance="THEME_LABEL[themeMode]"
           @search="onMobileSearch"
           @pick="onMobilePick"
           @set-hours="onMobileSetHours"
           @open-picker="pickerOpen = true"
           @open-data="openDataSheet"
           @resume="onMobileResume"
+          @open-appearance="appearanceOpen = true"
         />
       </template>
 
@@ -1021,6 +1031,13 @@ onBeforeUnmount(() => {
       @check="checkData(true)"
       @apply="doDataUpdate"
       @reset="doDataReset"
+    />
+
+    <MobileAppearanceSheet
+      :open="appearanceOpen"
+      :mode="themeMode"
+      @close="appearanceOpen = false"
+      @pick="onPickTheme"
     />
   </div>
 
@@ -1323,6 +1340,7 @@ onBeforeUnmount(() => {
       @apply="doDataUpdate"
       @reset="doDataReset"
     />
+
   </div>
 </template>
 
@@ -1397,8 +1415,8 @@ onBeforeUnmount(() => {
   padding: 7px 10px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: var(--ink);
-  color: #fdf9f0;
+  background: var(--control);
+  color: var(--control-ink);
   font-size: 12px;
   cursor: pointer;
   font-family: inherit;
