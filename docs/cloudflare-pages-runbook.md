@@ -9,6 +9,84 @@
 
 ---
 
+## 0. 从零开始：账号与域名（没有域名也能走）
+
+顺序建议：**先注册账号 → 先建项目传一版 → 用 `pages.dev` 验证整条链路 → 再买域名绑上去**。
+域名注册和 NS 生效要等，不必让整件事卡在那一步。
+
+### 0.1 注册 Cloudflare 账号
+
+1. 打开 `https://dash.cloudflare.com/sign-up`，邮箱 + 密码，收验证邮件
+2. 免费套餐**不需要信用卡**（只有升级付费才要）
+3. 国内访问控制台可能慢、人机验证反复弹，换网络或重试即可，不必挂代理也能完成
+4. 注册完**一定开两步验证**（Settings → Authentication）：账号丢了，域名和站点一起丢
+
+### 0.2 域名从哪来
+
+| 路径 | 价格 | 支付 | 备注 |
+|---|---|---|---|
+| **Cloudflare Registrar** | 成本价，无溢价 | 需要国际信用卡 / PayPal | 注册即托管在 CF，无需改 NS |
+| **国内注册商**（阿里云 / 腾讯云） | `.com` 约 ¥70–90/年 | 支付宝 | 需**域名实名认证**，1–2 天 |
+
+没有国际卡就走国内注册商，完全够用。两个注意点：
+
+- **`.cn` 不建议**：实名更严，且以后若迁到境内服务器要备案。个人项目用 `.com` 省心
+- **实名没通过之前，NS 改了也不解析** —— 先确认实名状态是「已实名」
+
+关于备案：**用 Cloudflare 的海外节点不需要 ICP 备案**。备案只针对境内服务器/接入商，
+域名注册在阿里云也不会因此要求备案 —— 除非你以后把站搬到国内 OSS/COS。
+
+### 0.3 把域名交给 Cloudflare
+
+1. 控制台 → **Add a site** → 输入域名 → 选 **Free**
+2. CF 会扫一遍现有 DNS 记录（新域名基本是空的，无所谓）
+3. 到注册商的域名管理页，把 **DNS 服务器** 改成 CF 给的那两个
+   （形如 `xxx.ns.cloudflare.com` / `yyy.ns.cloudflare.com`）
+4. 生效时间从几分钟到 24 小时不等；CF 会发邮件说 site is active
+
+### 0.4 建 Pages 项目并传第一版
+
+```bash
+cd frontend
+npm i -D wrangler
+npx wrangler login                              # 浏览器授权
+npx wrangler pages project create the-passenger --production-branch=main
+cd ..
+
+# 先确认 dist 是移动包（这一步会拒绝桌面版）
+node tools/deploy_pages.mjs --project the-passenger --dry-run
+node tools/deploy_pages.mjs --project the-passenger
+```
+
+传完就能用 `https://the-passenger.pages.dev` 打开。**国内可能间歇打不开，属正常**，
+这一步只是为了验证链路：页面、SW、断网重开。
+
+```bash
+node tools/pwa_check.mjs --url "https://the-passenger.pages.dev/?mobile=1"
+```
+
+### 0.5 绑定自定义域名
+
+控制台 → **Workers & Pages** → `the-passenger` → **Custom domains** → **Set up a domain**
+→ 填 `trip.你的域名`（子域比根域好：根域要处理 CNAME flattening，子域没这麻烦）。
+
+前提：这个域名的 NS 已经是 Cloudflare（0.3 步）。CF 会自动加解析记录和证书，
+几分钟内可用，不需要手动配 SSL。
+
+绑好后重跑一次自检，把地址换成新域名：
+
+```bash
+node tools/pwa_check.mjs --url "https://trip.你的域名/?mobile=1"
+```
+
+### 0.6 换域名之后要记得的三件事
+
+- **通知朋友重加图标**：换 origin 会清掉本机设置（上次查询、外观），旧图标指向旧域名
+- `index.html` 里那段 `sharecode` 改写脚本可以留着，无门禁时它是空操作
+- 访问统计不断档（计数打的是第三方地址，与站点 origin 无关）
+
+---
+
 ## 1. 为什么是 Pages
 
 官方免费档（2026-08 价目，实测时会再核一次）：
