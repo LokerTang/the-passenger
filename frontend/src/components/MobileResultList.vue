@@ -141,19 +141,28 @@ function money(v: number): string {
   return '¥' + Math.round(v).toString()
 }
 
+/**
+ * 时长一律折算成分钟。
+ *
+ * 原来写成「39分」和「1小时2分」，同一列里宽度差三倍，右对齐也救不回来 ——
+ * 右边缘对齐了，左边的起点还是参差。全折成分钟后最多五个字（300分），
+ * 列宽才真的稳定；代价是「300分」念着不如「5小时」，但扫表时短字符串更好比。
+ */
 function duration(v: number): string {
-  const m = Math.round(v)
-  const h = Math.floor(m / 60)
-  const rest = m % 60
-  if (!h) return `${rest}分`
-  return rest ? `${h}小时${rest}分` : `${h}小时`
+  return `${Math.round(v)}分`
 }
 
-/** 最小==最大时只显示一个值，别硬凑成区间 */
-function span(range: number[] | null, fmt: (v: number) => string): string {
+/** 区间只写一次单位：¥10–40 / 16–29分；两端相同时就是单值 */
+function moneySpan(range: number[] | null): string {
   if (!range) return '—'
-  const [lo, hi] = range
-  return lo === hi ? fmt(lo) : `${fmt(lo)}~${fmt(hi)}`
+  const [lo, hi] = range.map((v) => Math.round(v))
+  return lo === hi ? money(lo) : `¥${lo}–${hi}`
+}
+
+function minuteSpan(range: number[] | null): string {
+  if (!range) return '—'
+  const [lo, hi] = range.map((v) => Math.round(v))
+  return lo === hi ? `${lo}分` : `${lo}–${hi}分`
 }
 
 /** 用该市最快的区县当代表去取天气（同一个市天气差不太多） */
@@ -169,33 +178,35 @@ function cityWeather(city: any): WeatherPoint | null {
 type WxView = {
   state: 'ok' | 'loading' | 'offline' | 'none'
   kind: WeatherPoint['kind']
-  main: string
-  extra: string
-  text: string
+  /** 天气词（暴雨 / 强阵雨），模板里单独占一格固定宽度 */
+  word: string
+  temp: string
+  feels: string
+  /** 没有天气可显示时的说明文字 */
+  note: string
 }
 
-const EMPTY_WX: WxView = { state: 'none', kind: 'cloud', main: '', extra: '', text: '' }
+const EMPTY_WX: WxView = { state: 'none', kind: 'cloud', word: '', temp: '', feels: '', note: '' }
 
 function buildWx(city: any): WxView {
   if (props.weatherState === 'offline') {
-    return { ...EMPTY_WX, state: 'offline', text: '离线时不显示天气' }
+    return { ...EMPTY_WX, state: 'offline', note: '离线时不显示天气' }
   }
   const w = cityWeather(city)
   if (!w) {
     return props.weatherState === 'loading'
-      ? { ...EMPTY_WX, state: 'loading', text: '天气加载中…' }
+      ? { ...EMPTY_WX, state: 'loading', note: '天气加载中…' }
       : EMPTY_WX
   }
-  // 一行里只放温度和体感：湿度对"要不要出门"影响很小，
-  // 三个数字并排会把这一行读成噪声（8 行列表就是 24 个数字）
-  const extra: string[] = []
-  if (w.feels !== null && w.feels !== undefined) extra.push(`体感 ${w.feels}°`)
+  // 天气词、温度、体感各自成槽：词有 2~4 个字，混在一行里会把后面的数字推来推去。
+  // 湿度不显示 —— 对"要不要出门"影响很小，多一个数字只会让这行更像噪声
   return {
     state: 'ok',
     kind: w.kind,
-    main: `${w.text} ${w.temp === null ? '—' : w.temp + '°'}`,
-    extra: extra.slice(0, 2).join(' · '),
-    text: '',
+    word: w.text,
+    temp: w.temp === null || w.temp === undefined ? '—' : `${w.temp}°`,
+    feels: w.feels === null || w.feels === undefined ? '' : `体感 ${w.feels}°`,
+    note: '',
   }
 }
 
@@ -280,20 +291,19 @@ watch(
             <span class="city-name">{{ c.city }}</span>
             <span class="city-num">
               <!-- 票价用强调色、时长用灰：全表统一成"红=钱、灰=时间"，扫起来不用再分辨 -->
-              <span class="num-price">{{ span(cityStats(c).price, money) }}</span>
-              <span class="num-dur">{{ span(cityStats(c).minutes, duration) }}</span>
+              <span class="num-price">{{ moneySpan(cityStats(c).price) }}</span>
+              <span class="num-dur">{{ minuteSpan(cityStats(c).minutes) }}</span>
             </span>
             <span class="city-chev" :class="{ open: openCity.has(cityKey(p.province, c.city)) }"></span>
           </button>
           <div class="city-wx">
             <template v-if="wxOf(p.province, c.city).state === 'ok'">
               <WeatherMark :kind="wxOf(p.province, c.city).kind" />
-              <span class="wx-main">{{ wxOf(p.province, c.city).main }}</span>
-              <span class="wx-extra" v-if="wxOf(p.province, c.city).extra">
-                {{ wxOf(p.province, c.city).extra }}
-              </span>
+              <span class="mwx-word">{{ wxOf(p.province, c.city).word }}</span>
+              <span class="mwx-temp">{{ wxOf(p.province, c.city).temp }}</span>
+              <span class="mwx-feel">{{ wxOf(p.province, c.city).feels }}</span>
             </template>
-            <span v-else class="wx-muted">{{ wxOf(p.province, c.city).text }}</span>
+            <span v-else class="wx-muted">{{ wxOf(p.province, c.city).note }}</span>
           </div>
 
           <div v-if="openCity.has(cityKey(p.province, c.city))" class="stations">
@@ -405,10 +415,14 @@ watch(
   color: var(--ink);
   letter-spacing: 0.01em;
 }
+/*
+ * 金额/时长各占一格固定宽度并右对齐：单值和区间的长度不同，
+ * 但只要右端对齐，整列就是齐的。原先两点之间的「·」撤掉了 —— 它自己会随前格漂。
+ */
 .city-num {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 10px;
   margin-left: auto;
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
@@ -416,15 +430,16 @@ watch(
   letter-spacing: 0.01em;
 }
 .num-price {
+  flex: none;
+  width: 5.2em;
+  text-align: right;
   color: var(--accent);
 }
 .num-dur {
+  flex: none;
+  width: 5.6em;
+  text-align: right;
   color: var(--muted);
-}
-.num-dur::before {
-  content: '·';
-  margin-right: 6px;
-  color: var(--line-strong);
 }
 .city-chev {
   width: 5px;
@@ -439,25 +454,38 @@ watch(
 .city-chev.open {
   transform: rotate(-135deg) translateY(-1px);
 }
+/*
+ * 天气行三个槽：词 4 个字宽、温度右对齐、体感右对齐。
+ * 类名带 m 前缀：styles.css 里桌面端抽屉已经占了 .wx-temp（24px 的车站气温），
+ * 同名会把这里的温度顶成 24px —— 全局类和 scoped 类打起来，字号继承不过它。
+ * 天气词长度 2~4 字不等（暴雨 / 强阵雨），不占固定宽度的话，
+ * 后面的温度和体感会随词长左右漂 10~20px，整列看起来就是乱的。
+ */
 .city-wx {
   display: flex;
   align-items: center;
-  gap: 5px;
-  margin-top: 4px;
+  gap: 6px;
+  margin-top: 5px;
   font-size: 11.5px;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
-.wx-main {
+.mwx-word {
+  flex: none;
+  width: 4em;
   color: var(--ink-2);
 }
-.wx-extra {
-  color: var(--muted);
-  opacity: 0.9;
+.mwx-temp {
+  flex: none;
+  width: 3.4em;
+  text-align: right;
+  color: var(--ink-2);
 }
-.wx-extra::before {
-  content: '·';
-  margin-right: 4px;
-  opacity: 0.55;
+.mwx-feel {
+  flex: none;
+  width: 4.8em;
+  text-align: right;
+  color: var(--muted);
 }
 .wx-muted {
   color: var(--muted);
