@@ -266,3 +266,42 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 - 「添加到主屏幕」的 `start_url` 虽然是 `/`，但 Cookie 会随请求带上，图标打开照常可用。
 - 若用户清了 Cookie / 换浏览器 / 用无痕模式，会重新 403，得再点一次完整链接。
   要长期稳定，换自定义域名的托管（Cloudflare Pages 或备案域名 + 国内 CDN）。
+
+---
+
+## 8. 访问统计（聚合计数，无标识）
+
+没有后端就没有埋点服务，所以用 [Abacus](https://abacus.jasoncameron.dev)：
+**一个 URL 就是一个计数器**，`GET /hit/{命名空间}/{键}` 加一，`GET /get/...` 读值。
+命名空间 `the-passenger`，写在 `frontend/src/analytics.ts`。
+
+| 键 | 含义 |
+|---|---|
+| `launch` | 网页 / PWA（含加到桌面）启动 |
+| `launch-app` | APK 启动（靠 Capacitor 判定） |
+| `launch-desktop` | 桌面端启动（`VITE_STATIC !== '1'`） |
+| `d-YYYYMMDD` | 当日启动，用来画曲线（不用存设备 id） |
+| `newdevice` | 首次在这台设备打开（本地记号，清缓存/无痕会重复计） |
+| `standalone` | 从主屏幕图标启动的次数（能看出「加桌面」这步真做了没） |
+| `search` | 查询成功次数（失败重试不算） |
+| `theme-light/dark/auto` | 切外观时记，看深色有没有人用 |
+
+看数字：
+
+```bash
+python tools/visit_stats.py               # 最近 14 天
+python tools/visit_stats.py --days 30
+python tools/visit_stats.py --ns tp-verify   # 验证用的临时命名空间
+```
+
+几个实现上的取舍，改的时候别丢：
+
+- **用 `<img>` 像素发请求，不用 fetch / sendBeacon**。PWA 从图标进、看一眼就退出时，
+  fetch 的 Promise 会被丢弃；像素发出去就不管了，最可靠。
+- **每请求带随机参数**。GET 会被缓存，命中缓存就不计数了。
+- **尊重 `navigator.doNotTrack === '1'`**，并且在 `import.meta.env.DEV` 下完全不发。
+- 统计失败一律静默（`try/catch`），不许影响首屏。
+- 验证时用 `?stat_ns=xxx` 打到临时命名空间，别脏真实数据 —— 已实测：
+  `launch / d-20261211 / newdevice / search / theme-dark` 五个键都能按预期加一。
+
+隐私口径：只有计数，没有 Cookie、没有设备标识、不传城市名与任何查询内容。

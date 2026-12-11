@@ -11,6 +11,7 @@ import MobileHome from './components/mobile/MobileHome.vue'
 import MobileResults from './components/mobile/MobileResults.vue'
 import MobileCityPicker from './components/mobile/MobileCityPicker.vue'
 import { fetchWeatherDirect } from './weather'
+import { trackSearch, trackTheme } from './analytics'
 import SettingsPanel from './components/SettingsPanel.vue'
 import { loadStaticIndex, loadStaticResult, type StaticIndex } from './staticdata'
 import {
@@ -167,6 +168,7 @@ function onMobileSearch(): void {
 function onPickTheme(mode: ThemeMode): void {
   setThemeMode(mode)
   appearanceOpen.value = false
+  trackTheme(mode)
 }
 
 function onMobileResume(): void {
@@ -498,6 +500,7 @@ function handleEvent(evt: ProgressEvent) {
     }
     if (evt.result) {
       result.value = evt.result
+      trackSearch()
       if (isMobile.value) sidebarOpen.value = false
       weatherByPlace.value = new Map()
       weatherFailed.value = false
@@ -548,6 +551,7 @@ async function runSearch(force = false) {
       }
       const r = await loadStaticResult(hit, hours.value)
       result.value = r
+      trackSearch()
       busy.value = false
       rememberQuery()
       // 静态模式没有后端事件回调，天气要自己触发一次，否则列表永远没有天气
