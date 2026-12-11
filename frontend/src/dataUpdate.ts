@@ -19,9 +19,30 @@ import { Capacitor, CapacitorHttp } from '@capacitor/core'
 import { KEY_INDEX, KEY_MANIFEST, KEY_STATE, cityKey, kvClear, kvGet, kvSetMany } from './dataStore'
 import { resetStaticCache } from './staticdata'
 
-/** 清单地址：git raw 固定路径，主分支更新即生效 */
+/** 清单地址：git raw 固定路径，主分支更新即生效（APK 用，走原生 HTTP 不受 CORS 限制） */
 export const MANIFEST_URL =
   'https://gitee.com/loker2077/the-passenger/raw/main/mobile-data/manifest.json'
+
+/**
+ * 网页（PWA）里先读同域那一份 —— 构建时由 vite.config.ts 打进 dist。
+ *
+ * 原因：gitee 的 raw 清单响应只有 Allow-Credentials/Methods/Headers，**没有
+ * Access-Control-Allow-Origin**，浏览器 fetch 会被 CORS 拦掉；而 Release 附件那台
+ * foruda.gitee.com 是 ACAO:*，所以「下载包」本身没问题，卡住的是「读清单」。
+ */
+export const LOCAL_MANIFEST_URL = 'mobile-data/manifest.json'
+
+async function httpGetTextFirst(urls: string[]): Promise<string> {
+  let lastErr: unknown = null
+  for (const url of urls) {
+    try {
+      return await httpGetText(url)
+    } catch (e) {
+      lastErr = e
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('清单读取失败')
+}
 
 /** 当前客户端认识的包结构版本；服务端 schema 不一致就拒收 */
 export const SUPPORTED_SCHEMA = 3
@@ -235,7 +256,8 @@ export async function checkForUpdate(force = false): Promise<CheckResult> {
 
   let remote: DataManifest
   try {
-    const text = await httpGetText(MANIFEST_URL)
+    // 同域清单优先（网页/PWA），拿不到再回落到 Gitee（APK）
+    const text = await httpGetTextFirst([LOCAL_MANIFEST_URL, MANIFEST_URL])
     remote = JSON.parse(text) as DataManifest
   } catch (e: any) {
     return { current, remote: null, hasUpdate: false, error: e?.message || '清单读取失败' }

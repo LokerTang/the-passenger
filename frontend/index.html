@@ -2,8 +2,20 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover 是必须的：没有它，页面里的 env(safe-area-inset-*) 全是 0，
+         刘海与底部横条的留白会失效（PWA 全屏模式尤其明显） -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="description" content="以车程丈量周末：输入出发城市和时长，看这个周末能去哪些地方。离线可用。" />
+    <!-- 状态栏跟着页面配色走，避免深色模式下顶上一条亮色 -->
+    <meta name="theme-color" content="#141b18" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0e1210" media="(prefers-color-scheme: dark)" />
+    <!-- iOS：全屏运行 + 透明状态栏；iOS 只认 apple-touch-icon，不读 manifest 里的图标 -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="高铁旅人" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png" />
     <title>高铁旅人 · The Passenger</title>
   </head>
   <body>

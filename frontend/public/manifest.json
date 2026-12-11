@@ -1,0 +1,23 @@
+{
+  "name": "高铁旅人",
+  "short_name": "高铁旅人",
+  "description": "以车程丈量周末：输入出发城市和时长，看这个周末能去哪些地方。离线可用。",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eeece5",
+  "theme_color": "#141b18",
+  "lang": "zh-CN",
+  "categories": ["travel", "utilities"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

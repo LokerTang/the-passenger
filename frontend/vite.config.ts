@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { defineConfig } from 'vite'
@@ -21,8 +21,31 @@ function readVersion(): string {
   }
 }
 
+/**
+ * 把数据清单也打进 dist。
+ *
+ * 为什么：PWA 里没有原生 HTTP 通道，`gitee.com/.../raw` 的清单不带
+ * Access-Control-Allow-Origin，浏览器会拦掉 —— 「检查更新」直接失效。
+ * 同域放一份，前端先读它、读不到再回落 Gitee，APK 与网页都能走通。
+ */
+function emitDataManifest() {
+  return {
+    name: 'emit-data-manifest',
+    apply: 'build' as const,
+    buildStart() {
+      const src = resolve(here, '..', 'mobile-data', 'manifest.json')
+      if (!existsSync(src)) return
+      this.emitFile({
+        type: 'asset' as const,
+        fileName: 'mobile-data/manifest.json',
+        source: readFileSync(src),
+      })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), emitDataManifest()],
   define: {
     __APP_VERSION__: JSON.stringify(readVersion()),
   },

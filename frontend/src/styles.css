@@ -1429,3 +1429,51 @@ input[type='range']:focus-visible {
 .sheet-leave-to .panel {
   transform: translateY(100%);
 }
+
+/* ------------------------------------------------- PWA 提示条 */
+/* 「有新版本」和「添加到主屏幕」共用一条：底部悬浮、带描边、不用大面积色块 */
+.pwa-bar {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: var(--shadow);
+}
+.pwa-text {
+  flex: 1;
+  min-width: 0;
+}
+.pwa-text b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.pwa-act {
+  flex: none;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--control);
+  color: var(--control-ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+.pwa-close {
+  flex: none;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}

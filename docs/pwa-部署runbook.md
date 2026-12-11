@@ -218,3 +218,51 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 - 数据包随 dist 一起发（第 2 节），不需要再单独走 Gitee 更新链路。
 - 好处：不用再维护「APK 内置数据 + 远程数据包」两套版本号，PWA 端天然一致。
 - 坏处：想给 PWA 换数据必须重新部署一次站点（几秒钟的事）。
+
+---
+
+## 7. 首次实际发布（2026-12-11，WorkBuddy 托管）
+
+- 链接：`https://rail-weekend-trip.app.workbuddy.host/?sharecode=6JPC4PQOCU`
+- 构建：`npm run build:mobile`（`dist` 里含 `manifest.json`、`sw.js`、`icons/`、
+  `mobile-data/manifest.json`），整目录上传，托管为静态站点。
+- 自检（`node tools/pwa_check.mjs --url "<链接>"`）：
+  viewport-fit / iOS meta / apple-touch-icon / manifest / SW activated /
+  图标全 200 / `display=standalone` / **断网 reload 后首页仍正常** —— 全绿。
+
+### 这个托管的一个特性：链接带 sharecode
+
+裸域名（去掉 `?sharecode=`）返回 **403**。首次带上 sharecode 访问后，服务端下发
+`__wb_rsc`（HttpOnly、Secure、约一年）写入 Cookie，之后的 `assets/*.js`、`sw.js`、
+`manifest.json` 才都变 200。
+
+因此：
+
+- 发给朋友**必须带 sharecode 的完整链接**，不能只发域名。
+- 「添加到主屏幕」的 `start_url` 虽然是 `/`，但 Cookie 会随请求带上，图标打开照常可用。
+- 若用户清了 Cookie / 换浏览器 / 用无痕模式，会重新 403，得再点一次完整链接。
+  要长期稳定，换自定义域名的托管（Cloudflare Pages 或备案域名 + 国内 CDN）。
+
+---
+
+## 7. 首次实际发布（2026-12-11，WorkBuddy 托管）
+
+- 链接：`https://rail-weekend-trip.app.workbuddy.host/?sharecode=6JPC4PQOCU`
+- 构建：`npm run build:mobile`（`dist` 里含 `manifest.json`、`sw.js`、`icons/`、
+  `mobile-data/manifest.json`），整目录上传，托管为静态站点。
+- 自检（`node tools/pwa_check.mjs --url "<链接>"`）：
+  viewport-fit / iOS meta / apple-touch-icon / manifest / SW activated /
+  图标全 200 / `display=standalone` / **断网 reload 后首页仍正常** —— 全绿。
+
+### 这个托管的一个特性：链接带 sharecode
+
+裸域名（去掉 `?sharecode=`）返回 **403**。首次带上 sharecode 访问后，服务端下发
+`__wb_rsc`（HttpOnly、Secure、约一年）写入 Cookie，之后的 `assets/*.js`、`sw.js`、
+`manifest.json` 才都变 200。
+
+因此：
+
+- 发给朋友**必须带 sharecode 的完整链接**，不能只发域名。
+- 「添加到主屏幕」的 `start_url` 虽然是 `/`，但 Cookie 会随请求带上，图标打开照常可用。
+- 若用户清了 Cookie / 换浏览器 / 用无痕模式，会重新 403，得再点一次完整链接。
+  要长期稳定，换自定义域名的托管（Cloudflare Pages 或备案域名 + 国内 CDN）。
