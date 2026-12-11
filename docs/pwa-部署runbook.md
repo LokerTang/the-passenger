@@ -343,3 +343,20 @@ iOS 会缓存图标，光删掉重加有时还是旧图。按这个顺序：
 3. 分享 ↑ → 添加到主屏幕
 
 新链接的图标 URL 带了 `?sharecode=`，等于换了个地址，缓存自然失效。
+
+---
+
+## 10. 发朋友的分享卡
+
+链接带 `?sharecode=`，二十多个字符，群里念不出来、手打容易错。二维码一次解决：
+
+```bash
+python tools/make_share_card.py      # → docs/share-card.png + docs/qr-link.png
+```
+
+- `share-card.png` 900×1200：二维码 + iOS 三步（微信里「在浏览器中打开」→ Safari 分享
+  → 添加到主屏幕）。微信里直接发这张图，对方长按识别就能打开
+- `qr-link.png` 600×600：纯二维码，贴别处用
+- **链接变了要重跑**（换域名、重新发布都算）；图里故意不印长链接，印了既难看又容易抄错
+
+依赖 `qrcode`（已装在 `.venv`）：`python -m pip install qrcode`
