@@ -22,6 +22,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -43,10 +44,20 @@ class Step:
 
 def _run(step: Step) -> None:
     started = time.perf_counter()
+    # 每次给 pytest 一个全新的临时根。
+    #
+    # 它的默认行为是「保留最近 3 次运行，第 4 次开始时把最老那次的目录整个删掉」——
+    # 一次集成测试的临时目录上百个文件，在 WorkBuddy 沙箱里批量删除会被拦，
+    # 于是集成测试稳定出现假失败（0.3.3 与 0.4.0 两次发版都是被这个卡住的）。
+    # 换一个空的临时根，就没有「老目录」可删，行为也就确定了：正常环境里跑完即清，
+    # 清不掉（被拦）也不影响结果 —— 反正只是临时目录。
+    tmproot = Path(tempfile.mkdtemp(prefix="tp-pytest-"))
+    env = dict(os.environ, PYTEST_DEBUG_TEMPROOT=str(tmproot))
     try:
         proc = subprocess.run(
             step.cmd,
             cwd=str(step.cwd),
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -57,6 +68,8 @@ def _run(step: Step) -> None:
     except FileNotFoundError as exc:
         step.output = f"命令不存在：{exc}"
         step.returncode = 127
+    finally:
+        shutil.rmtree(tmproot, ignore_errors=True)
     step.seconds = time.perf_counter() - started
 
 
