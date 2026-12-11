@@ -44,8 +44,46 @@ function emitDataManifest() {
   }
 }
 
+/**
+ * 在 dist 里留一张「这是什么包」的小卡片。
+ *
+ * 起因：`make_release.py` 内部会跑一次 `vite build`（桌面版），把 `frontend/dist`
+ * 就地换成桌面包。这时候如果忘记重建移动包就去部署 PWA，发上去的是一份连不上
+ * 后端的桌面版 —— 界面能开，但每次查询都失败。光看文件列表分辨不出来：
+ * 两个构建的 index.html、sw.js、manifest.json 名字一模一样。
+ *
+ * 所以构建时就写下 mode，部署脚本（tools/deploy_pages.mjs）据此拒绝错包。
+ */
+function emitBuildMeta() {
+  let mode = ''
+  return {
+    name: 'emit-build-meta',
+    apply: 'build' as const,
+    configResolved(cfg: { mode: string }) {
+      mode = cfg.mode
+    },
+    buildStart(this: { emitFile: (f: { type: 'asset'; fileName: string; source: string }) => void }) {
+      this.emitFile({
+        type: 'asset' as const,
+        fileName: 'build-meta.json',
+        source:
+          JSON.stringify(
+            {
+              mode,
+              static: mode === 'static',
+              version: readVersion(),
+              built_at: new Date().toISOString(),
+            },
+            null,
+            2,
+          ) + '\n',
+      })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [vue(), emitDataManifest()],
+  plugins: [vue(), emitDataManifest(), emitBuildMeta()],
   define: {
     __APP_VERSION__: JSON.stringify(readVersion()),
   },

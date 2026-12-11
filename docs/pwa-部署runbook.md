@@ -269,6 +269,12 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
 ---
 
+## 7.5 后来要换托管
+
+换 Cloudflare Pages 的步骤、免费档上限、`pages.dev` 在国内的问题、
+迁移会丢什么，单独写在 `docs/cloudflare-pages-runbook.md`；
+脚本是 `tools/deploy_pages.mjs`（自带「是不是桌面版」的拦截）。
+
 ## 8. 访问统计（聚合计数，无标识）
 
 没有后端就没有埋点服务，所以用 [Abacus](https://abacus.jasoncameron.dev)：
