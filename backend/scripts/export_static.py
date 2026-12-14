@@ -131,7 +131,13 @@ async def run(
     bundle_path: Path | None = None,
     data_version: str = "",
 ) -> None:
-    settings = Settings()
+    settings = Settings(
+        # 导出是离线快照，口径是「库里有的都导出来」，日期由 reference_date 诚实交代；
+        # 复用窗口跟着 config 的 7 天收紧会丢数据 —— 实测点数从 7497 掉到 3418、
+        # 29 城掉到 21 城，用户能去的地方凭空少一半。刷新新鲜度是 build_snapshot
+        # 的事（那边 --reuse-days 3 才会真正重抓），与这里无关。
+        cache_reuse_days=30,
+    )
     settings.offline = True  # 只读缓存，绝不联网
     repo = get_station_repo(settings.data_dir)
     cache = CacheRepo(settings.db_path)

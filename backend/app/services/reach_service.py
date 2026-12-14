@@ -105,7 +105,12 @@ class ReachService:
         #      里 4h/5h 会整片丢站（贵阳 4h 比 3h 少 10 站），必须重算。
         # v14: 离线导出改为「缓存优先」选入口站（原先按站名选，抓取在重庆西、
         #      导出用重庆北，192 条线路离线未命中）。入口变了结果就变，旧键作废。
-        cache_key = f"v14|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
+        # v15: cache_reuse_days 从 30 收到 7（快照构建另用 3）。这个参数**会改变结果**：
+        #      12-14 16:29 那次导出用 7 天窗口，把南京/西安/厦门/昆明等 8 城算成 0 站
+        #      并写进 reach_cache；之后把窗口改回 30 天也没用 —— 键里没有这个维度，
+        #      两小时 TTL 内继续命中那份坏结果，导出直接缩水一半（7497 → 3418 点）。
+        #      凡「影响结果的参数不进键」，都要靠升版本让它作废重算。
+        cache_key = f"v15|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
 
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)

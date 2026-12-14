@@ -114,9 +114,10 @@ def test_reach_cache_key_bumps_with_schema(tmp_path: Path):
         # 日期留空 = 明天，避免写死日期后随日子过期（normalize_date 只认 14 天内）
         asyncio.run(service.search("深圳", 60, None, ["G"], False, _noop))
 
-    # v14：离线导出改为缓存优先选入口站，入口变了结果就变，旧结果作废重算。
+    # v15：cache_reuse_days 进了结果口径（30 → 7 / 快照 3）。它不在键里，
+    # 改一次就得升版本让旧结果作废 —— 否则会命中上一版窗口算出来的残缺结果。
     # 这个断言故意写死版本号，改口径时必须显式改这里，避免悄悄命中旧结构的结果。
-    assert captured and captured[0].startswith("v14|"), captured
+    assert captured and captured[0].startswith("v15|"), captured
     cache.close()
 
 
