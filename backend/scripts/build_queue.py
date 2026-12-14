@@ -7,6 +7,11 @@
   python backend/scripts/build_queue.py --dry-run   # 只说要跑哪座城市
   python backend/scripts/build_queue.py --skip 乌鲁木齐,银川,西宁,海口,拉萨
                                                     # 先把远西放一边，补深省会枢纽
+  python backend/scripts/build_queue.py --by points --threshold 300 \
+      --skip 乌鲁木齐,银川,西宁,海口,拉萨
+                                                    # 按「导出点数」挑最薄的一座
+                                                    # （行数只说明查过，点数才是
+                                                    #   手机上看得到 —— 见 docs/数据采集与限速策略.md）
 """
 
 from __future__ import annotations
@@ -83,6 +88,25 @@ def coverage() -> dict[str, int]:
     return counts
 
 
+def exported_points() -> dict[str, int]:
+    """各城在静态包里的导出点数（手机端真正能看到的站数）。
+
+    为什么不让 build_queue 继续只用 OD 行数：青岛一轮把行数从 109 补到 164，
+    导出点数 183 一个没变（补的全是 3 小时够不到的普速方向）；郑州 122→213 行
+    则真的 +112 点。行数只说明查过，点数才是覆盖。
+    """
+    import json
+
+    index = BACKEND.parent / "frontend" / "public" / "static-data" / "index.json"
+    if not index.exists():
+        return {}
+    try:
+        cities = json.loads(index.read_text(encoding="utf-8")).get("cities", [])
+    except ValueError:
+        return {}
+    return {str(c.get("city")): int(c.get("points") or 0) for c in cities}
+
+
 def done_cities() -> set[str]:
     """已经被标记「跑满」的城市：可达线路全部查完，线路数不会再涨。"""
     cache = CacheRepo(Settings().db_path)
@@ -130,6 +154,12 @@ def main() -> int:
     ap.add_argument("--budget", type=int, default=120)
     ap.add_argument("--hours", type=float, default=3.0)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument(
+        "--by",
+        choices=("rows", "points"),
+        default="rows",
+        help="按什么挑城市：rows=OD 行数（旧行为），points=导出点数（更贴近用户看到的覆盖）",
+    )
     ap.add_argument("--forget", default="", help="逗号分隔，清掉这些城市的「已跑满」标记，让它们重新进队列")
     ap.add_argument(
         "--skip",
@@ -146,6 +176,15 @@ def main() -> int:
         print(f"已清除 {touched} 个「已跑满」标记：{'、'.join(forget)}")
 
     counts = coverage()
+    by_points = args.by == "points"
+    if by_points:
+        points = exported_points()
+        if not points:
+            print("没有 static-data/index.json，先跑 export_static.py 才能按点数挑")
+            return 1
+        # 队列里没被导出的城市（远西那几座）记 0 点；用 --skip 排除它们，
+        # 否则会被当成"最薄"反复选中
+        counts = {city: points.get(city) for city in QUEUE if city in points}
     done = done_cities()
     manual_skip = {c.strip() for c in args.skip.replace("，", ",").split(",") if c.strip()}
     if manual_skip:
@@ -156,7 +195,8 @@ def main() -> int:
         return 0
 
     hit = sum(v for k, v in counts.items() if k.startswith(city))
-    print(f"下一座：{city}（当前 {hit} 条线路）")
+    unit = "点" if by_points else "条线路"
+    print(f"下一座：{city}（当前 {hit} {unit}）")
 
     if args.dry_run:
         return 0
