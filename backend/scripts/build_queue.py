@@ -12,6 +12,12 @@
                                                     # 按「导出点数」挑最薄的一座
                                                     # （行数只说明查过，点数才是
                                                     #   手机上看得到 —— 见 docs/数据采集与限速策略.md）
+
+**空城会自动跳下一座**：有些城市候选线路已经全查过、点数低是因为地理天花板
+（昆明 57 组候选、3 小时只到 14 站），再跑只是 100% 命中缓存。build_snapshot
+遇到这种情况退出码为 7（0 请求、不记冷却），本脚本会换下一座继续，最多试
+--max-cities 座（默认 3）。所以一轮定时任务的实际产出是「找到第一座真的有待查
+线路的城市并跑完」。
 """
 
 from __future__ import annotations
@@ -155,6 +161,13 @@ def main() -> int:
     ap.add_argument("--hours", type=float, default=3.0)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument(
+        "--max-cities",
+        type=int,
+        default=3,
+        help="一轮最多试几座城市。空城（候选线路已查完）会自动换下一座，"
+        "每次不占冷却，但也是几十秒的往返；默认 3",
+    )
+    ap.add_argument(
         "--by",
         choices=("rows", "points"),
         default="rows",
@@ -194,25 +207,43 @@ def main() -> int:
         print(f"队列里的城市都已达到阈值或已跑满（跑满 {len(done)} 座），没有要跑的了")
         return 0
 
-    hit = sum(v for k, v in counts.items() if k.startswith(city))
     unit = "点" if by_points else "条线路"
-    print(f"下一座：{city}（当前 {hit} {unit}）")
+    tried: list[str] = []
+    blocked_this_round = set(manual_skip)
+    while True:
+        hit = sum(v for k, v in counts.items() if k.startswith(city))
+        print(f"下一座：{city}（当前 {hit} {unit}）" + (f"（已试 {len(tried)} 座空城）" if tried else ""))
 
-    if args.dry_run:
-        return 0
+        if args.dry_run:
+            return 0
 
-    cmd = [
-        sys.executable,
-        str(BACKEND / "scripts" / "build_snapshot.py"),
-        "--cities",
-        city,
-        "--hours",
-        str(args.hours),
-        "--budget",
-        str(args.budget),
-    ]
-    proc = subprocess.run(cmd, cwd=str(BACKEND.parent))
-    return proc.returncode
+        cmd = [
+            sys.executable,
+            str(BACKEND / "scripts" / "build_snapshot.py"),
+            "--cities",
+            city,
+            "--hours",
+            str(args.hours),
+            "--budget",
+            str(args.budget),
+        ]
+        proc = subprocess.run(cmd, cwd=str(BACKEND.parent))
+        if proc.returncode != 7:
+            return proc.returncode
+
+        # 7 = 这座城市的候选线路已经全部查过（0 请求、不占冷却）。换下一座。
+        tried.append(city)
+        blocked_this_round.add(city)
+        if len(tried) >= args.max_cities:
+            print(
+                f"连着试了 {'、'.join(tried)}，都没有待查线路，本轮收工。"
+                f"这些城 3 小时可达方向天然就少，不是抓漏了。",
+            )
+            return 0
+        city = pick(counts, args.threshold, done | blocked_this_round)
+        if city is None:
+            print(f"连着试了 {'、'.join(tried)}，队列里再没有可推进的城市了")
+            return 0
 
 
 if __name__ == "__main__":

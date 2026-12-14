@@ -140,16 +140,28 @@ async def run(args) -> int:
                 # 受地理半径限制永远够不到队列阈值，反复选中只会 100% 命中缓存、白耗一轮。
                 cache.mark_city_done(city)
     finally:
+        sent_total = client.sent
         target = settings.data_dir / "snapshot.db"
-        cache.export_snapshot(target)
-        cache.set_meta("last_build_finished_at", str(time.time()))
-        print(f"\n快照已导出：{target}（{target.stat().st_size / 1024 / 1024:.1f} MB）")
-        print(f"本次共发出 {client.sent} 次请求；库里累计 {cache.od_count()} 条 OD 记录")
-        print(f"建议 {args.min_interval} 分钟后再跑下一轮，否则很容易触发拦截")
+        if sent_total:
+            cache.export_snapshot(target)
+            cache.set_meta("last_build_finished_at", str(time.time()))
+            print(f"\n快照已导出：{target}（{target.stat().st_size / 1024 / 1024:.1f} MB）")
+            print(f"本次共发出 {sent_total} 次请求；库里累计 {cache.od_count()} 条 OD 记录")
+            print(f"建议 {args.min_interval} 分钟后再跑下一轮，否则很容易触发拦截")
+        else:
+            # 0 请求 = 候选线路全是缓存命中，一个字节都没变。两个后果要一起处理：
+            #   1. 不能记冷却 —— 没发请求就没有被限流的风险，白占 25 分钟窗口。
+            #      实测昆明这轮（57 组候选全查过、3 小时只到 14 站）就是这么空转的，
+            #      而剩下还没跑的城市里还有一批同类型（地理天花板）。
+            #   2. 不能留下「进行中」标记 —— 否则 45 分钟并发闸会挡住紧接着试下一座。
+            #      把开始时间拉回上一次结束时间，等于「这条记录已经收尾」。
+            cache.set_meta("build_started_at", cache.get_meta("last_build_finished_at") or "0")
+            print(f"\n本轮 0 请求（{cache.od_count()} 条 OD 不变），不导出快照、不占冷却")
         await client.close()
         cache.close()
 
-    return 0
+    # 7 = 这一城没有任何待查线路，调用方（build_queue）可以直接换下一座
+    return 0 if sent_total else 7
 
 
 def main() -> None:
