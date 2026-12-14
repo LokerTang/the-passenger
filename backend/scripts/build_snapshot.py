@@ -56,6 +56,10 @@ async def run(args) -> int:
         pause_seconds=45,
         max_concurrency=1,
         max_requests_per_run=args.budget,
+        # 构建离线快照时比桌面端更严格：快照一旦打进包里就要用好几周，
+        # 用 3 天内的车次才算「新鲜」。桌面端是实时查询，用户自己会点刷新，
+        # 所以那边沿用 config 的 7 天，不必跟着收紧。
+        cache_reuse_days=args.reuse_days,
     )
 
     repo = get_station_repo(settings.data_dir)
@@ -173,6 +177,13 @@ def main() -> None:
                     help="已废弃：候选站不再按数量截断，请用 --budget 控制单轮请求量（保留仅为兼容旧脚本）")
     ap.add_argument("--budget", type=int, default=130, help="本轮最多请求数，0 为不限")
     ap.add_argument("--min-interval", type=int, default=25, help="两轮之间至少间隔多少分钟")
+    ap.add_argument(
+        "--reuse-days",
+        type=int,
+        default=3,
+        help="时刻表跨日复用窗口（天）。快照要打进包里用好几周，所以比桌面端"
+        "（config 的 7 天）更严格；传 0 表示只认同一天的缓存，用于强制刷新车次",
+    )
     ap.add_argument("--run-minutes", type=int, default=0,
                     help="本轮最多运行多少分钟，到点主动收工（0 为不限）。风控看时间窗口内的累计请求量，"
                          "限时比降速更有效")

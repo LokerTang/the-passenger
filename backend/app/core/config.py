@@ -55,8 +55,11 @@ class Settings(BaseSettings):
     distance_factor: float = Field(default=1.3, ge=1.0, le=2.0)
     avg_speed_kmh: float = Field(default=210.0, ge=120.0, le=400.0)
     cache_ttl_minutes: int = Field(default=120, ge=5, le=1440)
-    # 时刻表跨日复用窗口：时刻表一周都不变，没必要每天把整城重抓一遍
-    cache_reuse_days: int = Field(default=30, ge=0, le=120)
+    # 时刻表跨日复用窗口：时刻表大体稳定，没必要每天把整城重抓一遍。
+    # 但原值 30 天太宽 —— 默认查询日期是「明天」，30 天窗口意味着用户查到的
+    # 可能是上个月的时刻表（实测导出 reference_date 停在 12-07、而当天是 12-14）。
+    # 收到 7 天：既保住「不天天重抓」的省请求，又不至于把调图/临客/停运藏起来。
+    cache_reuse_days: int = Field(default=7, ge=0, le=120)
     # 本地库清理：超过 retain_days 的抓取记录会被清掉；库体积超过 max_cache_mb
     # 时按"最久未用"继续裁剪，避免长期使用后无限膨胀（曾到 76MB 仍不清）。
     cache_retain_days: int = Field(default=21, ge=1, le=365)

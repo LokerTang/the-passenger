@@ -130,6 +130,48 @@ def clear_done(city: str) -> int:
         cache.close()
 
 
+def freshness() -> dict[str, int]:
+    """各城数据的参考日期，做成 yyyymmdd 整数：**越小越旧**。
+
+    为什么需要这个口径：覆盖广度已经到顶了 —— 昆明/呼和浩特/沈阳连着一轮只差
+    个位数条线路（0~2 次请求）。库存的问题不再是「站不够多」，而是「车次太旧」：
+    默认查询日期是明天，而 `cache_reuse_days` 原来放 30 天，于是每轮都在复用
+    一两周前的时刻表，导出 reference_date 停在 12-07、而当天已经是 12-14。
+
+    按这个排，每轮刷的是「数据最旧」的那座城，而不是「站最少」的那座。
+    """
+    import json
+
+    out: dict[str, int] = {}
+    folder = BACKEND.parent / "frontend" / "public" / "static-data"
+    for f in folder.glob("*.json"):
+        if f.name == "index.json":
+            continue
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            continue
+        # 取 3 小时档：界面默认档位，也是用户最常看的那一档
+        ref = str((data.get("3") or {}).get("reference_date") or "")
+        digits = ref.replace("-", "")
+        if len(digits) == 8 and digits.isdigit():
+            out[f.stem] = int(digits)
+    return out
+
+
+def describe(city: str, counts: dict[str, int], by: str) -> str:
+    """打印这一城的当前状态，三种口径说法不一样。"""
+    if by == "freshness":
+        v = counts.get(city)
+        if not v:
+            return "参考日期未知"
+        s = str(v)
+        return f"数据参考 {s[:4]}-{s[4:6]}-{s[6:]}"
+    unit = "点" if by == "points" else "条线路"
+    hit = sum(x for k, x in counts.items() if k.startswith(city))
+    return f"当前 {hit} {unit}"
+
+
 def pick(counts: dict[str, int], threshold: int, skip: set[str] | None = None) -> str | None:
     """挑下一座城市：优先**完全没覆盖**的城市，其次覆盖最少的。
 
@@ -169,9 +211,10 @@ def main() -> int:
     )
     ap.add_argument(
         "--by",
-        choices=("rows", "points"),
+        choices=("rows", "points", "freshness"),
         default="rows",
-        help="按什么挑城市：rows=OD 行数（旧行为），points=导出点数（更贴近用户看到的覆盖）",
+        help="按什么挑城市：rows=OD 行数（旧行为），points=导出点数（用户看到的覆盖），"
+        "freshness=数据参考日期最旧（刷新车次；不看 done 标记）",
     )
     ap.add_argument("--forget", default="", help="逗号分隔，清掉这些城市的「已跑满」标记，让它们重新进队列")
     ap.add_argument(
@@ -189,8 +232,9 @@ def main() -> int:
         print(f"已清除 {touched} 个「已跑满」标记：{'、'.join(forget)}")
 
     counts = coverage()
-    by_points = args.by == "points"
-    if by_points:
+    by = args.by
+    threshold = args.threshold
+    if by == "points":
         points = exported_points()
         if not points:
             print("没有 static-data/index.json，先跑 export_static.py 才能按点数挑")
@@ -198,21 +242,32 @@ def main() -> int:
         # 队列里没被导出的城市（远西那几座）记 0 点；用 --skip 排除它们，
         # 否则会被当成"最薄"反复选中
         counts = {city: points.get(city) for city in QUEUE if city in points}
+    elif by == "freshness":
+        fresh = freshness()
+        if not fresh:
+            print("没有 static-data/*.json，先跑 export_static.py 才能按新鲜度挑")
+            return 1
+        counts = fresh
+        # 日期当阈值没意义（全部视为「都需要刷」）；没过导出的城市（远西五城）
+        # 不参与，否则它们的 0 会被 pick 当成「最旧」
+        threshold = 99_999_999
     done = done_cities()
     manual_skip = {c.strip() for c in args.skip.replace("，", ",").split(",") if c.strip()}
+    if by == "freshness":
+        # 「候选线路查完」和「车次够不够新」是两个维度：一座城可能早就查满了，
+        # 但数据是一周前的 —— 那正该重抓。所以这个口径下不看 done 标记。
+        done = {c for c in dict.fromkeys(QUEUE) if c not in counts} | manual_skip
     if manual_skip:
         print(f"本轮跳过：{'、'.join(sorted(manual_skip))}")
-    city = pick(counts, args.threshold, done | manual_skip)
+    city = pick(counts, threshold, done | manual_skip)
     if city is None:
         print(f"队列里的城市都已达到阈值或已跑满（跑满 {len(done)} 座），没有要跑的了")
         return 0
 
-    unit = "点" if by_points else "条线路"
     tried: list[str] = []
     blocked_this_round = set(manual_skip)
     while True:
-        hit = sum(v for k, v in counts.items() if k.startswith(city))
-        print(f"下一座：{city}（当前 {hit} {unit}）" + (f"（已试 {len(tried)} 座空城）" if tried else ""))
+        print(f"下一座：{city}（{describe(city, counts, by)}）" + (f"（已试 {len(tried)} 座空城）" if tried else ""))
 
         if args.dry_run:
             return 0
@@ -240,7 +295,7 @@ def main() -> int:
                 f"这些城 3 小时可达方向天然就少，不是抓漏了。",
             )
             return 0
-        city = pick(counts, args.threshold, done | blocked_this_round)
+        city = pick(counts, threshold, done | blocked_this_round)
         if city is None:
             print(f"连着试了 {'、'.join(tried)}，队列里再没有可推进的城市了")
             return 0
