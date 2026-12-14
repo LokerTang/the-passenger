@@ -67,6 +67,22 @@ async def run(args) -> int:
     minutes = round(args.hours * 60)
     budget_text = args.budget if args.budget else "不限"
 
+    # 并发闸：定时任务和手动跑撞在一起，两条爬虫同时发请求 = 速率翻倍，
+    # 必被 302 拦一次（代价是再等半小时）。冷却闸只看「上一轮结束时间」，
+    # 挡不住「另一轮正在跑」，所以另记一个开始时间。
+    started_raw = cache.get_meta("build_started_at")
+    finished_raw = cache.get_meta("last_build_finished_at")
+    if started_raw and not args.force:
+        age_min = (time.time() - float(started_raw)) / 60
+        already_finished = finished_raw and float(finished_raw) >= float(started_raw)
+        if not already_finished and age_min < 45:
+            print(
+                f"另一轮 {age_min:.0f} 分钟前已经开始，还在跑（45 分钟内的开始时间视为未结束）。"
+                "同时跑两条会双倍速率，直接退让。",
+                flush=True,
+            )
+            cache.close()
+            return 4
     # 冷却闸：上一轮刚跑完就接着跑，几乎是必被拦的（实测隔 6 分钟就 302 了）
     last = cache.get_meta("last_build_finished_at")
     if last and not args.force:
@@ -81,6 +97,10 @@ async def run(args) -> int:
             )
             cache.close()
             return 3
+
+    # 两道闸都过了才记「开始」：冷却被拒的那次不能留下假的进行中标记，
+    # 否则下一次（哪怕是 30 分钟后）会被自己的并发闸挡住
+    cache.set_meta("build_started_at", str(time.time()))
 
     print(f"开始：{len(cities)} 个城市 × {minutes} 分钟，速率 {args.rate}/s，本轮预算 {budget_text}", flush=True)
 
