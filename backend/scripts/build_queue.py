@@ -5,6 +5,8 @@
 
   python backend/scripts/build_queue.py            # 跑一轮
   python backend/scripts/build_queue.py --dry-run   # 只说要跑哪座城市
+  python backend/scripts/build_queue.py --skip 乌鲁木齐,银川,西宁,海口,拉萨
+                                                    # 先把远西放一边，补深省会枢纽
 """
 
 from __future__ import annotations
@@ -129,6 +131,13 @@ def main() -> int:
     ap.add_argument("--hours", type=float, default=3.0)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--forget", default="", help="逗号分隔，清掉这些城市的「已跑满」标记，让它们重新进队列")
+    ap.add_argument(
+        "--skip",
+        default="",
+        help="逗号分隔，这次先跳过这些城市。用途：远西城市（乌鲁木齐/银川/西宁/海口/拉萨）"
+        "3 小时可达线路天然只有个位数，导出时本来就会被跳过（<10 站），不值得排在枢纽前面；"
+        "先把卡在 120 条档的省会补深",
+    )
     args = ap.parse_args()
 
     if args.forget:
@@ -138,7 +147,10 @@ def main() -> int:
 
     counts = coverage()
     done = done_cities()
-    city = pick(counts, args.threshold, done)
+    manual_skip = {c.strip() for c in args.skip.replace("，", ",").split(",") if c.strip()}
+    if manual_skip:
+        print(f"本轮跳过：{'、'.join(sorted(manual_skip))}")
+    city = pick(counts, args.threshold, done | manual_skip)
     if city is None:
         print(f"队列里的城市都已达到阈值或已跑满（跑满 {len(done)} 座），没有要跑的了")
         return 0
