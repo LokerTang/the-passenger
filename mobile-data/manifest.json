@@ -1,12 +1,12 @@
 {
   "schema": 3,
-  "data_version": "202612101535",
-  "generated_at": "2026-12-10 15:35",
+  "data_version": "202612141048",
+  "generated_at": "2026-12-14 10:48",
   "city_count": 29,
-  "points": 7374,
-  "bundle_url": "https://gitee.com/loker2077/the-passenger/releases/download/data-202612101535/mobile-data.json",
-  "sha256": "5839ec73e4a75f61f6ce6e4652208bdf599e33615df897e76792a20e9555fb81",
-  "size": 3331175,
-  "min_app_version": "0.3.2",
-  "notes": "schema 3：城市补省市与拼音；29 城 7374 站"
+  "points": 7486,
+  "bundle_url": "https://gitee.com/loker2077/the-passenger/releases/download/data-202612141048/mobile-data.json",
+  "sha256": "cd0603c4e2ad585918239fc1d98a9d3ade32d7f3816cb390a1c99cf48a0e4b80",
+  "size": 3384135,
+  "min_app_version": "0.3.1",
+  "notes": "郑州补到 213 条线路（+91），3 小时圈新增 71 个区县"
 }
