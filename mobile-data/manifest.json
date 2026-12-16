@@ -1,12 +1,12 @@
 {
   "schema": 3,
-  "data_version": "202612141048",
-  "generated_at": "2026-12-14 10:48",
+  "data_version": "202612161834",
+  "generated_at": "2026-12-16 18:34",
   "city_count": 29,
-  "points": 7486,
-  "bundle_url": "https://gitee.com/loker2077/the-passenger/releases/download/data-202612141048/mobile-data.json",
-  "sha256": "cd0603c4e2ad585918239fc1d98a9d3ade32d7f3816cb390a1c99cf48a0e4b80",
-  "size": 3384135,
+  "points": 7696,
+  "bundle_url": "https://gitee.com/loker2077/the-passenger/releases/download/data-202612161834/mobile-data.json",
+  "sha256": "7111008764a6a1550c41d9975f1262feb387a004350e4a7365f44737dcfab487",
+  "size": 3486850,
   "min_app_version": "0.3.1",
-  "notes": "郑州补到 213 条线路（+91），3 小时圈新增 71 个区县"
+  "notes": "刷新 29 城车次（3 小时档参考日推进至 12-15~12-17）：西安 +68、长沙 +51、南京 +49、武汉 +30、北京 +9 等；共 29 城 / 7696 站"
 }
