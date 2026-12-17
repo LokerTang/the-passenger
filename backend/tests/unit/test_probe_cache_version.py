@@ -13,10 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.config import Settings
-from app.crawler.client import TwelveClient
 from app.repos.cache_repo import PROBE_VER, CacheRepo
-from app.repos.station_repo import get_station_repo
 from app.services import reach_service as rs
 
 from helpers import make_service

@@ -63,3 +63,30 @@ def test_import_missing_snapshot(tmp_path: Path):
     target = CacheRepo(tmp_path / "t.db")
     assert target.import_snapshot(tmp_path / "nope.db") == 0
     target.close()
+
+
+def test_import_snapshot_without_reach_table(tmp_path: Path):
+    """老快照可能没有 reach_cache 表；不能让整份快照（连 OD）导入失败。
+
+    reach_cache 是派生结果，缺了可以本地重算；但直接 SELECT 它会抛
+    `no such table`，表现为换机后程序能开、地图空白。
+    """
+    import sqlite3
+
+    snap = tmp_path / "old.db"
+    con = sqlite3.connect(snap)
+    try:
+        con.execute(
+            "CREATE TABLE od_cache (from_code TEXT, to_code TEXT, travel_date TEXT, "
+            "payload TEXT, fetched_at INTEGER)"
+        )
+        con.execute("INSERT INTO od_cache VALUES ('IOQ','IZQ','2026-12-05','[\"t1\"]',0)")
+        con.commit()
+    finally:
+        con.close()
+
+    target = CacheRepo(tmp_path / "t.db")
+    moved = target.import_snapshot(snap)
+    assert moved == 1, "老快照的 OD 数据仍应正常导入"
+    assert target.od_count() == 1
+    target.close()

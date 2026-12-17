@@ -11,20 +11,11 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from app.core.config import Settings
-from app.crawler.client import TwelveClient
-from app.repos.cache_repo import CacheRepo
-from app.repos.station_repo import get_station_repo
-from app.services.reach_service import ReachService
-
-DATA = Path(__file__).resolve().parents[2] / "data"
+from helpers import make_service
 
 
 def test_offline_origin_prefers_cached_station(tmp_path: Path):
-    settings = Settings(offline=True, data_dir=DATA)
-    repo = get_station_repo(settings.data_dir)
-    cache = CacheRepo(tmp_path / "o.db")
-    service = ReachService(settings, repo, cache, TwelveClient(settings))
+    repo, cache, service = make_service(tmp_path, "o.db", offline=True)
 
     city = repo.resolve_city("重庆")
     assert city is not None

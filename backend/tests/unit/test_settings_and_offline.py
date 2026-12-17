@@ -46,16 +46,9 @@ def test_apply_to_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_offline_miss_raised_without_network(tmp_path: Path):
-    from app.core.config import Settings
-    from app.crawler.client import TwelveClient
-    from app.repos.cache_repo import CacheRepo
-    from app.repos.station_repo import get_station_repo
-    from app.services.reach_service import ReachService
+    from helpers import make_service
 
-    settings = Settings(offline=True, rate_per_sec=10.0, data_dir=Path(__file__).resolve().parents[2] / "data")
-    repo = get_station_repo(settings.data_dir)
-    cache = CacheRepo(tmp_path / "o.db")
-    service = ReachService(settings, repo, cache, TwelveClient(settings))
+    _repo, cache, service = make_service(tmp_path, "o.db", offline=True)
 
     with pytest.raises(OfflineMiss):
         asyncio.run(service._get_od("IOQ", "IZQ", "2099-01-01"))  # 缓存肯定没有，离线必须拒绝联网

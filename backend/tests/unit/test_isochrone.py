@@ -22,7 +22,15 @@ def test_single_cluster_produces_closed_ring():
     assert 60 in out and 120 in out
     ring = out[120][0]
     assert len(ring) >= 4, "轮廓至少要有 4 个顶点"
-    assert ring[0] == ring[-1] or True  # 简化后首尾是否闭合不强求，ECharts 自动闭合
+    # 环可以不重复首点（ECharts 自动闭合），但顶点必须落在车站簇附近（含缓冲半径）
+    xs = [x for x, _ in ring]
+    ys = [y for _, y in ring]
+    assert min(p[0] for p in pts) - 0.5 <= min(xs) and max(xs) <= max(p[0] for p in pts) + 0.5, (
+        f"轮廓经度跑出输入簇范围：{min(xs):.2f}~{max(xs):.2f}"
+    )
+    assert min(p[1] for p in pts) - 0.5 <= min(ys) and max(ys) <= max(p[1] for p in pts) + 0.5, (
+        f"轮廓纬度跑出输入簇范围：{min(ys):.2f}~{max(ys):.2f}"
+    )
     assert _area(ring) > 0, "面积应为正"
 
 
@@ -43,7 +51,10 @@ def test_bands_are_nested():
     """时长越长，圈越大。"""
     pts = [(113.0, 23.0, 30), (113.5, 23.2, 90), (114.0, 23.4, 200)]
     out = compute_isochrones(pts, [60, 240])
-    assert _area(out[60][0]) <= _area(out[240][0]) + 1e-9
+    assert 60 in out and 240 in out
+    area_60 = sum(_area(p) for p in out[60])
+    area_240 = sum(_area(p) for p in out[240])
+    assert area_60 > 0 and area_240 > area_60, f"240 档面积应大于 60 档：{area_60} vs {area_240}"
 
 
 def test_empty_input():

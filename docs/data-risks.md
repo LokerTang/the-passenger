@@ -64,9 +64,10 @@
    - 顺序错了会「越删越大，一路删到空表」。当前实现正确，但没有测试兜底
      （要构造一个超限的小库 + 极小阈值，成本略高，暂列为已知缺口）。
 
-8. **快照导入不校验表结构**
-   - 老快照缺 `reach_cache` 表时 SQL 会报错，而历史上这个错误被上层吞掉，
-     表现就是「程序能开、地图空白」。`import_snapshot` 现在会返回 0，但不会提示原因。
+8. **快照导入的表结构兼容**（已修）
+   - 老快照缺 `reach_cache` 表时原先直接 SELECT 会抛 `no such table`，
+     整份快照（连 OD）都导入失败；现在先查 `snap.sqlite_master`，缺表只跳过
+     派生结果缓存，OD 照常导入。由 `unit/test_snapshot_import.py::test_import_snapshot_without_reach_table` 守住。
 
 ### D. 并发与事务
 

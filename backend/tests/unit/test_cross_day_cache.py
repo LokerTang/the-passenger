@@ -60,19 +60,9 @@ def test_probe_reused_across_dates(tmp_path: Path):
 
 def test_representative_station_is_sticky(tmp_path: Path):
     """代表站一旦选定就要粘住，否则每轮学到新站就换站、缓存键全变。"""
-    import sys
+    from helpers import make_service
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from app.core.config import Settings
-    from app.repos.station_repo import get_station_repo
-    from app.crawler.client import TwelveClient
-    from app.services.reach_service import ReachService
-
-    data = Path(__file__).resolve().parents[2] / "data"
-    settings = Settings(rate_per_sec=10.0, data_dir=data)
-    repo = get_station_repo(settings.data_dir)
-    cache = CacheRepo(tmp_path / "rep.db")
-    service = ReachService(settings, repo, cache, TwelveClient(settings))
+    repo, cache, service = make_service(tmp_path, "rep.db")
 
     city = repo.resolve_city("深圳")
     origin = repo.get("IOQ")

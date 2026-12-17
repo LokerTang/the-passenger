@@ -173,6 +173,26 @@ def test_home_cities_have_static_data():
     assert not missing, f"首页会点到的城市没有离线数据（打开即查不到）：{sorted(missing)}"
 
 
+def test_tier_hours_match_frontend():
+    """后端派生档位必须与前端提供的 1–5 小时档一致，且不超过查询时长上限。
+
+    v16 只扫最高档、其余档位由 `TIER_HOURS` 派生：少一档前端切过去就没数据；
+    最高档超过 max_minutes_limit 会被请求校验直接拒绝。
+    """
+    from app.core.config import Settings
+    from app.services import reach_service as rs
+
+    assert rs.TIER_HOURS == (1, 2, 3, 4, 5)
+    source = (ROOT / "frontend" / "src" / "components" / "mobile" / "MobileHome.vue").read_text(
+        encoding="utf-8"
+    )
+    hit = re.search(r'v-for="h in \[([^\]]+)\]"', source)
+    assert hit, "MobileHome.vue 找不到档位选项"
+    frontend_hours = tuple(int(x.strip()) for x in hit.group(1).split(","))
+    assert frontend_hours == rs.TIER_HOURS, f"前后端档位不一致：{frontend_hours} vs {rs.TIER_HOURS}"
+    assert max(rs.TIER_HOURS) * 60 <= Settings().max_minutes_limit, "最高扫描档位超过时长上限"
+
+
 def _theme_blocks() -> tuple[set[str], set[str]]:
     css = (ROOT / "frontend" / "src" / "styles.css").read_text(encoding="utf-8")
     light = re.search(r":root\s*\{(.*?)\n\}", css, re.S)

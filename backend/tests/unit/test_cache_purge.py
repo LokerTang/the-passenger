@@ -30,11 +30,15 @@ def test_purge_expired_keeps_od_cache(tmp_path: Path):
     now = _fill(repo, 10, 0)
     with repo._lock, repo._conn:
         repo._conn.execute(
-            "INSERT INTO reach_cache VALUES ('k', '{}', ?)", (now - 90 * 86400,)
+            "INSERT INTO reach_cache VALUES ('old', '{}', ?)", (now - 90 * 86400,)
+        )
+        repo._conn.execute(
+            "INSERT INTO reach_cache VALUES ('fresh', '{}', ?)", (now - 86400,)
         )
     repo.purge_expired(keep_days=14)
     assert repo._conn.execute("SELECT count(*) FROM od_cache").fetchone()[0] == 10
-    assert repo._conn.execute("SELECT count(*) FROM reach_cache").fetchone()[0] == 0
+    left = {r[0] for r in repo._conn.execute("SELECT cache_key FROM reach_cache").fetchall()}
+    assert left == {"fresh"}, f"应只清过期的派生结果，实际留下 {left}"
     repo.close()
 
 

@@ -101,7 +101,7 @@ def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_one_scan_fills_all_five_tiers(rig):
-    repo, cache, service, city, calls = rig
+    _repo, cache, service, city, calls = rig
     date = service.normalize_date(None)
 
     # 请求 1 小时档，也必须按 5 小时档扫描线路
@@ -164,7 +164,7 @@ def test_tiers_are_monotonic(rig):
 
 def test_switching_tier_hits_cache_without_fetching(rig):
     """一次抓取后，同城换档查询必须直接命中缓存（桌面端实时查询的加速来源）。"""
-    repo, cache, service, _city, calls = rig
+    _repo, cache, service, _city, calls = rig
     asyncio.run(service.search("贵阳", 60, None, ["G", "D", "C"], True, noop_emit))
     assert calls["get_od"] == 5
 

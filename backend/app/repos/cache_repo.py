@@ -404,10 +404,16 @@ class CacheRepo:
                         "SELECT from_code,to_code,travel_date,payload,fetched_at FROM snap.od_cache"
                     )
                     moved = cur.rowcount or 0
-                    self._conn.execute(
-                        "INSERT OR IGNORE INTO reach_cache SELECT cache_key,result_json,created_at "
-                        "FROM snap.reach_cache"
-                    )
+                    # 老快照可能没有 reach_cache 表（它是派生结果，可本地重算）。
+                    # 直接 SELECT 会抛 no such table，导致整份快照（连 OD 一起）导入失败。
+                    has_reach = self._conn.execute(
+                        "SELECT 1 FROM snap.sqlite_master WHERE type='table' AND name='reach_cache'"
+                    ).fetchone()
+                    if has_reach:
+                        self._conn.execute(
+                            "INSERT OR IGNORE INTO reach_cache SELECT cache_key,result_json,created_at "
+                            "FROM snap.reach_cache"
+                        )
                 finally:
                     self._conn.execute("DETACH DATABASE snap")
             finally:

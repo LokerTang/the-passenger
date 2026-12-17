@@ -12,7 +12,6 @@ CacheRepo + ReachService` 这四件套的写法已经在 10 多个文件里重�
 from __future__ import annotations
 
 import json
-import json
 from pathlib import Path
 from typing import Any
 
@@ -26,11 +25,6 @@ TESTS = Path(__file__).resolve().parent
 BACKEND = TESTS.parent
 DATA = BACKEND / "data"
 FIXTURES = TESTS / "fixtures"
-
-
-def load_sample() -> dict:
-    """线上真实响应的样本（left_ticket_sample.json），解析器回归用。"""
-    return json.loads((FIXTURES / "left_ticket_sample.json").read_text(encoding="utf-8"))
 
 
 def load_sample() -> dict:

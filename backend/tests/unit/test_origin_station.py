@@ -13,26 +13,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.config import Settings
-from app.crawler.client import TwelveClient
 from app.repos.cache_repo import CacheRepo
-from app.repos.station_repo import get_station_repo
 from app.services import reach_service as rs
 
-DATA = Path(__file__).resolve().parents[2] / "data"
-
-
-def _settings(**kwargs) -> Settings:
-    base = dict(rate_per_sec=10.0, max_concurrency=1, data_dir=DATA)
-    base.update(kwargs)
-    return Settings(**base)
+from helpers import make_service
 
 
 def _service(tmp_path: Path):
-    settings = _settings()
-    repo = get_station_repo(settings.data_dir)
-    cache = CacheRepo(tmp_path / "o.db")
-    return settings, repo, cache, rs.ReachService(settings, repo, cache, TwelveClient(settings))
+    repo, cache, service = make_service(tmp_path, "o.db")
+    return service.settings, repo, cache, service
 
 
 def test_probe_stores_train_count_not_just_bool(tmp_path: Path):

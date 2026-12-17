@@ -73,6 +73,16 @@ def test_train_type_order_does_not_change_key(tmp_path: Path):
     cache.close()
 
 
+def test_train_types_change_key(tmp_path: Path):
+    """车种集合不同就是不同口径，不能共用同一个键。"""
+    _repo, cache, service = make_service(tmp_path)
+    key_g = _capture_key(service, cache, ["G"])
+    key_gdc = _capture_key(service, cache, ["G", "D", "C"])
+    assert key_g.endswith("|G") and key_gdc.endswith("|GDC")
+    assert key_g != key_gdc
+    cache.close()
+
+
 def test_ttl_expires(tmp_path: Path):
     _repo, cache, _service = make_service(tmp_path)
     cache.put_reach("v16|测试市|180|2026-12-10|GDC", {"points": []})
@@ -94,6 +104,11 @@ def test_force_refresh_ignores_cached_result(tmp_path: Path):
 
     assert result["stats"]["cached"] is False, "force_refresh 不该返回缓存结果"
     assert all(p["name"] != "伪造结果" for p in result["points"])
+    # v16：一次抓取覆盖五档，强制刷新会把五档缓存都重写，不留旧档位的假结果
+    for tier in (60, 120, 180, 240, 300):
+        stored = cache.get_reach(f"v16|{repo.resolve_city('深圳').name}|{tier}|{date}|GDC", 3600)
+        assert stored is not None, f"{tier} 档应被重写"
+        assert all(p["name"] != "伪造结果" for p in stored["points"]), f"{tier} 档残留旧结果"
     cache.close()
 
 
@@ -110,8 +125,11 @@ def test_blocked_run_is_not_cached(tmp_path: Path):
 
     assert result["stats"]["blocked"] is True
     date = service.normalize_date(None)
-    key = f"v16|{repo.resolve_city('深圳').name}|120|{date}|GDC"
-    assert cache.get_reach(key, 3600) is None, "限流结果不能写进结果缓存"
+    city_name = repo.resolve_city("深圳").name
+    # v16：一次抓取会写五档，被限流时哪一档都不能落缓存（残缺结果会污染 TTL 内的换档查询）
+    for tier in (60, 120, 180, 240, 300):
+        key = f"v16|{city_name}|{tier}|{date}|GDC"
+        assert cache.get_reach(key, 3600) is None, f"{tier} 档限流结果不能写进结果缓存"
     cache.close()
 
 

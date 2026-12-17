@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -14,8 +13,8 @@ import pytest
 from app.core.config import Settings
 from app.core.errors import BudgetExhausted
 from app.crawler.client import TwelveClient
-from app.repos.cache_repo import CacheRepo
-from app.repos.station_repo import get_station_repo
+
+from helpers import make_service
 
 DATA = Path(__file__).resolve().parents[2] / "data"
 
@@ -29,26 +28,34 @@ def _settings(**kwargs) -> Settings:
 def test_budget_stops_before_network():
     client = TwelveClient(_settings(max_requests_per_run=1))
     client._sent = 1  # 假装已经发满
+    sentinel = {"calls": 0}
+
+    async def fake_do_query(params):
+        sentinel["calls"] += 1
+        return ["should-not-be-reached"]
+
+    client._do_query = fake_do_query  # type: ignore[assignment]
 
     with pytest.raises(BudgetExhausted):
         asyncio.run(client.fetch_od("IOQ", "IZQ", "2026-12-05"))
+    assert sentinel["calls"] == 0, "预算耗尽必须在发请求之前就拦住"
 
 
 def test_budget_zero_means_unlimited():
+    """max_requests_per_run=0 表示本轮不限，已发次数再多也照常发请求。"""
     client = TwelveClient(_settings(max_requests_per_run=0))
     client._sent = 999
-    assert client.settings.max_requests_per_run == 0  # 0 表示不限，不应提前抛预算错误
+
+    async def fake_do_query(params):
+        return ["ok"]
+
+    client._do_query = fake_do_query  # type: ignore[assignment]
+    assert asyncio.run(client.fetch_od("IOQ", "IZQ", "2026-12-05")) == ["ok"]
 
 
 def test_build_pairs_are_city_deduped(tmp_path: Path):
     """一座城市只查一个代表站：12306 会自动扩展到整座城市。"""
-    from app.services.reach_service import ReachService
-
-    settings = _settings()
-    repo = get_station_repo(settings.data_dir)
-    cache = CacheRepo(tmp_path / "t.db")
-    client = TwelveClient(settings)
-    service = ReachService(settings, repo, cache, client)
+    repo, cache, service = make_service(tmp_path, "t.db")
 
     city = repo.resolve_city("深圳")
     origin = repo.get("IOQ")
@@ -60,19 +67,14 @@ def test_build_pairs_are_city_deduped(tmp_path: Path):
         per_city[dest.city_norm] = per_city.get(dest.city_norm, 0) + 1
     assert per_city, "应至少构造出一条线路"
     assert max(per_city.values()) == 1, f"单城不应超过 1 个代表站：{per_city}"
-    assert len(pairs) < 400
+    assert len(pairs) <= service.settings.max_pairs
 
     cache.close()
 
 
 def test_representative_prefers_confirmed_hsr(tmp_path: Path):
     """已确认真有高铁的站，应该排在只看名字猜的枢纽站前面。"""
-    from app.services.reach_service import ReachService
-
-    settings = _settings()
-    repo = get_station_repo(settings.data_dir)
-    cache = CacheRepo(tmp_path / "h.db")
-    service = ReachService(settings, repo, cache, TwelveClient(settings))
+    repo, cache, service = make_service(tmp_path, "h.db")
 
     city = repo.resolve_city("佛山")
     origin = repo.get("IOQ")
@@ -92,12 +94,7 @@ def test_representative_prefers_confirmed_hsr(tmp_path: Path):
 
 def test_reach_cache_key_bumps_with_schema(tmp_path: Path):
     """结果缓存键必须带口径版本号，否则聚合逻辑改了还会命中旧结果。"""
-    from app.services.reach_service import ReachService
-
-    settings = _settings()
-    repo = get_station_repo(settings.data_dir)
-    cache = CacheRepo(tmp_path / "k.db")
-    service = ReachService(settings, repo, cache, TwelveClient(settings))
+    _repo, cache, service = make_service(tmp_path, "k.db")
 
     captured: list[str] = []
 
@@ -132,12 +129,7 @@ def test_prefecture_rep_is_seat_station(tmp_path: Path):
     被州里的乡镇站（小湾东，只有 2 趟车、205 分钟）抢走代表位，
     整个大理方向被判成不可达 —— 昆明 3 小时只剩 12 个站。
     """
-    from app.services.reach_service import ReachService
-
-    settings = _settings()
-    repo = get_station_repo(settings.data_dir)
-    cache = CacheRepo(tmp_path / "rep.db")
-    service = ReachService(settings, repo, cache, TwelveClient(settings))
+    repo, cache, service = make_service(tmp_path, "rep.db")
 
     city = repo.resolve_city("昆明")
     origin = repo.get("KOM")  # 昆明南

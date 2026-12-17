@@ -4,23 +4,11 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from app.core.config import Settings
-from app.crawler.client import TwelveClient
-from app.repos.cache_repo import CacheRepo
-from app.repos.station_repo import get_station_repo
-from app.services.reach_service import ReachService
-
-DATA = Path(__file__).resolve().parents[2] / "data"
-
-
-def _service(tmp_path: Path) -> ReachService:
-    settings = Settings(rate_per_sec=10.0, max_concurrency=1, data_dir=DATA)
-    repo = get_station_repo(settings.data_dir)
-    return ReachService(settings, repo, CacheRepo(tmp_path / "hb.db"), TwelveClient(settings))
+from helpers import make_service
 
 
 def test_heartbeat_fires_when_request_stalls(tmp_path: Path):
-    svc = _service(tmp_path)
+    _repo, _cache, svc = make_service(tmp_path, "hb.db")
     city = svc.repo.resolve_city("深圳")
     origin = svc.repo.get("IOQ")
     dest = svc.repo.get("BXP")

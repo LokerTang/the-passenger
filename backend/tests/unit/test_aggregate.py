@@ -38,13 +38,13 @@ def _train(code: str, frm: str, to: str, dep: str, minutes: int, price: float | 
 def _found(service, spec: dict[str, int]):
     """按 {站编码: 最短分钟} 造一批 found，每站一趟车。"""
     out = {}
-    for code, minutes in spec.items():
+    for i, (code, minutes) in enumerate(spec.items()):
         station = service.repo.get(code)
         assert station is not None
         out[code] = {
             "station": station,
             "distance": 100.0,
-            "trains": [_train(f"G{abs(hash(code)) % 9000 + 1000}", "KQW", code, "08:00", minutes, 30.0)],
+            "trains": [_train(f"G{1000 + i}", "KQW", code, "08:00", minutes, 30.0)],
         }
     return out
 

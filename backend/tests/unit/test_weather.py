@@ -70,19 +70,29 @@ def test_cache_avoids_second_request():
     assert calls["n"] == 1
 
 
-def test_request_failure_degrades_to_empty():
+def test_request_failure_degrades_to_empty(monkeypatch: pytest.MonkeyPatch):
+    """上游失败（连不上/5xx/坏 JSON）要降级成空结果，不能把异常冒给查询主流程。"""
+    from app.services import weather_service as ws
+
+    class BoomClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, *a, **k):
+            raise RuntimeError("network down")
+
+    monkeypatch.setattr(ws.httpx, "AsyncClient", BoomClient)
     svc = _svc()
-
-    async def boom(points):
-        raise RuntimeError("network down")
-
-    # _request 内部吞异常，这里验证 fetch 不会把异常冒给调用方
-    async def wrapper(points):
-        return {}
-
-    svc._request = wrapper  # type: ignore[assignment]
     out = asyncio.run(svc.fetch([(117.0, 36.0)]))
     assert out["points"] == []
+    assert out["source"] == ws.SOURCE
+    assert svc._cache == {}, "失败结果不应写进缓存"
 
 
 def test_num_never_returns_nan():

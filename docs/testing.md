@@ -22,15 +22,6 @@ python tools/check.py --full --db "$LOCALAPPDATA/ThePassenger/passenger.db"
 - 只改文案、确认不影响数据层时，可临时绕过：`git commit --no-verify`
 - 钩子只覆盖测试，不跑前端构建；界面改动建议顺手 `npm run build`
 
-## 提交前自动拦一道
-
-仓库里已启用 pre-commit 钩子（`.githooks/pre-commit`，`git config core.hooksPath .githooks`）：
-每次 `git commit` 先跑 `tools/check.py --full`，**失败就阻止提交**。
-
-- 换机器/新克隆后要重新启用一次：`git config core.hooksPath .githooks`
-- 只改文案、确认不影响数据层时，可临时绕过：`git commit --no-verify`
-- 钩子只覆盖测试，不跑前端构建；界面改动建议顺手 `npm run build`
-
 ## 目录
 
 ```
@@ -38,7 +29,7 @@ backend/tests/
   conftest.py        路径装配（backend/ 与 tests/ 进 sys.path）
   helpers.py         make_settings / make_service / load_sample / station_pairs
   fixtures/          线上真实响应样本（解析器回归用）
-  unit/              纯逻辑与仓储层：毫秒级，零网络、零子进程
+  unit/              纯逻辑与仓储层：零网络、零子进程
   integration/       起子进程、跑整条搜索链路
 frontend/test/
   data-overlay.ts    内置数据 vs IndexedDB 覆盖层
@@ -57,18 +48,20 @@ frontend/test/
 | 文件 | 守的东西 |
 |---|---|
 | `test_parser.py` / `test_parse_multicity.py` | 字段下标、时刻零填充、同城扩展解析 |
-| `test_station_repo.py` | 城市解析、候选半径（宁松勿紧） |
+| `test_station_repo.py` | 城市解析、候选半径（宁松勿紧）、站址不串位 |
 | `test_origin_pick.py` / `test_origin_station.py` / `test_origin_offline.py` / `test_anchor_guard.py` | 入口站：缓存优先、离线同源、死站跳过、邻市站拒绝 |
-| `test_dest_rep.py` / `test_budget_and_pairs.py` | 目的地代表站：缓存优先、粘性、剪枝条件、自治州前缀 |
+| `test_dest_rep.py` / `test_budget_and_pairs.py` | 目的地代表站：缓存优先、粘性、剪枝条件、自治州前缀、抓取预算 |
 | `test_probe_cache_version.py` / `test_cross_day_cache.py` | 探测口径版本、跨日复用 |
 | `test_non_hsr_learning.py` | 负标记的证据要求（空响应/回放/失败/同城已有高铁） |
 | `test_fetch_guards.py` | 异地车次、超半径、未知编码、车种时长过滤、限流/预算 |
 | `test_result_cache_key.py` | 结果缓存键维度、车种归一、TTL、force_refresh、限流不写缓存 |
+| `test_derive_tiers.py` | **v16 档位派生**：只扫 5h、五档分别入缓存、价格/车次数按档重算、单调性、换档 0 请求、partial 按请求档位过滤 |
 | `test_od_cache_semantics.py` | 精确日期优先、复用窗口、空响应不遮蔽、坏数据容错 |
 | `test_aggregate.py` | 三层计数自洽、最便宜车次必列、逐档单调 |
 | `test_snapshot_slim.py` / `test_snapshot_import.py` | 瘦身不丢线路、导入不覆盖本地 |
-| `test_contracts.py` | schema / 版本号 / gradle / 清单 / 首页城市 的跨文件一致性 |
-| `test_isochrone.py`、`test_weather.py`、`test_settings_and_offline.py` 等 | 其余纯逻辑 |
+| `test_cache_purge.py` / `test_diagnostics.py` | 过期清理、LRU 封顶、清缓存与诊断导出 |
+| `test_contracts.py` | schema / 版本号 / gradle / 清单 / 首页城市 / 深色主题令牌 的跨文件一致性 |
+| `test_isochrone.py`、`test_weather.py`、`test_settings_and_offline.py`、`test_update_apply.py`、`test_migrate.py`、`test_session_lifecycle.py`、`test_progress_heartbeat.py` | 其余纯逻辑 |
 
 **integration（后端）** —— 只有两条：起 uvicorn 的无头启动、离线跑完整 `search()`。
 
@@ -109,33 +102,8 @@ node tools/layout_audit.mjs --url "http://localhost:4173/?mobile=1" --shots "320
 字号或内边距后必须跑一遍** —— 已经靠它抓出两处真问题：
 844×390 横屏下信息卡被压成 2px，320 宽下「东莞南」被裁掉。
 
-## 多机型尺寸体检
-
-移动端排版 bug 几乎全是「宽度不够」引起的：列被挤歪、文字被裁半截、一窄就折行。
-设计稿是 390 宽，这类问题在那儿永远看不见。所以有一支专门的体检脚本：
-
-```bash
-cd frontend && npm run build:mobile && npx vite preview --port 4173 &
-node tools/layout_audit.mjs --url "http://localhost:4173/?mobile=1" --shots "320x568,844x390"
-```
-
-默认扫 8 个尺寸（320×568 / 360×640 / 360×780 / 393×852 / 412×915 / 480×854 /
-768×1024 / 844×390），对「首页 + 结果页（含展开的站点行）」逐项断言：
-
-- 横向溢出、越界元素
-- 固定宽字槽被裁（`scrollWidth > clientWidth`）
-- 该单行的槽被折行（高度 > 一行 1.8 倍）
-- 同名列右边缘是否只剩一个取值（多于一个就是没对齐）
-- 城市名是否被右侧数字列挤到 < 36px
-
-它不是像素比对，所以不会因为字体渲染差异误报。**改移动端列表的列宽、
-字号或内边距后必须跑一遍** —— 已经靠它抓出两处真问题：
-844×390 横屏下信息卡被压成 2px，320 宽下「东莞南」被裁掉。
-
 ## 已知缺口
 
-- `enforce_size_limit` 的 VACUUM/checkpoint 顺序没有测试（要构造超限小库）。
 - 同城扩展假设（一城一查）没有自动巡检，只有文档记录。
 - 前端只有数据层测试，没有组件/手势的自动化；手势靠 `tools/pager_test.mjs` 手工跑。
-- 尺寸体检只覆盖静态布局，覆盖不到滚动惯性与软键盘弹起后的重排。
 - 尺寸体检只覆盖静态布局，覆盖不到滚动惯性与软键盘弹起后的重排。

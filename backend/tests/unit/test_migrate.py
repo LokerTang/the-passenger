@@ -37,6 +37,7 @@ def test_migrate_moves_db_and_leaves_no_trace(tmp_path: Path):
     assert not (old / "passenger.db-wal").exists()
     assert not (old / "passenger.db-shm").exists()
     assert appconfig.load()["data_dir"] == str(new)
+    cache.close()
 
 
 def test_migrate_refuses_bad_target(tmp_path: Path):
