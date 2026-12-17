@@ -8,11 +8,11 @@
   --budget 130  表示这一轮最多发 130 个请求，到点主动收工，绝不硬撞风控
 
 用法：
-  # 一轮跑一个城市（推荐）
-  python backend/scripts/build_snapshot.py --cities 深圳 --hours 3 --budget 130
+  # 一轮跑一个城市（推荐）。v16 起抓取固定扫 5 小时档，1–4 小时档由同一批车次派生
+  python backend/scripts/build_snapshot.py --cities 深圳 --budget 130
 
   # 一轮跑多个城市，跑完自动导出快照
-  python backend/scripts/build_snapshot.py --cities 深圳,广州,北京 --hours 3 --budget 130
+  python backend/scripts/build_snapshot.py --cities 深圳,广州,北京 --budget 130
 
 重复执行会自动跳过已缓存的线路（断点续传）。
 """
@@ -171,7 +171,9 @@ async def run(args) -> int:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cities", default="深圳", help="逗号分隔，如 深圳,广州")
-    ap.add_argument("--hours", type=float, default=3.0)
+    ap.add_argument("--hours", type=float, default=5.0,
+                    help="返回/展示的档位（默认 5 小时）。抓取始终只扫 5 小时档，"
+                         "1–4 小时档由同一批原始车次派生并一并落缓存")
     ap.add_argument("--rate", type=float, default=0.33, help="每秒请求数，宁小勿大")
     ap.add_argument("--limit", type=int, default=0,
                     help="已废弃：候选站不再按数量截断，请用 --budget 控制单轮请求量（保留仅为兼容旧脚本）")

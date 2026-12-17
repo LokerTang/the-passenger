@@ -151,8 +151,11 @@ def freshness() -> dict[str, int]:
             data = json.loads(f.read_text(encoding="utf-8"))
         except (ValueError, OSError):
             continue
-        # 取 3 小时档：界面默认档位，也是用户最常看的那一档
-        ref = str((data.get("3") or {}).get("reference_date") or "")
+        # 取 3 小时档：界面默认档位，也是用户最常看的那一档。
+        # v16 起各档由同一批车次派生，reference_date 五档一致；缺 3 档时回退 5 档。
+        ref = str(
+            (data.get("3") or data.get("5") or {}).get("reference_date") or ""
+        )
         digits = ref.replace("-", "")
         if len(digits) == 8 and digits.isdigit():
             out[f.stem] = int(digits)
@@ -200,7 +203,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--threshold", type=int, default=110, help="少于多少条线路算「还没跑够」")
     ap.add_argument("--budget", type=int, default=120)
-    ap.add_argument("--hours", type=float, default=3.0)
+    ap.add_argument("--hours", type=float, default=5.0,
+                    help="传给 build_snapshot 的档位（默认 5 小时；抓取始终扫 5 小时档）")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument(
         "--max-cities",
@@ -292,7 +296,7 @@ def main() -> int:
         if len(tried) >= args.max_cities:
             print(
                 f"连着试了 {'、'.join(tried)}，都没有待查线路，本轮收工。"
-                f"这些城 3 小时可达方向天然就少，不是抓漏了。",
+                f"这些城 5 小时可达方向天然就少（或候选线路已全部查完），不是抓漏了。",
             )
             return 0
         city = pick(counts, threshold, done | blocked_this_round)

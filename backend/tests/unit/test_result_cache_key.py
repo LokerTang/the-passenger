@@ -75,17 +75,17 @@ def test_train_type_order_does_not_change_key(tmp_path: Path):
 
 def test_ttl_expires(tmp_path: Path):
     _repo, cache, _service = make_service(tmp_path)
-    cache.put_reach("v15|测试市|180|2026-12-10|GDC", {"points": []})
+    cache.put_reach("v16|测试市|180|2026-12-10|GDC", {"points": []})
 
-    assert cache.get_reach("v15|测试市|180|2026-12-10|GDC", 3600) is not None
-    assert cache.get_reach("v15|测试市|180|2026-12-10|GDC", -1) is None, "TTL 到点必须失效"
+    assert cache.get_reach("v16|测试市|180|2026-12-10|GDC", 3600) is not None
+    assert cache.get_reach("v16|测试市|180|2026-12-10|GDC", -1) is None, "TTL 到点必须失效"
     cache.close()
 
 
 def test_force_refresh_ignores_cached_result(tmp_path: Path):
     repo, cache, service = make_service(tmp_path, offline=True)
     date = service.normalize_date(None)
-    key = f"v15|{repo.resolve_city('深圳').name}|120|{date}|GDC"
+    key = f"v16|{repo.resolve_city('深圳').name}|120|{date}|GDC"
     cache.put_reach(key, {"points": [{"name": "伪造结果"}], "stats": {"station_count": 1}})
 
     assert cache.get_reach(key, 3600) is not None  # 前提：缓存里确实有
@@ -110,7 +110,7 @@ def test_blocked_run_is_not_cached(tmp_path: Path):
 
     assert result["stats"]["blocked"] is True
     date = service.normalize_date(None)
-    key = f"v15|{repo.resolve_city('深圳').name}|120|{date}|GDC"
+    key = f"v16|{repo.resolve_city('深圳').name}|120|{date}|GDC"
     assert cache.get_reach(key, 3600) is None, "限流结果不能写进结果缓存"
     cache.close()
 

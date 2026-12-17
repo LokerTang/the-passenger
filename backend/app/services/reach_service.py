@@ -45,6 +45,10 @@ TRAIN_ORDER = {"G": 0, "D": 1, "C": 2}
 ANCHOR_TRIES = 3
 MAX_TRAINS_PER_STATION = 6
 
+# 界面支持的时长档位（小时）。v16 起抓取只扫最高档（5 小时），其余档位
+# 由同一批原始车次按分钟截止过滤派生 —— 一次请求同时得到五档结果。
+TIER_HOURS = (1, 2, 3, 4, 5)
+
 
 class OfflineMiss(Exception):
     """离线模式下缓存未命中，且不能联网去补。"""
@@ -109,8 +113,14 @@ class ReachService:
         #      12-14 16:29 那次导出用 7 天窗口，把南京/西安/厦门/昆明等 8 城算成 0 站
         #      并写进 reach_cache；之后把窗口改回 30 天也没用 —— 键里没有这个维度，
         #      两小时 TTL 内继续命中那份坏结果，导出直接缩水一半（7497 → 3418 点）。
-        #      凡「影响结果的参数不进键」，都要靠升版本让它作废重算。
-        cache_key = f"v15|{city.name}|{max_minutes}|{travel_date}|{''.join(types)}"
+        # v16: 抓取与档位解耦 —— 只扫最高档（默认 5 小时），其余档位从同一批原始
+        #      车次派生。一次抓取算好五档并**分档位**写入 reach_cache（不省存储：
+        #      1–5 小时各一条），同城换档查询直接命中，不再每档各扫一遍。
+        #      派生结果与逐档独立抓取等价（只是半径更完整，不会更少），但缓存键
+        #      前缀必须升：旧 v15 的单档键是用旧口径算的，混用会拿到缺档结果。
+        #      桌面端实时查询与离线导出走同一条路径，口径保持一致。
+        type_suffix = "".join(types)
+        cache_key = f"v16|{city.name}|{max_minutes}|{travel_date}|{type_suffix}"
 
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
@@ -122,36 +132,55 @@ class ReachService:
                 hit["stats"]["elapsed"] = round(time.perf_counter() - started, 2)
                 return hit
 
+        # 要算的档位：界面标准档位（受配置上限约束）+ 本次请求的档位。
+        # 扫描半径取其中最高档；请求 1 小时也扫 5 小时，这样一次抓取就把五档都备齐。
+        tiers = sorted(
+            {h * 60 for h in TIER_HOURS if h * 60 <= self.settings.max_minutes_limit}
+            | {max_minutes}
+        )
+        scan_minutes = max(tiers)
+
         # 1) 确定出发车站
         await emit({"phase": "origin", "done": 0, "total": 1, "message": f"正在确认 {city.name} 的高铁站"})
         origins = await self._pick_origin_stations(city, travel_date)
         if not origins:
             raise BadRequest(f"{city.name} 暂未探测到高铁站，请换一个出发城市")
 
-        # 2) 地理粗筛
-        pairs = self._build_pairs(city, origins, max_minutes)
+        # 2) 地理粗筛（按最高档构造线路）
+        pairs = self._build_pairs(city, origins, scan_minutes)
         total = len(pairs)
         await emit(
             {
                 "phase": "querying",
                 "done": 0,
                 "total": total,
-                "message": f"{len(origins)} 个出发站，{total} 组线路待查",
+                "message": f"{len(origins)} 个出发站，{total} 组线路待查（扫描 {scan_minutes // 60} 小时档，其余档位派生）",
             }
         )
 
-        # 3) 并发抓取
-        found, stats = await self._fetch_all(city, pairs, travel_date, types, max_minutes, total, emit)
+        # 3) 并发抓取：一次取回最高档原始车次；进度事件只按本次请求的档位统计
+        found_all, stats = await self._fetch_all(
+            city, pairs, travel_date, types, scan_minutes, total, emit, progress_minutes=max_minutes
+        )
+        stats["scan_minutes"] = scan_minutes
 
-        # 4) 聚合
-        payload = self._aggregate(city, max_minutes, travel_date, types, found, stats, origins)
-        payload["stats"]["elapsed"] = round(time.perf_counter() - started, 2)
-        payload["stats"]["cached"] = False
+        # 4) 逐档派生 + 聚合：同一批车次按分钟截断，每档都是完整结果
+        payloads: dict[int, dict] = {}
+        for tier in tiers:
+            tier_found = self._derive_found(found_all, tier)
+            payload = self._aggregate(city, tier, travel_date, types, tier_found, stats, origins)
+            payload["stats"]["derived"] = tier != scan_minutes
+            payload["stats"]["elapsed"] = round(time.perf_counter() - started, 2)
+            payload["stats"]["cached"] = False
+            payloads[tier] = payload
 
+        # 5) 分档位落缓存（被限流时不写任何一档，避免残缺结果在 TTL 内反复命中）
         if not stats.get("blocked"):
-            self.cache.put_reach(cache_key, payload)
+            for tier, payload in payloads.items():
+                tier_key = f"v16|{city.name}|{tier}|{travel_date}|{type_suffix}"
+                self.cache.put_reach(tier_key, payload)
         await emit({"phase": "done", "done": total, "total": total, "message": "完成"})
-        return payload
+        return payloads[max_minutes]
 
     # ---------------------------------------------------------------- #
     @staticmethod
@@ -471,7 +500,15 @@ class ReachService:
         max_minutes: int,
         total: int,
         emit: Emit,
+        progress_minutes: int | None = None,
     ) -> tuple[dict[str, dict], dict]:
+        """抓取 pairs 的原始 OD 并归集到达站。
+
+        max_minutes 是**扫描档位**（现在默认 300 = 5 小时）：返回的 found 保留
+        0 < 分钟 <= max_minutes 的全部车次，供上层按档位派生。
+        progress_minutes 只影响进度事件里回传的 partial 点：桌面端查 3 小时时，
+        不应把 5 小时才到的站提前画到地图上。
+        """
         found: dict[str, dict] = {}
         stats = {
             "queried": 0,
@@ -583,9 +620,15 @@ class ReachService:
                 if done % 4 == 0 or done == total:
                     # 边查边给：把当前已发现的站打成 partial 点回传。
                     # pairs 已按距离升序，found 自然由近到远累积，前端可"先近后远"地画。
+                    shown = max_minutes if progress_minutes is None else progress_minutes
+                    shown_radius = (
+                        (shown / 60.0) * self.settings.avg_speed_kmh * self.settings.distance_factor * 1.15
+                    )
                     partial: list[dict] = []
                     for entry in snapshot:
-                        trs = entry["trains"]
+                        if entry["distance"] > shown_radius:
+                            continue
+                        trs = [t for t in entry["trains"] if t.minutes <= shown]
                         if not trs:
                             continue
                         st = entry["station"]
@@ -615,9 +658,9 @@ class ReachService:
                             "phase": "querying",
                             "done": done,
                             "total": total,
-                            "found": len(found),
+                            "found": len(partial),
                             "points": partial,
-                            "message": f"已扫描 {done}/{total} 条线路，发现 {len(found)} 个可达车站",
+                            "message": f"已扫描 {done}/{total} 条线路，发现 {len(partial)} 个可达车站",
                         }
                     )
 
@@ -675,6 +718,28 @@ class ReachService:
             # 借用的是哪一天的时刻表，如实告诉用户，别让人以为是当天数据
             stats["reference_date"] = max(stale_dates, key=lambda k: stale_dates[k])
         return found, stats
+
+    def _derive_found(self, found: dict[str, dict], max_minutes: int) -> dict[str, dict]:
+        """从最高档扫描结果里按分钟截取出某一档的可达站。
+
+        同一批原始车次按 `0 < 分钟 <= 档位` 重新截断，并套用该档的距离半径。
+        等价于独立按该档抓取（甚至更完整：5 小时候选池里近郊快车不会因为
+        候选半径按城市距离粗算而被漏掉），且天然保证「能到的站更长档位还在」。
+        """
+        radius_km = (max_minutes / 60.0) * self.settings.avg_speed_kmh * self.settings.distance_factor * 1.15
+        out: dict[str, dict] = {}
+        for code, item in found.items():
+            if item["distance"] > radius_km:
+                continue
+            trains = [t for t in item["trains"] if 0 < t.minutes <= max_minutes]
+            if not trains:
+                continue
+            out[code] = {
+                "station": item["station"],
+                "distance": item["distance"],
+                "trains": trains,
+            }
+        return out
 
     def _filter(self, trains: list[Train], types: list[str], max_minutes: int) -> list[Train]:
         return [t for t in trains if t.code[:1] in types and 0 < t.minutes <= max_minutes]
