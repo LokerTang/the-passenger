@@ -30,7 +30,15 @@ async def get_settings(request: Request) -> dict:
 @router.post("")
 async def update_settings(req: SettingsUpdate, request: Request) -> dict:
     payload = {k: v for k, v in req.model_dump().items() if v is not None}
-    return _svc(request).update(payload)
+    svc = _svc(request)
+    result = svc.update(payload)
+    if result.get("restart_required"):
+        # 迁移后 CacheRepo 已切到新库：查询服务与路由层都改拿新连接，
+        # 否则重启前再查询会用到已关闭的旧库连接。
+        request.app.state.cache = svc.cache
+        request.app.state.reach_service.cache = svc.cache
+        request.app.state.update_service.dir = svc.settings.user_data_dir / "updates"
+    return result
 
 
 @router.post("/restart")

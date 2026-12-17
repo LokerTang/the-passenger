@@ -251,6 +251,27 @@ function markChecked(): void {
 export async function checkForUpdate(force = false): Promise<CheckResult> {
   const current = await currentDataInfo()
   if (!force && Date.now() - lastCheckedAt() < CHECK_INTERVAL_MS) {
+    // 7 天节流期内不联网，但用上次检查成功的清单判断是否仍有更新 ——
+    // 否则「有新数据」红点只在第一次检查出现，重启一次就消失。
+    const cached = await kvGet(KEY_MANIFEST)
+    if (cached) {
+      try {
+        const remote = JSON.parse(cached) as DataManifest
+        if (
+          remote?.schema === SUPPORTED_SCHEMA &&
+          (!remote.min_app_version || appVersionGte(__APP_VERSION__, remote.min_app_version))
+        ) {
+          return {
+            current,
+            remote,
+            hasUpdate: versionGt(remote.data_version, current?.data_version || ''),
+            skipped: true,
+          }
+        }
+      } catch {
+        /* 坏缓存当没有 */
+      }
+    }
     return { current, remote: null, hasUpdate: false, skipped: true }
   }
 
@@ -262,9 +283,6 @@ export async function checkForUpdate(force = false): Promise<CheckResult> {
   } catch (e: any) {
     return { current, remote: null, hasUpdate: false, error: e?.message || '清单读取失败' }
   }
-
-  // 记录「检查过了」只在成功时做：网络抖一次不该换来 7 天不检查
-  markChecked()
 
   if (!remote?.data_version || !remote?.bundle_url) {
     return { current, remote: null, hasUpdate: false, error: '清单格式不对' }
@@ -285,6 +303,11 @@ export async function checkForUpdate(force = false): Promise<CheckResult> {
       error: `新数据需要应用 ${remote.min_app_version} 及以上，请先更新应用`,
     }
   }
+
+  // 只有拿到一份结构合法的清单才算「检查过了」：不兼容的清单不占 7 天节流，
+  // 用户升级应用后可立刻重新检查。
+  markChecked()
+  await kvSetMany({ [KEY_MANIFEST]: JSON.stringify(remote) })
 
   return {
     current,

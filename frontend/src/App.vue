@@ -57,24 +57,25 @@ const TYPE_OPTIONS = [
   { key: 'C', label: 'C 城际' },
 ]
 
-function tomorrow() {
+/** 本地日历日 YYYY-MM-DD（不能用 toISOString：东八区 00:00–08:00 会退成昨天） */
+function localDay(offset = 0): string {
   const d = new Date()
-  d.setDate(d.getDate() + 1)
-  return d.toISOString().slice(0, 10)
+  d.setDate(d.getDate() + offset)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
 const origin = ref('深圳')
 const hours = ref(3)
-const dateStr = ref(tomorrow())
+const dateStr = ref(localDay(1))
 
 // 12306 只预售 15 天内车票，日期控件提前卡住，免得用户白等一次失败
-const isoDay = (offset: number) => {
-  const d = new Date()
-  d.setDate(d.getDate() + offset)
-  return d.toISOString().slice(0, 10)
+const dateMin = localDay(0)
+const dateMax = localDay(14)
+
+function validDate(v: string | null | undefined): v is string {
+  return !!v && /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= localDay(0) && v <= localDay(14)
 }
-const dateMin = isoDay(0)
-const dateMax = isoDay(14)
 const types = ref<string[]>(['G', 'D', 'C'])
 
 const busy = ref(false)
@@ -93,6 +94,7 @@ const FORCE_MOBILE =
   typeof location !== 'undefined' && new URLSearchParams(location.search).get('mobile') === '1'
 const isMobile = ref(
   FORCE_MOBILE ||
+    STATIC_MODE ||
     (typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches),
 )
 const sidebarOpen = ref(!isMobile.value)
@@ -238,6 +240,13 @@ async function doDataUpdate(): Promise<void> {
     })
     dataHasUpdate.value = false
     dataNotice.value = '数据已更新，立即生效。'
+    // applyDataUpdate 会 resetStaticCache 把层重置回 builtin，必须立刻重读索引
+    // 才会重新识别 remote 层；否则界面已显示“已更新”，查询仍读内置旧数据直到重启
+    try {
+      staticIndex.value = await loadStaticIndex()
+    } catch {
+      /* 索引读取失败时保留旧缓存，用户重开应用仍可恢复 */
+    }
     await refreshDataInfo()
   } catch (e: any) {
     dataError.value = e?.message || '更新失败'
@@ -295,6 +304,8 @@ function rememberQuery() {
   const o = origin.value.trim()
   if (!o) return
   saveLastQuery({ origin: o, hours: hours.value, date: dateStr.value || '' })
+  // 同步内存态：否则移动端回首页后「最近查询」还是上一次会话的旧值（甚至一直不出现）
+  lastQuery.value = { origin: o, hours: hours.value }
 }
 const errorMsg = ref('')
 const notice = ref('')
@@ -381,7 +392,17 @@ const groupedCards = computed(() => {
     if (!map.has(c.province)) map.set(c.province, [])
     map.get(c.province)!.push(c)
   }
-  return [...map.entries()].map(([province, cards]) => ({ province, cards }))
+  return [...map.entries()].map(([province, cards]) => {
+    const prices = cards.map((c) => c.price).filter((p): p is number => typeof p === 'number' && p > 0)
+    return {
+      province,
+      cards,
+      // 省级摘要必须取全省所有卡片的最小值：按票价/车次排序时 cards[0] 不一定是“最快”，
+      // 按车程排序时 cards[0] 也不一定是最便宜
+      fastest: Math.min(...cards.map((c) => c.minutes)),
+      minPrice: prices.length ? Math.min(...prices) : null,
+    }
+  })
 })
 
 const drawerCard = computed(() => flatCards.value.find((c) => c.county === drawerPlace.value) || null)
@@ -408,8 +429,8 @@ const drawerWeatherState = computed<'offline' | 'loading' | 'error' | 'ok' | 'no
   if (runtime.value && runtime.value.weather_available === false) return 'offline'
   if (drawerWeather.value) return 'ok'
   if (weatherLoading.value) return 'loading'
-  if (weatherFailed.value) return 'error'
-  return 'loading'
+  // 加载已结束仍没有这个县的天气（上游部分批次失败/返回空）时不能再显示“加载中…”
+  return 'error'
 })
 
 const sliderBg = computed(() => {
@@ -494,6 +515,9 @@ function handleEvent(evt: ProgressEvent) {
     notice.value = '12306 暂时限制了本机访问，已展示已获取的部分结果。建议稍后再试。'
   }
   if (evt.phase === 'done' || evt.phase === 'failed') {
+    // 服务内部先发一条不带 result 的 done（仅进度 100%），随后 TaskHub 才带结果发最终事件。
+    // 不能在这里提前 busy=false，否则结果到达前会闪一下“首页引导/空状态”，还会多跑一次收尾。
+    if (evt.phase === 'done' && evt.result === undefined && evt.error === undefined) return
     busy.value = false
     if (evt.error) {
       errorMsg.value = evt.error.message
@@ -513,11 +537,6 @@ function handleEvent(evt: ProgressEvent) {
       else if (s.cached) notice.value = '本次结果来自本地缓存，可点击「重新查询」获取最新数据。'
       else notice.value = ''
     }
-    const mq = window.matchMedia('(max-width: 860px)')
-    const onMq = (e: MediaQueryListEvent) => {
-      if (!FORCE_MOBILE) isMobile.value = e.matches
-    }
-    mq.addEventListener('change', onMq)
     fetchStats().then((d) => (dataset.value = d)).catch(() => {})
   }
 }
@@ -534,6 +553,9 @@ async function runSearch(force = false) {
   progress.value = { done: 0, total: 0, message: '正在建立会话…' }
   result.value = null
   livePoints.value = []
+  // 作废上一次仍在飞的天气请求（否则新城市查询会被旧城市的迟到响应覆盖）
+  weatherSeq += 1
+  weatherLoading.value = false
 
   unsubscribe?.()
   unsubscribe = null
@@ -660,6 +682,7 @@ const runtime = ref<{ offline: boolean; weather_available: boolean } | null>(nul
 const weatherByPlace = ref<Map<string, WeatherPoint>>(new Map())
 const weatherLoading = ref(false)
 const weatherFailed = ref(false)
+let weatherSeq = 0
 const settingsError = ref('')
 const dataDirInput = ref('')
 const saving = ref(false)
@@ -692,8 +715,10 @@ function closeSettings() {
 async function prefetchWeather() {
   const pts = result.value?.points || []
   if (!pts.length || runtime.value?.weather_available === false) return
-  if (weatherByPlace.value.size || weatherLoading.value) return
+  if (weatherByPlace.value.size) return
 
+  // 请求序号：换城市后旧请求还在飞时，允许新请求顶掉它；旧结果回来后直接丢弃
+  const seq = ++weatherSeq
   weatherLoading.value = true
   weatherFailed.value = false
   try {
@@ -705,6 +730,7 @@ async function prefetchWeather() {
     const coords = [...uniq.values()]
     // APK 是静态包没有后端，直连 Open-Meteo；桌面端走服务端（带缓存）
     const res = STATIC_MODE ? await fetchWeatherDirect(coords) : await fetchWeather(coords)
+    if (seq !== weatherSeq) return
     const m = new Map<string, WeatherPoint>()
     const byCoord = new Map(res.points.map((w) => [`${w.lng.toFixed(2)},${w.lat.toFixed(2)}`, w]))
     for (const p of pts) {
@@ -712,10 +738,11 @@ async function prefetchWeather() {
       if (w && !m.has(p.place)) m.set(p.place, w)
     }
     weatherByPlace.value = m
+    if (!m.size) weatherFailed.value = true
   } catch {
-    weatherFailed.value = true
+    if (seq === weatherSeq) weatherFailed.value = true
   } finally {
-    weatherLoading.value = false
+    if (seq === weatherSeq) weatherLoading.value = false
   }
 }
 
@@ -769,6 +796,8 @@ async function applySettings() {
     }
     settings.value = await getSettings()
     dataDirInput.value = settings.value.data_dir
+    // 离线开关是热生效的：同步刷新 runtime，否则从离线切回联网后天气仍按“不可用”被跳过
+    if (!STATIC_MODE) fetchRuntime().then((r) => (runtime.value = r)).catch(() => {})
   } catch (e) {
     settingsError.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -922,11 +951,6 @@ onMounted(() => {
     // 静默看一眼有没有新数据包：7 天最多一次，有新版只在底部入口点个红点
     refreshDataInfo().then(() => checkData(false, true))
   } else {
-    const mq = window.matchMedia('(max-width: 860px)')
-    const onMq = (e: MediaQueryListEvent) => {
-      if (!FORCE_MOBILE) isMobile.value = e.matches
-    }
-    mq.addEventListener('change', onMq)
     fetchStats().then((d) => (dataset.value = d)).catch(() => {})
     fetchRuntime()
       .then((r) => (runtime.value = r))
@@ -944,7 +968,9 @@ onMounted(() => {
     if (last) {
       origin.value = last.origin
       hours.value = last.hours
-      if (last.date) dateStr.value = last.date
+      // 昨天的“上次查询”保存的是更早的日期，超过可查询窗口时直接回退默认（明天），
+      // 否则用户一打开就带着过期日期点查询，必被后端拒绝
+      if (validDate(last.date)) dateStr.value = last.date
       // 移动端查询页的「继续查看」入口用它，不自动跳页
       lastQuery.value = { origin: last.origin, hours: last.hours }
     }
@@ -955,7 +981,10 @@ onMounted(() => {
     const h = Math.round(Number(params.get('h')))
     hours.value = h >= 1 && h <= 5 ? h : 3
   }
-  if (params.get('d')) dateStr.value = params.get('d')!
+  if (params.get('d')) {
+    const d = params.get('d')
+    if (validDate(d)) dateStr.value = d
+  }
   if (params.get('auto') === '1') setTimeout(() => runSearch(false), 300)
 })
 

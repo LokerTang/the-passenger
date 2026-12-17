@@ -13,6 +13,7 @@ from pathlib import Path
 
 from app.core import appconfig
 from app.core.errors import BadRequest
+from app.repos.cache_repo import CacheRepo
 
 log = logging.getLogger(__name__)
 
@@ -104,9 +105,16 @@ class SettingsService:
             add(f"读取失败: {exc}")
         add("")
         add("-- 日志尾部 --")
-        log_file = appconfig.config_dir() / "app.log"
-        if log_file.exists():
+        # 打包后无控制台时 logging 写的是 console.log（launcher 的 ensure_console_streams），
+        # 开发/有控制台时是 app.log。两个都看，否则用户导出的诊断文件永远没有日志。
+        log_file = None
+        for cand in (appconfig.config_dir() / "app.log", appconfig.config_dir() / "console.log"):
+            if cand.exists() and cand.stat().st_size:
+                log_file = cand
+                break
+        if log_file is not None:
             try:
+                add(f"（来源：{log_file.name}）")
                 tail = log_file.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]
                 lines.extend(tail)
             except Exception as exc:  # noqa: BLE001
@@ -173,6 +181,12 @@ class SettingsService:
             old_dir.rmdir()
         except OSError:
             pass  # 还有用户自己的文件就保留目录，只不残留我们的东西
+
+        # 迁移后立刻把连接切到新库：只关不开会让 current()/设置页/查询在
+        # 用户点「重启」之前全部报数据库已关闭（前端保存后马上 GET /api/settings 就撞上）。
+        self.settings.user_data_dir = new_dir
+        self.settings.db_path = new_dir / "passenger.db"
+        self.cache = CacheRepo(self.settings.db_path)
 
         log.info("迁移完成，%d 项已移走", moved)
 

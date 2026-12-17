@@ -91,8 +91,23 @@ function registerSw(): void {
     })
 }
 
+function isNativeApp(): boolean {
+  try {
+    const cap = (globalThis as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor
+    return !!cap?.isNativePlatform?.()
+  } catch {
+    return false
+  }
+}
+
 export function initPwa(): void {
+  // 只有「网页 PWA（静态构建）」需要 SW 与加到主屏幕提示：
+  //   · 桌面端（pywebview）也走生产构建，但它的 /api GET 会被 SW 的 cache-first
+  //     劫持 —— 设置、天气、更新进度全部读旧值（实测 SW 确实接管了桌面窗口）；
+  //   · APK 资源本来就在本地，SW 只会多一层陈旧缓存（升级后先吐旧 static-data）。
   if (!import.meta.env.PROD) return
+  if (import.meta.env.VITE_STATIC !== '1') return
+  if (isNativeApp()) return
   if (isIOS() && !isStandalone()) showInstallTip()
   registerSw()
 }

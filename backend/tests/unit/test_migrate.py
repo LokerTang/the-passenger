@@ -37,6 +37,10 @@ def test_migrate_moves_db_and_leaves_no_trace(tmp_path: Path):
     assert not (old / "passenger.db-wal").exists()
     assert not (old / "passenger.db-shm").exists()
     assert appconfig.load()["data_dir"] == str(new)
+    # 迁移后缓存连接必须重开到新库：前端保存成功后会立刻 GET /api/settings
+    assert svc.cache.od_count() == 1
+    assert svc.current()["data_dir"] == str(new)
+    svc.cache.close()
     cache.close()
 
 

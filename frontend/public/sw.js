@@ -43,8 +43,10 @@ self.addEventListener('activate', (event) => {
       .keys()
       .then((keys) =>
         Promise.all(
+          // 版本变了：旧 shell 与运行时静态数据一起清。tp-runtime 里的
+          // static-data 不按版本分桶，不清会让升级后首次打开先读到旧城市数据
           keys
-            .filter((k) => k.startsWith('tp-shell-') && k !== SHELL)
+            .filter((k) => (k.startsWith('tp-shell-') && k !== SHELL) || k === RUNTIME)
             .map((k) => caches.delete(k)),
         ),
       )

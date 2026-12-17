@@ -161,9 +161,8 @@ class WeatherService:
                 cur = (row or {}).get("current") or {}
                 code = cur.get("weather_code")
                 text, icon, kind = describe(code)
-                temp = cur.get("temperature_2m")
                 out[_key(lng, lat)] = {
-                    "temp": round(float(temp), 1) if isinstance(temp, (int, float)) else None,
+                    "temp": _num(cur.get("temperature_2m")),
                     "code": code,
                     "text": text,
                     "icon": icon,

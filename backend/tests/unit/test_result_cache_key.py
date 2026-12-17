@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from app.core.errors import UpstreamBlocked
+from app.core.errors import BudgetExhausted, UpstreamBlocked
 from app.services import reach_service as rs
 
 from helpers import make_service, noop_emit
@@ -130,6 +130,30 @@ def test_blocked_run_is_not_cached(tmp_path: Path):
     for tier in (60, 120, 180, 240, 300):
         key = f"v16|{city_name}|{tier}|{date}|GDC"
         assert cache.get_reach(key, 3600) is None, f"{tier} 档限流结果不能写进结果缓存"
+    cache.close()
+
+
+def test_budget_exhausted_run_is_not_cached(tmp_path: Path):
+    """预算用尽的半截结果同样不能写缓存（v16 会连写五档，污染面更大）。
+
+    build_snapshot 一轮只有 130 个请求预算，5 小时扫描动辄 200+ 组；
+    如果半截结果进了 reach_cache，2 小时内桌面查询或离线导出会直接命中它，
+    整座城市导出点数缩水。
+    """
+    repo, cache, service = make_service(tmp_path)
+
+    async def fake_get_od(from_code: str, to_code: str, travel_date: str):
+        raise BudgetExhausted("budget")
+
+    service._get_od = fake_get_od  # type: ignore[assignment]
+    result = asyncio.run(service.search("深圳", 180, None, ["G", "D", "C"], False, noop_emit))
+    assert result["stats"]["budget_exhausted"] is True
+    date = service.normalize_date(None)
+    city_name = repo.resolve_city("深圳").name
+    for tier in (60, 120, 180, 240, 300):
+        assert cache.get_reach(f"v16|{city_name}|{tier}|{date}|GDC", 3600) is None, (
+            f"预算耗尽的 {tier} 档残缺结果不能写进缓存"
+        )
     cache.close()
 
 

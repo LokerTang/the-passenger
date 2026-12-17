@@ -59,6 +59,23 @@ def test_diagnostics_file(tmp_path: Path):
     repo.close()
 
 
+def test_diagnostics_includes_console_log(tmp_path: Path, monkeypatch):
+    """打包后日志落在 console.log（无控制台），诊断文件必须带上它而不是说没有日志。"""
+    repo = _repo(tmp_path)
+    s = Settings()
+    s.user_data_dir = tmp_path
+    s.db_path = tmp_path / "t.db"
+    (tmp_path / "console.log").write_text("打包日志哨兵-SENTINEL\n", encoding="utf-8")
+    import app.core.appconfig as appconfig
+
+    monkeypatch.setattr(appconfig, "config_dir", lambda: tmp_path)
+    svc = SettingsService(s, repo, "0.2.7")
+    out = svc.export_diagnostics()
+    text = Path(out["path"]).read_text(encoding="utf-8")
+    assert "console.log" in text and "打包日志哨兵-SENTINEL" in text
+    repo.close()
+
+
 def test_clear_cache_rejects_bad_scope(tmp_path: Path):
     repo = _repo(tmp_path)
     svc = SettingsService(Settings(), repo, "0.2.7")

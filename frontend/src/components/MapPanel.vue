@@ -30,6 +30,10 @@ const emit = defineEmits<{
 
 const el = ref<HTMLDivElement | null>(null)
 const chart = shallowRef<ECharts | null>(null)
+// 每个实例各自一份（曾在模块顶层声明，重复挂载会不断累积重名省）
+const allProv: string[] = []
+let ro: ResizeObserver | null = null
+let disposed = false
 
 const ready = ref(false)
 const hasData = ref(false)
@@ -141,8 +145,7 @@ const provAgg = computed<ProvAgg[]>(() => {
 // 可抵达省份的集合（归一化名）
 const reachProvSet = computed(() => new Set(provAgg.value.map((a) => a.prov)))
 
-// 所有省份全量名（用于把不可达省份藏掉时逐一覆盖）
-const allProv: string[] = []
+// 所有省份全量名（用于把不可达省份藏掉时逐一覆盖）：见上方实例内声明
 
 // 概览/明细共用的目标视野：可达点的包围盒（带留白）
 const reachBBox = computed<number[][]>(() => {
@@ -399,6 +402,21 @@ function toggleDetail() {
   }
 }
 
+function onSpace(e: KeyboardEvent) {
+  if (props.readonly) return
+  if (e.code !== 'Space' && e.key !== ' ') return
+  if (e.defaultPrevented) return
+  // 焦点在可交互控件上时，空格是控件的激活键：绝不能被地图抢走
+  const ae = document.activeElement as HTMLElement | null
+  const tag = ae?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A') return
+  if (ae?.isContentEditable) return
+  // 设置面板/抽屉/其他弹层打开时，空格也不属于地图
+  if (document.querySelector('.overlay, .mask')) return
+  e.preventDefault()
+  toggleDetail()
+}
+
 function resetView() {
   if (detailMode.value) {
     detailMode.value = false
@@ -417,7 +435,9 @@ onMounted(async () => {
     fetch('/maps/china.json').then((r) => r.json()),
     import('echarts'),
   ])
+  if (disposed || !el.value) return
   echarts.registerMap('china', geo)
+  allProv.length = 0
   for (const f of geo.features || []) {
     const n = f.properties?.name
     if (n) allProv.push(n)
@@ -464,22 +484,11 @@ onMounted(async () => {
   })
   render(false)
 
-  const ro = new ResizeObserver(() => chart.value?.resize())
+  ro = new ResizeObserver(() => chart.value?.resize())
   ro.observe(el.value)
-  onBeforeUnmount(() => ro.disconnect())
 
-  // 空格键：切换 概览 / 明细（输入框聚焦时不拦截）
+  // 空格键：切换 概览 / 明细（输入框/按钮/弹层聚焦时不拦截）
   window.addEventListener('keydown', onSpace)
-  onBeforeUnmount(() => window.removeEventListener('keydown', onSpace))
-
-  function onSpace(e: KeyboardEvent) {
-    if (props.readonly) return
-    if (e.code !== 'Space' && e.key !== ' ') return
-    const tag = document.activeElement?.tagName
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return
-    e.preventDefault()
-    toggleDetail()
-  }
 })
 
 watch(
@@ -505,8 +514,13 @@ watch(
 // 这里不缓动——色调变化时视野也一起动，会让人以为查询重新跑了
 watch(resolvedTheme, () => render(false))
 
+// 生命周期钩子必须在 setup 同步阶段注册：onMounted 的 async 回调里 await 之后
+// 再调 onBeforeUnmount 时已没有活动实例，钩子不会生效（监听器/观察器泄漏）
 onBeforeUnmount(() => {
+  disposed = true
   cancelAnimationFrame(rafId)
+  ro?.disconnect()
+  window.removeEventListener('keydown', onSpace)
   chart.value?.dispose()
 })
 

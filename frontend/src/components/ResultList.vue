@@ -12,7 +12,7 @@ const props = defineProps<{
   busy: boolean
   visibleCards: any[]
   flatCards: any[]
-  groupedCards: Array<{ province: string; cards: any[] }>
+  groupedCards: Array<{ province: string; cards: any[]; fastest: number; minPrice: number | null }>
   sortBy: 'time' | 'price' | 'trains'
   hideVisited: boolean
   activePlace: string | null
@@ -138,8 +138,8 @@ function toggleProvince(prov: string) {
         <span class="province-name">{{ g.province }}</span>
         <!-- 收起状态也给一点实底：最快多久、最低多少钱，扫一眼就知道值不值得点开 -->
         <span class="province-meta">
-          {{ g.cards.length }} 处 · 最快 {{ fmtMinutes(g.cards[0]?.minutes || 0) }}
-          <template v-if="g.cards[0]?.price"> · ¥{{ g.cards[0].price }} 起</template>
+          {{ g.cards.length }} 处 · 最快 {{ fmtMinutes(g.fastest || 0) }}
+          <template v-if="g.minPrice !== null"> · ¥{{ g.minPrice }} 起</template>
         </span>
         <span class="chev" :class="{ open: expanded.has(g.province) }"></span>
       </button>

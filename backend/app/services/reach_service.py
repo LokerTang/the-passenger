@@ -174,8 +174,10 @@ class ReachService:
             payload["stats"]["cached"] = False
             payloads[tier] = payload
 
-        # 5) 分档位落缓存（被限流时不写任何一档，避免残缺结果在 TTL 内反复命中）
-        if not stats.get("blocked"):
+        # 5) 分档位落缓存。被限流或预算耗尽时都是「没查完」的残缺结果：
+        #    哪一档都不能写，否则 2 小时 TTL 内桌面查询/离线导出会命中截断结果
+        #    （v16 一次写五档，原本只挡了 blocked，预算用尽会让整座城缩水）。
+        if not stats.get("blocked") and not stats.get("budget_exhausted"):
             for tier, payload in payloads.items():
                 tier_key = f"v16|{city.name}|{tier}|{travel_date}|{type_suffix}"
                 self.cache.put_reach(tier_key, payload)
