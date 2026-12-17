@@ -3,7 +3,7 @@
 设计取舍：
   * 清单放在仓库里的 version.json（raw 地址可直读），不用打 API、不受限流影响
   * 下载后必须校验 SHA256，避免拿到半个文件或者被替换过的包
-  * 替换文件不能在主进程里做（exe 自己被锁着），交给一个独立 bat：
+  * 替换文件不能在主进程里做（exe 自己被锁着），交给一个独立脚本：
     等主进程退出 → 解压覆盖 → 重新拉起
   * 不做静默后台更新：用户点了才动，且明确告知"会重启"
 """
@@ -11,13 +11,11 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 import httpx
@@ -146,7 +144,11 @@ class UpdateService:
           * 用 cmd 批处理会弹黑框且容易卡住（`timeout` 在无控制台时行为异常），
             改成 PowerShell + CREATE_NO_WINDOW，全程无窗口；
           * 失败时只写日志没有任何提示，用户只会看到「什么都没有发生」，
-            现在失败会弹窗告知，并尽量回滚。
+            现在失败会弹窗告知，并尽量回滚；
+          * 以前把整个安装目录改名换掉再删备份 —— 用户把 exe 放在桌面等混有
+            个人文件的目录时，更新会把个人文件一起挪走并在成功后删掉。
+            现在只替换应用自己的条目（exe + `_internal/`），目录本身不改名，
+            其它文件一概不碰。
         """
         if not getattr(sys, "frozen", False):
             raise UpdateError("开发模式下不支持自动替换，请直接下载新版本")
@@ -161,121 +163,13 @@ class UpdateService:
         script = Path(self.dir) / "apply_update.ps1"
         log_path = Path(settings_log_dir()) / "update.log"
 
-        # 路径可能含空格或中文：PowerShell 里用单引号，内部单引号翻倍转义
-        def q(value: Path | str) -> str:
-            return "'" + str(value).replace("'", "''") + "'"
-
-        body = f"""$ErrorActionPreference = 'Stop'
-$log = {q(log_path)}
-function Log($msg) {{
-    "$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))  $msg" | Out-File -FilePath $log -Append -Encoding utf8
-}}
-function Fail($msg) {{
-    Log "失败：$msg"
-    try {{
-        Add-Type -AssemblyName System.Windows.Forms
-        [System.Windows.Forms.MessageBox]::Show(
-            "自动更新没能完成：`n$msg`n`n日志：$log`n请手动下载新版本解压覆盖。",
-            "高铁旅人 · 更新失败", 'OK', 'Warning') | Out-Null
-    }} catch {{ }}
-    exit 1
-}}
-function Clean($path) {{
-    # 清理失败绝不能影响更新结果：装好了就该正常启动
-    try {{ if (Test-Path $path) {{ Remove-Item $path -Recurse -Force -ErrorAction Stop }} }}
-    catch {{ Log "清理失败（忽略）：$path - $($_.Exception.Message)" }}
-}}
-
-$install = {q(install_dir)}
-$zip = {q(zip_path)}
-$exeName = {q(exe.name)}
-$parent = Split-Path -Parent $install
-$staging = Join-Path $parent '_update_new'
-$backup = Join-Path $parent '_update_old'
-
-Log "更新开始：pid={os.getpid()} install=$install"
-
-# 1) 等旧进程彻底退出（按 PID，比按镜像名可靠）
-try {{
-    Wait-Process -Id {os.getpid()} -Timeout 60 -ErrorAction SilentlyContinue
-}} catch {{ }}
-Start-Sleep -Milliseconds 500
-Log "旧进程已退出"
-
-# 2) 解压到暂存目录：这一步失败不影响现有安装
-Clean $staging
-try {{
-    Expand-Archive -LiteralPath $zip -DestinationPath $staging -Force
-}} catch {{
-    Fail "解压失败：$($_.Exception.Message)"
-}}
-$src = $staging
-if (Test-Path (Join-Path $staging 'ThePassenger')) {{ $src = Join-Path $staging 'ThePassenger' }}
-if (-not (Test-Path (Join-Path $src $exeName))) {{ Fail "更新包里找不到 $exeName" }}
-Log "解压完成：$src"
-
-# 3) 目录交换：要么整体换成功，要么保持原样（逐文件覆盖会留下半新半旧）
-Clean $backup
-try {{
-    Rename-Item -LiteralPath $install -NewName (Split-Path -Leaf $backup) -ErrorAction Stop
-    try {{
-        Move-Item -LiteralPath $src -Destination $install -ErrorAction Stop
-    }} catch {{
-        Move-Item -LiteralPath $backup -Destination $install -ErrorAction Stop
-        Fail "替换安装目录失败：$($_.Exception.Message)"
-    }}
-}} catch {{
-    Fail "重命名安装目录失败（可能仍有文件被占用）：$($_.Exception.Message)"
-}}
-Log "目录已替换"
-
-# 4) 启动新版本
-#    实测：刚交换完目录就启动，进程会以 exit=5(拒绝访问) 立刻退出——
-#    新解压出来的文件仍被系统占用（杀软扫描 / 索引器 / 残留的 WebView2 进程）。
-#    这个占用窗口在本机测试时能持续十几秒，所以不能"试一次就放弃"：
-#    每 4 秒探测一次、最多 60 秒，期间交替用资源管理器与 Start-Process 拉起。
-#    资源管理器排在前面，因为它总是在交互桌面里创建进程。
-$exePath = Join-Path $install $exeName
-$procName = [System.IO.Path]::GetFileNameWithoutExtension($exeName)
-$ok = $false
-
-function Alive() {{
-    return [bool](Get-Process -Name $procName -ErrorAction SilentlyContinue)
-}}
-
-for ($i = 1; $i -le 15; $i++) {{
-    Start-Sleep -Seconds 4
-    if (Alive) {{ $ok = $true; Log "新版本已运行（第 $i 次探测）"; break }}
-    try {{
-        if ($i % 2 -eq 1) {{
-            Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList "`"$exePath`""
-            Log "第 $i 次：请求资源管理器启动"
-        }} else {{
-            Start-Process -FilePath $exePath -WorkingDirectory $install | Out-Null
-            Log "第 $i 次：Start-Process 启动"
-        }}
-    }} catch {{
-        Log "第 $i 次启动请求失败：$($_.Exception.Message)"
-    }}
-}}
-if (-not $ok) {{
-    Log "更新已完成，但新版本没能自动启动"
-    try {{
-        Add-Type -AssemblyName System.Windows.Forms
-        [System.Windows.Forms.MessageBox]::Show(
-            "更新已装好，但新版本没能自动启动。`n请手动打开：`n$exePath",
-            "高铁旅人 · 更新完成", 'OK', 'Information') | Out-Null
-    }} catch {{ }}
-}}
-
-# 5) 清理：备份、暂存、更新包、自身
-Start-Sleep -Seconds 2
-Clean $backup
-Clean $staging
-Clean $zip
-Log "更新完成"
-try {{ Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction Stop }} catch {{ }}
-"""
+        body = build_apply_script(
+            install_dir=install_dir,
+            zip_path=Path(zip_path),
+            exe_name=exe.name,
+            log_path=log_path,
+            pid=os.getpid(),
+        )
         script.write_text(body, encoding="utf-8-sig")
 
         # CREATE_NO_WINDOW：不弹黑框；新进程组避免被父进程信号带走
@@ -293,11 +187,181 @@ try {{ Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction Stop }} catch
             ],
             creationflags=no_window | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
             close_fds=True,
-            cwd=str(install_dir.parent),
+            cwd=str(install_dir),
         )
         # 给前端留时间收到响应，然后退出让脚本接手
         threading.Timer(1.5, lambda: os._exit(0)).start()
         return {"ok": True, "restarting": True}
+
+
+def build_apply_script(
+    *,
+    install_dir: Path,
+    zip_path: Path,
+    exe_name: str,
+    log_path: Path,
+    pid: int,
+    launch_probe: bool = True,
+    silent_ui: bool = False,
+) -> str:
+    """生成替换脚本。
+
+    独立成函数是为了能在临时目录里真跑一遍（`launch_probe=False, silent_ui=True`
+    时不启动新 exe、不弹窗），验证「个人文件不受影响、旧应用条目被替换」。
+    """
+    # 路径可能含空格或中文：PowerShell 里用单引号，内部单引号翻倍转义
+    def q(value: Path | str) -> str:
+        return "'" + str(value).replace("'", "''") + "'"
+
+    ui_flag = "$true" if silent_ui else "$false"
+    probe_flag = "$true" if launch_probe else "$false"
+
+    return f"""$ErrorActionPreference = 'Stop'
+$log = {q(log_path)}
+$silentUi = {ui_flag}
+$launchProbe = {probe_flag}
+function Log($msg) {{
+    "$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))  $msg" | Out-File -FilePath $log -Append -Encoding utf8
+}}
+function ShowUi($title, $msg, $icon) {{
+    if ($silentUi) {{ return }}
+    try {{
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.MessageBox]::Show($msg, $title, 'OK', $icon) | Out-Null
+    }} catch {{ }}
+}}
+function Fail($msg) {{
+    Log "失败：$msg"
+    ShowUi "高铁旅人 · 更新失败" "自动更新没能完成：`n$msg`n`n日志：$log`n请手动下载新版本解压覆盖。" 'Warning'
+    exit 1
+}}
+function Clean($path) {{
+    # 清理失败绝不能影响更新结果：装好了就该正常启动
+    try {{ if (Test-Path -LiteralPath $path) {{ Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop }} }}
+    catch {{ Log "清理失败（忽略）：$path - $($_.Exception.Message)" }}
+}}
+function MoveRetry($from, $to) {{
+    # 文件刚被旧进程释放时可能短暂占用，重试几次
+    for ($i = 1; $i -le 6; $i++) {{
+        try {{ Move-Item -LiteralPath $from -Destination $to -ErrorAction Stop; return }}
+        catch {{
+            if ($i -eq 6) {{ throw }}
+            Start-Sleep -Milliseconds 800
+        }}
+    }}
+}}
+
+$install = {q(install_dir)}
+$zip = {q(zip_path)}
+$exeName = {q(exe_name)}
+$stage = Join-Path $install '_update_stage'
+$old = Join-Path $install '_update_old'
+$installExe = Join-Path $install $exeName
+$installInternal = Join-Path $install '_internal'
+
+Log "更新开始：pid={pid} install=$install"
+
+# 0) 预检：安装目录必须是本应用的 onedir 布局（exe + _internal）。
+#    不满足就什么都不动 —— 宁可更新失败，也不能对别的目录误操作。
+if (-not (Test-Path -LiteralPath $installExe)) {{ Fail "安装目录里找不到 $exeName" }}
+if (-not (Test-Path -LiteralPath $installInternal)) {{ Fail "安装目录结构不对（缺少 _internal），请把程序放在独立文件夹后再更新" }}
+
+# 1) 等旧进程彻底退出（按 PID，比按镜像名可靠）
+try {{
+    Wait-Process -Id {pid} -Timeout 60 -ErrorAction SilentlyContinue
+}} catch {{ }}
+Start-Sleep -Milliseconds 500
+Log "旧进程已退出"
+
+# 2) 解压到安装目录内的暂存目录（同盘，不依赖父目录可写；这一步失败不影响现有安装）
+Clean $stage
+Clean $old
+try {{
+    Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force
+}} catch {{
+    Clean $stage
+    Fail "解压失败：$($_.Exception.Message)"
+}}
+$src = $stage
+if (Test-Path -LiteralPath (Join-Path $stage 'ThePassenger')) {{ $src = Join-Path $stage 'ThePassenger' }}
+$newExe = Join-Path $src $exeName
+$newInternal = Join-Path $src '_internal'
+if (-not (Test-Path -LiteralPath $newExe)) {{ Clean $stage; Fail "更新包里找不到 $exeName" }}
+if (-not (Test-Path -LiteralPath $newInternal)) {{ Clean $stage; Fail "更新包里缺少 _internal 目录" }}
+Log "解压完成：$src"
+
+# 3) 只替换 exe 与 _internal：目录本身不改名，个人文件原样留在原地
+New-Item -ItemType Directory -Path $old -Force | Out-Null
+$backedExe = $false
+$backedInternal = $false
+$placedExe = $false
+$placedInternal = $false
+try {{
+    MoveRetry $installExe (Join-Path $old $exeName)
+    $backedExe = $true
+    MoveRetry $installInternal (Join-Path $old '_internal')
+    $backedInternal = $true
+    MoveRetry $newExe $installExe
+    $placedExe = $true
+    MoveRetry $newInternal $installInternal
+    $placedInternal = $true
+    Log "应用文件已替换（exe + _internal）"
+}} catch {{
+    Log "替换失败，开始回滚：$($_.Exception.Message)"
+    if ($placedExe) {{ Clean $installExe }}
+    if ($placedInternal) {{ Clean $installInternal }}
+    if ($backedExe) {{
+        try {{ MoveRetry (Join-Path $old $exeName) $installExe }} catch {{ Log "回滚 exe 失败：$($_.Exception.Message)" }}
+    }}
+    if ($backedInternal) {{
+        try {{ MoveRetry (Join-Path $old '_internal') $installInternal }} catch {{ Log "回滚 _internal 失败：$($_.Exception.Message)" }}
+    }}
+    Clean $stage
+    Fail "替换应用文件失败：$($_.Exception.Message)"
+}}
+
+# 4) 启动新版本（仅正式更新）
+if ($launchProbe) {{
+    # 实测：刚换完文件就启动，进程会以 exit=5(拒绝访问) 立刻退出——
+    # 新文件仍被系统占用（杀软扫描 / 索引器 / 残留的 WebView2 进程）。
+    # 每 4 秒探测一次、最多 60 秒，期间交替用资源管理器与 Start-Process 拉起。
+    $exePath = $installExe
+    $procName = [System.IO.Path]::GetFileNameWithoutExtension($exeName)
+    $ok = $false
+
+    function Alive() {{
+        return [bool](Get-Process -Name $procName -ErrorAction SilentlyContinue)
+    }}
+
+    for ($i = 1; $i -le 15; $i++) {{
+        Start-Sleep -Seconds 4
+        if (Alive) {{ $ok = $true; Log "新版本已运行（第 $i 次探测）"; break }}
+        try {{
+            if ($i % 2 -eq 1) {{
+                Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList "`"$exePath`""
+                Log "第 $i 次：请求资源管理器启动"
+            }} else {{
+                Start-Process -FilePath $exePath -WorkingDirectory $install | Out-Null
+                Log "第 $i 次：Start-Process 启动"
+            }}
+        }} catch {{
+            Log "第 $i 次启动请求失败：$($_.Exception.Message)"
+        }}
+    }}
+    if (-not $ok) {{
+        Log "更新已完成，但新版本没能自动启动"
+        ShowUi "高铁旅人 · 更新完成" "更新已装好，但新版本没能自动启动。`n请手动打开：`n$exePath" 'Information'
+    }}
+    Start-Sleep -Seconds 2
+}}
+
+# 5) 清理：备份只含旧 exe/_internal，暂存只含解压包，个人文件从不在其中
+Clean $old
+Clean $stage
+Clean $zip
+Log "更新完成"
+try {{ Remove-Item -LiteralPath $PSCommandPath -Force }} catch {{ }}
+"""
 
 
 def settings_log_dir() -> str:

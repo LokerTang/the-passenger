@@ -23,6 +23,9 @@ import {
   type LocalDataInfo,
 } from './dataUpdate'
 import { loadKeys, loadLastQuery, placeKey, saveKeys, saveLastQuery } from './storage'
+import { isNativeApp } from './platform'
+import { pushBackHandler } from './backStack'
+import { buildWeatherMap, cardWeatherKey, coordKey } from './weatherIndex'
 import { setThemeMode, themeMode, THEME_LABEL, type ThemeMode } from './theme'
 import {
   applyUpdate,
@@ -87,6 +90,9 @@ const result = ref<ReachResult | null>(null)
 const livePoints = ref<ReachResult['points']>([])
 // 移动端静态模式（构建时 VITE_STATIC=1）：无后端，读打包进来的只读数据
 const STATIC_MODE = import.meta.env.VITE_STATIC === '1'
+// 只有原生 APK 才有「自助换离线数据包」：网页 PWA 读不到远端清单（Gitee raw 无 CORS），
+// 显示出来只会永远说“已是最新”；新数据随应用部署一起下发。
+const CAN_UPDATE_DATA = STATIC_MODE && isNativeApp()
 
 // 移动端布局：<860px 用省→市两级列表（与桌面端的两套 DOM，CSS 断点无法表达差异）
 // ?mobile=1 可在任意宽度的窗口里强制走移动端布局，方便在桌面浏览器验证/截图
@@ -103,6 +109,7 @@ const staticIndex = ref<StaticIndex | null>(null)
 // ---- 移动端「数据更新」状态 ----
 // 只换离线数据包，不走联网查询；入口在查询页底部，没有新版时只点一个小红点
 const dataSheetOpen = ref(false)
+const backUnsubs: Array<() => void> = []
 const dataCurrent = ref<LocalDataInfo | null>(null)
 const dataRemote = ref<DataManifest | null>(null)
 const dataHasUpdate = ref(false)
@@ -213,6 +220,7 @@ async function checkData(force: boolean, silent = false): Promise<void> {
 }
 
 function openDataSheet(): void {
+  if (!CAN_UPDATE_DATA) return
   dataSheetOpen.value = true
   dataError.value = ''
   dataNotice.value = ''
@@ -411,7 +419,7 @@ const drawerCard = computed(() => flatCards.value.find((c) => c.county === drawe
 const drawerWeather = computed<WeatherPoint | null>(() => {
   const c = drawerCard.value
   if (!c) return null
-  return weatherByPlace.value.get(c.county) || null
+  return weatherByPlace.value.get(cardWeatherKey(c)) || null
 })
 /** 移动端列表用：整批天气的状态（抽屉那个是按单个县的） */
 const listWeatherState = computed<'ok' | 'loading' | 'offline' | 'none'>(() => {
@@ -635,29 +643,72 @@ async function probeUpdate() {
   }
 }
 
+function stopUpdateTimer() {
+  if (updateTimer) {
+    window.clearInterval(updateTimer)
+    updateTimer = 0
+  }
+}
+
 async function startUpdate() {
   const pkg = updateInfo.value?.package
   updateOpen.value = true
   updateError.value = ''
-  if (!pkg?.url) return
+  if (!pkg?.url) {
+    updateStatus.value = 'failed'
+    updateError.value = '更新清单里没有下载地址，请手动下载'
+    return
+  }
   if (updateStatus.value === 'downloading') return
+  stopUpdateTimer()
+  applying.value = false
   try {
     updateStatus.value = 'downloading'
     updateProgress.value = 0
     await downloadUpdate(pkg)
+    let pollFails = 0
     updateTimer = window.setInterval(async () => {
-      const st = await getUpdateState()
-      updateProgress.value = st.progress
-      if (st.status === 'ready' || st.status === 'failed') {
-        window.clearInterval(updateTimer)
-        updateStatus.value = st.status
-        updateError.value = st.error
+      try {
+        const st = await getUpdateState()
+        pollFails = 0
+        updateProgress.value = st.progress
+        if (st.status === 'ready' || st.status === 'failed') {
+          stopUpdateTimer()
+          updateStatus.value = st.status
+          updateError.value = st.error
+        }
+      } catch {
+        // 进度接口偶发失败不能让状态永远停在「正在下载…」
+        pollFails += 1
+        if (pollFails >= 5) {
+          stopUpdateTimer()
+          updateStatus.value = 'failed'
+          updateError.value = '读取更新进度失败，请重试'
+        }
       }
     }, 400)
   } catch (e) {
     updateStatus.value = 'failed'
     updateError.value = e instanceof Error ? e.message : String(e)
   }
+}
+
+function retryUpdate() {
+  if (updateStatus.value === 'downloading') return
+  stopUpdateTimer()
+  updateStatus.value = 'idle'
+  updateProgress.value = 0
+  updateError.value = ''
+  startUpdate()
+}
+
+function dismissUpdate() {
+  stopUpdateTimer()
+  updateOpen.value = false
+  updateStatus.value = 'idle'
+  updateProgress.value = 0
+  updateError.value = ''
+  updateInfo.value = null
 }
 
 async function restartToApply() {
@@ -726,17 +777,17 @@ async function prefetchWeather() {
     // 之前按站点坐标去重，深圳 3 小时就有 58 个坐标；按区县去重后通常只剩二三十个，
     // 一个批次就能取完，不必等十几秒。
     const uniq = new Map<string, [number, number]>()
-    for (const p of pts) if (!uniq.has(p.place)) uniq.set(p.place, [p.lng, p.lat])
+    for (const p of pts) {
+      const k = coordKey(p.lng, p.lat)
+      if (!uniq.has(k)) uniq.set(k, [p.lng, p.lat])
+    }
     const coords = [...uniq.values()]
     // APK 是静态包没有后端，直连 Open-Meteo；桌面端走服务端（带缓存）
     const res = STATIC_MODE ? await fetchWeatherDirect(coords) : await fetchWeather(coords)
     if (seq !== weatherSeq) return
-    const m = new Map<string, WeatherPoint>()
-    const byCoord = new Map(res.points.map((w) => [`${w.lng.toFixed(2)},${w.lat.toFixed(2)}`, w]))
-    for (const p of pts) {
-      const w = byCoord.get(`${p.lng.toFixed(2)},${p.lat.toFixed(2)}`)
-      if (w && !m.has(p.place)) m.set(p.place, w)
-    }
+    const byCoord = new Map(res.points.map((w) => [coordKey(w.lng, w.lat), w]))
+    // 用「省|市|县」复合键，不用县名：同名区县跨市会串天气
+    const m = buildWeatherMap(pts, byCoord)
     weatherByPlace.value = m
     if (!m.size) weatherFailed.value = true
   } catch {
@@ -948,8 +999,10 @@ onMounted(() => {
     loadStaticIndex()
       .then((d) => (staticIndex.value = d))
       .catch(() => {})
-    // 静默看一眼有没有新数据包：7 天最多一次，有新版只在底部入口点个红点
-    refreshDataInfo().then(() => checkData(false, true))
+    refreshDataInfo()
+    // 静默看一眼有没有新数据包：7 天最多一次，有新版只在底部入口点个红点。
+    // 网页 PWA 没有自助更新通道（同域清单是构建时烤进去的），不做无意义的“检查”。
+    if (CAN_UPDATE_DATA) checkData(false, true)
   } else {
     fetchStats().then((d) => (dataset.value = d)).catch(() => {})
     fetchRuntime()
@@ -958,6 +1011,40 @@ onMounted(() => {
     setTimeout(probeUpdate, 1500)
   }
   window.addEventListener('keydown', onKey)
+
+  // Android 物理返回键：从后往前问，先关最上层（抽屉/选择器/抽屉），最后才是结果页回查询页。
+  // 全部未命中时 handleBack 返回 false，由 backButton.ts 退出应用。
+  const regBack = (fn: () => boolean) => backUnsubs.push(pushBackHandler(fn))
+  regBack(() => {
+    if (mobileView.value !== 'results') return false
+    mobileView.value = 'home'
+    return true
+  })
+  regBack(() => {
+    if (drawerPlace.value === null) return false
+    closeDrawer()
+    return true
+  })
+  regBack(() => {
+    if (!settingsOpen.value) return false
+    closeSettings()
+    return true
+  })
+  regBack(() => {
+    if (!pickerOpen.value) return false
+    pickerOpen.value = false
+    return true
+  })
+  regBack(() => {
+    if (!appearanceOpen.value) return false
+    appearanceOpen.value = false
+    return true
+  })
+  regBack(() => {
+    if (!dataSheetOpen.value) return false
+    dataSheetOpen.value = false
+    return true
+  })
 
   // 支持 ?q=深圳&h=3&auto=1 这类深链，方便分享具体一次查询
   const params = new URLSearchParams(location.search)
@@ -989,7 +1076,9 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  if (updateTimer) window.clearInterval(updateTimer)
+  stopUpdateTimer()
+  for (const off of backUnsubs) off()
+  backUnsubs.length = 0
   unsubscribe?.()
   window.removeEventListener('keydown', onKey)
 })
@@ -1016,6 +1105,7 @@ onBeforeUnmount(() => {
           :has-last="!!lastQuery"
           :last-label="lastLabel"
           :appearance="THEME_LABEL[themeMode]"
+          :can-update-data="CAN_UPDATE_DATA"
           @search="onMobileSearch"
           @pick="onMobilePick"
           @set-hours="onMobileSetHours"
@@ -1051,6 +1141,7 @@ onBeforeUnmount(() => {
     />
 
     <DataUpdateSheet
+      v-if="CAN_UPDATE_DATA"
       :open="dataSheetOpen"
       :current="dataCurrent"
       :remote="dataRemote"
@@ -1208,7 +1299,7 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- 移动端：离线数据版本 + 更新入口（桌面端走设置面板，这里不显示） -->
-        <button v-if="isMobile && STATIC_MODE" class="data-entry" @click="openDataSheet">
+        <button v-if="CAN_UPDATE_DATA" class="data-entry" @click="openDataSheet">
           <span class="de-left">
             <span class="de-title">离线数据</span>
             <span class="de-meta">{{ dataSummary }}</span>
@@ -1271,6 +1362,10 @@ onBeforeUnmount(() => {
             <button v-if="updateStatus === 'ready'" class="update-btn" :disabled="applying" @click="restartToApply">
               {{ applying ? '正在替换文件并重启…（约 5 秒）' : '重启以完成更新' }}
             </button>
+            <template v-else-if="updateStatus === 'failed'">
+              <button class="update-btn" @click="retryUpdate">重试下载</button>
+              <button class="update-btn ghost" style="margin-top: 6px" @click="dismissUpdate">关闭</button>
+            </template>
             <div v-if="updateStatus === 'ready'" style="font-size: 11px; color: var(--muted); margin-top: 6px">
               会关闭当前窗口，几秒后自动重新打开
             </div>
@@ -1356,9 +1451,9 @@ onBeforeUnmount(() => {
       @export-diagnostics="onExportDiagnostics"
     />
 
-    <!-- 移动端数据更新抽屉 -->
+    <!-- 移动端数据更新抽屉（仅原生 APK；网页 PWA 不出入口） -->
     <DataUpdateSheet
-      v-if="STATIC_MODE"
+      v-if="CAN_UPDATE_DATA"
       :open="dataSheetOpen"
       :current="dataCurrent"
       :remote="dataRemote"
@@ -1457,6 +1552,10 @@ onBeforeUnmount(() => {
 .update-btn:disabled {
   opacity: 0.6;
   cursor: default;
+}
+.update-btn.ghost {
+  background: transparent;
+  color: var(--ink-2);
 }
 </style>
 

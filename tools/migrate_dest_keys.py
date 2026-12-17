@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.core.config import Settings  # noqa: E402
+from app.core.script_settings import script_settings  # noqa: E402
 from app.crawler.client import TwelveClient  # noqa: E402
 from app.repos.cache_repo import CacheRepo  # noqa: E402
 from app.repos.station_repo import get_station_repo  # noqa: E402
@@ -33,7 +33,7 @@ CITIES: list[str] = []  # 留空表示从 od_cache 里自动取所有出发城�
 
 
 async def run(db: Path, date: str, apply: bool) -> int:
-    settings = Settings()
+    settings = script_settings()
     repo = get_station_repo(settings.data_dir)
     cache = CacheRepo(db)
     service = ReachService(settings, repo, cache, TwelveClient(settings))

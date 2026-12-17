@@ -25,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.core.config import Settings  # noqa: E402
+from app.core.script_settings import script_settings  # noqa: E402
 from app.repos.station_repo import get_station_repo  # noqa: E402
 
 
@@ -35,7 +35,7 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true")
     args = ap.parse_args()
 
-    repo = get_station_repo(Settings().data_dir)
+    repo = get_station_repo(script_settings().data_dir)
     con = sqlite3.connect(args.db)
     con.row_factory = sqlite3.Row
 

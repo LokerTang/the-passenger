@@ -17,6 +17,8 @@ const cases = [
     out: '.tmp-update.mjs',
     define: { __APP_VERSION__: '"0.4.0"' },
   },
+  { entry: 'test/weather-key.ts', out: '.tmp-weather.mjs', define: {} },
+  { entry: 'test/back-stack.ts', out: '.tmp-back.mjs', define: {} },
 ]
 
 let failed = 0

@@ -20,6 +20,8 @@ defineProps<{
   lastLabel: string
   /** 当前外观的中文名（日常 / 深色 / 跟随系统），只用来显示 */
   appearance: string
+  /** 原生 APK 才允许自助更新离线数据包；网页 PWA 只展示当前版本，不给入口 */
+  canUpdateData: boolean
 }>()
 
 const emit = defineEmits<{
@@ -85,12 +87,16 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
       上面的留白才像有意留的，不像页面没加载完。
     -->
     <section class="meta">
-      <button class="meta-row" @click="emit('open-data')">
+      <button v-if="canUpdateData" class="meta-row" @click="emit('open-data')">
         <span class="mr-key">离线数据</span>
         <span v-if="hasDataUpdate" class="mr-flag">有新数据</span>
         <span class="mr-val">{{ dataSummary || `已覆盖 ${cityCount} 城` }}</span>
         <span class="mr-chev">›</span>
       </button>
+      <div v-else class="meta-row static">
+        <span class="mr-key">离线数据</span>
+        <span class="mr-val">{{ dataSummary || `已覆盖 ${cityCount} 城` }}</span>
+      </div>
       <button v-if="hasLast" class="meta-row" @click="emit('resume')">
         <span class="mr-key">最近查询</span>
         <span class="mr-val">{{ lastLabel }}</span>
@@ -318,6 +324,12 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
 }
 .meta-row + .meta-row {
   border-top: 1px solid var(--line);
+}
+/* 网页 PWA：只展示版本信息，不是入口 */
+.meta-row.static,
+.meta-row.static:active {
+  background: transparent;
+  cursor: default;
 }
 .meta-row:active {
   background: var(--hover);

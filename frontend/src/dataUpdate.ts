@@ -15,7 +15,8 @@
  * application/json 自动 JSON.parse 再序列化导致字节变化、校验永远不过。
  */
 
-import { Capacitor, CapacitorHttp } from '@capacitor/core'
+import { CapacitorHttp } from '@capacitor/core'
+import { isNativeApp } from './platform'
 import { KEY_INDEX, KEY_MANIFEST, KEY_STATE, cityKey, kvClear, kvGet, kvSetMany } from './dataStore'
 import { resetStaticCache } from './staticdata'
 
@@ -31,6 +32,18 @@ export const MANIFEST_URL =
  * foruda.gitee.com 是 ACAO:*，所以「下载包」本身没问题，卡住的是「读清单」。
  */
 export const LOCAL_MANIFEST_URL = 'mobile-data/manifest.json'
+
+/**
+ * 清单来源按平台拆开：
+ *   · 原生 APK：只读 Gitee raw（CapacitorHttp 走原生网络，不受 CORS 限制）。
+ *     以前把同域相对地址排在第一位，本地 asset 里那份构建时烤进去的旧清单
+ *     永远「读取成功」，APK 实际永远发现不了新数据包。
+ *   · 网页 PWA：只有同域那份可用（Gitee raw 无 ACAO）；当前网页版不开放
+ *     自助更新数据，入口已隐藏，新数据随应用重新部署下发。
+ */
+export function manifestSources(native: boolean): string[] {
+  return native ? [MANIFEST_URL] : [LOCAL_MANIFEST_URL]
+}
 
 async function httpGetTextFirst(urls: string[]): Promise<string> {
   let lastErr: unknown = null
@@ -85,16 +98,8 @@ export interface CheckResult {
 // ------------------------------------------------------------------ //
 // HTTP：原生优先
 // ------------------------------------------------------------------ //
-function isNative(): boolean {
-  try {
-    return Capacitor.isNativePlatform()
-  } catch {
-    return false
-  }
-}
-
 async function httpGetText(url: string): Promise<string> {
-  if (isNative()) {
+  if (isNativeApp()) {
     const res = await CapacitorHttp.get({
       url,
       responseType: 'text',
@@ -119,7 +124,7 @@ function base64ToBytes(b64: string): Uint8Array {
 }
 
 async function httpGetBytes(url: string): Promise<Uint8Array> {
-  if (isNative()) {
+  if (isNativeApp()) {
     const res = await CapacitorHttp.get({
       url,
       responseType: 'arraybuffer',
@@ -277,8 +282,7 @@ export async function checkForUpdate(force = false): Promise<CheckResult> {
 
   let remote: DataManifest
   try {
-    // 同域清单优先（网页/PWA），拿不到再回落到 Gitee（APK）
-    const text = await httpGetTextFirst([LOCAL_MANIFEST_URL, MANIFEST_URL])
+    const text = await httpGetTextFirst(manifestSources(isNativeApp()))
     remote = JSON.parse(text) as DataManifest
   } catch (e: any) {
     return { current, remote: null, hasUpdate: false, error: e?.message || '清单读取失败' }

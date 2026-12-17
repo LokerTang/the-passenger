@@ -31,7 +31,7 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
-from app.core.config import Settings  # noqa: E402
+from app.core.script_settings import script_settings  # noqa: E402
 from app.repos.cache_repo import CacheRepo  # noqa: E402
 from app.repos.station_repo import get_station_repo  # noqa: E402
 
@@ -76,7 +76,7 @@ QUEUE = [
 
 
 def coverage() -> dict[str, int]:
-    settings = Settings()
+    settings = script_settings()
     repo = get_station_repo(settings.data_dir)
     cache = CacheRepo(settings.db_path)
     counts: dict[str, int] = defaultdict(int)
@@ -115,7 +115,7 @@ def exported_points() -> dict[str, int]:
 
 def done_cities() -> set[str]:
     """已经被标记「跑满」的城市：可达线路全部查完，线路数不会再涨。"""
-    cache = CacheRepo(Settings().db_path)
+    cache = CacheRepo(script_settings().db_path)
     try:
         return cache.done_cities()
     finally:
@@ -123,7 +123,7 @@ def done_cities() -> set[str]:
 
 
 def clear_done(city: str) -> int:
-    cache = CacheRepo(Settings().db_path)
+    cache = CacheRepo(script_settings().db_path)
     try:
         return cache.clear_city_done(city)
     finally:

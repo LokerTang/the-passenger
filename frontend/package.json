@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
+    "@capacitor/app": "^7.1.2",
     "@capacitor/cli": "^7.6.11",
     "@capacitor/core": "^7.6.11",
     "echarts": "^5.5.1",

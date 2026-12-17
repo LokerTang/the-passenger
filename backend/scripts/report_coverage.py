@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.core.config import Settings  # noqa: E402
+from app.core.script_settings import script_settings  # noqa: E402
 from app.repos.station_repo import get_station_repo  # noqa: E402
 
 
@@ -26,7 +26,7 @@ def main() -> None:
     ap.add_argument("--markdown", help="同时写入 Markdown 文件")
     args = ap.parse_args()
 
-    settings = Settings()
+    settings = script_settings()
     repo = get_station_repo(settings.data_dir)
     con = sqlite3.connect(settings.db_path)
     con.row_factory = sqlite3.Row

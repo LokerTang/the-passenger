@@ -114,9 +114,27 @@
     - 已由 `unit/test_aggregate.py::test_cheapest_train_is_always_listed` 锁住，
       保证卡片价格和明细对得上。
 
+### H. 分发与更新
+
+19. **网页 PWA 不能自助换数据包**
+    - Gitee raw 清单无 CORS，网页只能读同域那份构建时烤进去的清单；因此网页 PWA
+      隐藏「离线数据」入口，新数据随应用重新部署一起下发。只有原生 APK 能读
+      Gitee 清单并下载数据包（`manifestSources(true)` 只走 `MANIFEST_URL`）。
+    - 若以后要开放网页自助更新，必须先给清单找带 CORS 的镜像或同域同步；
+      改口径后用 `test/update-flow.ts` 的 `manifestSources` 断言守住。
+
+20. **Android 返回键依赖 `@capacitor/app` 插件**
+    - `backStack.ts` 纯逻辑有单测，但「物理返回键」只在原生壳里触发；升级
+      Capacitor 或重装 android 依赖后要确认插件仍被 `cap sync` 注册
+      （`android/capacitor.settings.gradle` / `capacitor.build.gradle`）。
+
+21. **自动更新只替换 `exe` + `_internal`**
+    - 不要退回整目录改名：PyInstaller onedir 的安装目录可能混有用户个人文件。
+      结构预检失败就不动手；脚本行为由 `test_update_apply.py` 真跑验证。
+
 ## 三、发现数据可疑时的排查顺序
 
-1. `python tools/check.py --full` —— 先确认不是新引入的退化。
+1. `python tools/check.py --full` —— 先确认不是新引入的退化；发版前加 `--blackbox`。
 2. `python tools/audit_static.py --db "$LOCALAPPDATA/ThePassenger/passenger.db"`
    —— 结构、单调性、与后端缓存逐站比对。
 3. 单城复现：离线跑 `search()`，看 `stats.offline_miss / queried / station_count`。

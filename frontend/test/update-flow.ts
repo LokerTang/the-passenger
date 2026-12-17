@@ -64,8 +64,16 @@ globalThis.fetch = (async (input: any) => {
   }
 }) as any
 
-const { MANIFEST_URL, SUPPORTED_SCHEMA, applyUpdate, checkForUpdate, currentDataInfo, resetToBuiltin } =
-  await import('../src/dataUpdate')
+const {
+  MANIFEST_URL,
+  LOCAL_MANIFEST_URL,
+  SUPPORTED_SCHEMA,
+  manifestSources,
+  applyUpdate,
+  checkForUpdate,
+  currentDataInfo,
+  resetToBuiltin,
+} = await import('../src/dataUpdate')
 manifest.schema = SUPPORTED_SCHEMA
 const { loadStaticIndex, loadStaticResult, resetStaticCache } = await import('../src/staticdata')
 
@@ -80,6 +88,16 @@ function assert(cond: any, msg: string): void {
 
 // 把清单地址指向本地 mock
 assert(MANIFEST_URL.includes('gitee.com'), '清单地址是 Gitee raw 固定路径')
+
+// 清单来源按平台拆开：APK 只读 Gitee raw（同域相对地址在原生网络层读不到，或读到构建时旧清单）
+assert(
+  manifestSources(true).length === 1 && manifestSources(true)[0] === MANIFEST_URL,
+  `原生 App 只读 Gitee 清单（实际 ${JSON.stringify(manifestSources(true))}）`,
+)
+assert(
+  manifestSources(false).length === 1 && manifestSources(false)[0] === LOCAL_MANIFEST_URL,
+  `网页 PWA 只读同域清单（实际 ${JSON.stringify(manifestSources(false))}）`,
+)
 
 const before = await currentDataInfo()
 assert(before?.source === 'builtin', `初始来源是内置（实际 ${before?.source}）`)

@@ -13,6 +13,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { WeatherPoint } from './weather'
 import WeatherMark from './WeatherMark.vue'
+import { cardWeatherKey } from '../weatherIndex'
 
 const props = defineProps<{
   groups: any[]
@@ -166,10 +167,11 @@ function minuteSpan(range: number[] | null): string {
 }
 
 /** 用该市最快的区县当代表去取天气（同一个市天气差不太多） */
-function cityWeather(city: any): WeatherPoint | null {
+function cityWeather(city: any, province: string | undefined): WeatherPoint | null {
   const counties = [...(city.counties || [])].sort((a, b) => a.minutes - b.minutes)
   for (const c of counties) {
-    const w = props.weather.get(c.county)
+    // 省|市|县 复合键：同名区县跨市不会拿错天气
+    const w = props.weather.get(cardWeatherKey({ province, city: city.city, county: c.county }))
     if (w) return w
   }
   return null
@@ -188,11 +190,11 @@ type WxView = {
 
 const EMPTY_WX: WxView = { state: 'none', kind: 'cloud', word: '', temp: '', feels: '', note: '' }
 
-function buildWx(city: any): WxView {
+function buildWx(city: any, province: string | undefined): WxView {
   if (props.weatherState === 'offline') {
     return { ...EMPTY_WX, state: 'offline', note: '离线时不显示天气' }
   }
-  const w = cityWeather(city)
+  const w = cityWeather(city, province)
   if (!w) {
     return props.weatherState === 'loading'
       ? { ...EMPTY_WX, state: 'loading', note: '天气加载中…' }
@@ -217,7 +219,7 @@ function buildWx(city: any): WxView {
 const wxMap = computed<Map<string, WxView>>(() => {
   const out = new Map<string, WxView>()
   for (const g of props.groups) {
-    for (const c of g.cities || []) out.set(`${g.province || '其他'}|${c.city}`, buildWx(c))
+    for (const c of g.cities || []) out.set(`${g.province || '其他'}|${c.city}`, buildWx(c, g.province))
   }
   return out
 })

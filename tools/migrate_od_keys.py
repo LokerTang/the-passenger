@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.core.config import Settings  # noqa: E402
+from app.core.script_settings import script_settings  # noqa: E402
 from app.crawler.parser import parse_result  # noqa: E402
 from app.repos.cache_repo import PROBE_VER  # noqa: E402
 from app.repos.station_repo import get_station_repo  # noqa: E402
@@ -47,7 +47,7 @@ def main() -> int:
         print(f"找不到数据库：{db}")
         return 1
 
-    repo = get_station_repo(Settings().data_dir)
+    repo = get_station_repo(script_settings().data_dir)
     con = sqlite3.connect(str(db))
     con.row_factory = sqlite3.Row
 

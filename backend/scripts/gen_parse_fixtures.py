@@ -25,7 +25,7 @@ sys.path.insert(0, str(BACKEND))
 
 from app.crawler.parser import parse_result  # noqa: E402
 from app.repos.station_repo import get_station_repo  # noqa: E402
-from app.core.config import Settings  # noqa: E402
+from app.core.script_settings import script_settings  # noqa: E402
 
 OUT = BACKEND / "tests" / "fixtures" / "multicity"
 
@@ -37,7 +37,7 @@ def main() -> int:
     ap.add_argument("--items", type=int, default=10, help="每对保留多少条原始行")
     args = ap.parse_args()
 
-    settings = Settings()
+    settings = script_settings()
     repo = get_station_repo(settings.data_dir)
     db = Path(settings.db_path)
     if not db.exists():

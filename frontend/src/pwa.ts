@@ -1,3 +1,5 @@
+import { isNativeApp } from './platform'
+
 /**
  * PWA 的两个小动作：注册 Service Worker、给 iPhone 用户一次「加到主屏幕」的提示。
  *
@@ -89,15 +91,6 @@ function registerSw(): void {
     .catch(() => {
       /* 注册失败不影响主流程：没有 SW 也能用，只是断网打不开 */
     })
-}
-
-function isNativeApp(): boolean {
-  try {
-    const cap = (globalThis as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor
-    return !!cap?.isNativePlatform?.()
-  } catch {
-    return false
-  }
 }
 
 export function initPwa(): void {

@@ -1,10 +1,12 @@
 # 测试约定
 
-一句话：**改完代码先跑 `python tools/check.py`，提交前跑 `--full`。**
+一句话：**改完代码先跑 `python tools/check.py`，提交前跑 `--full`，发版前跑 `--full --blackbox`。**
 
 ```bash
 python tools/check.py            # 后端单元测试 + 前端数据层测试      ~13s
-python tools/check.py --full     # 再加集成测试 + 静态包体检            ~19s
+python tools/check.py --full     # 再加集成测试 + 静态包体检            ~20s
+python tools/check.py --full --blackbox
+                                 # 发版前必跑：再真构建 + 无头浏览器黑盒实测 ~50s
 python tools/check.py --backend  # 只跑后端
 python tools/check.py --frontend # 只跑前端
 python tools/check.py --full --db "$LOCALAPPDATA/ThePassenger/passenger.db"
@@ -33,8 +35,13 @@ backend/tests/
   integration/       起子进程、跑整条搜索链路
 frontend/test/
   data-overlay.ts    内置数据 vs IndexedDB 覆盖层
-  update-flow.ts     清单 → 下载 → 校验 → 落库 → 回退
+  update-flow.ts     清单 → 下载 → 校验 → 落库 → 回退 + 清单按平台取源
+  weather-key.ts     天气索引的省|市|县复合键（同名区县不串）
+  back-stack.ts      Android 返回键处理器栈（先关浮层再退页，栈空才退出）
   run.mjs            npm run test:data 的入口
+tools/
+  blackbox_check.mjs 发版前黑盒体检（自动构建 + 无头浏览器，见 docs/黑盒测试.md）
+  layout_audit.mjs   移动端 8 尺寸排版体检
 ```
 
 `unit/` 与 `integration/` 的用例由各自目录的 `conftest.py` **按路径**打标记，
@@ -61,12 +68,14 @@ frontend/test/
 | `test_snapshot_slim.py` / `test_snapshot_import.py` | 瘦身不丢线路、导入不覆盖本地 |
 | `test_cache_purge.py` / `test_diagnostics.py` | 过期清理、LRU 封顶、清缓存与诊断导出 |
 | `test_contracts.py` | schema / 版本号 / gradle / 清单 / 首页城市 / 深色主题令牌 的跨文件一致性 |
-| `test_isochrone.py`、`test_weather.py`、`test_settings_and_offline.py`、`test_update_apply.py`、`test_migrate.py`、`test_session_lifecycle.py`、`test_progress_heartbeat.py` | 其余纯逻辑 |
+| `test_update_apply.py` | 更新脚本只替换 exe + `_internal`（真跑系统脚本验证个人文件不受影响）、结构不对拒绝动手 |
+| `test_script_settings.py` | 数据/构建脚本跟随 config.json 的数据目录，显式 offline=False 优先 |
+| `test_isochrone.py`、`test_weather.py`、`test_settings_and_offline.py`、`test_migrate.py`、`test_session_lifecycle.py`、`test_progress_heartbeat.py` | 其余纯逻辑 |
 
 **integration（后端）** —— 只有两条：起 uvicorn 的无头启动、离线跑完整 `search()`。
 
-**前端** —— 数据层两件事：覆盖层读写/回退、更新链路（含 sha256 不匹配、
-陌生 schema 拒收、清单 404 三条负向用例）。
+**前端** —— 数据层：覆盖层读写/回退、更新链路（含 sha256 不匹配、陌生 schema 拒收、
+清单 404、清单按平台取源）、天气复合键、返回键处理器栈。
 
 ## 写新测试的规矩
 
@@ -102,8 +111,22 @@ node tools/layout_audit.mjs --url "http://localhost:4173/?mobile=1" --shots "320
 字号或内边距后必须跑一遍** —— 已经靠它抓出两处真问题：
 844×390 横屏下信息卡被压成 2px，320 宽下「东莞南」被裁掉。
 
+## 发版前黑盒体检
+
+单测通过不代表用户打开构建产物是对的（SW 劫持 API、宽屏落桌面布局、网页 PWA 露出
+永远不更新的入口都只有真跑才暴露）。发版前固定再跑：
+
+```bash
+python tools/check.py --full --blackbox
+```
+
+它会构建移动静态包 + 桌面包、起两个本地服务和无头 Edge，自动断言 28 项
+（PWA 断网重开、图标/manifest、搜索→结果→返回→最近查询、桌面无 SW、API 直读、
+宽屏静态布局、构建类型标记等）。完整清单、排查方式与替代不了的真机手工项见
+`docs/黑盒测试.md`。改完体检脚本用 `node tools/blackbox_check.mjs --skip-build` 快速重跑。
+
 ## 已知缺口
 
 - 同城扩展假设（一城一查）没有自动巡检，只有文档记录。
-- 前端只有数据层测试，没有组件/手势的自动化；手势靠 `tools/pager_test.mjs` 手工跑。
-- 尺寸体检只覆盖静态布局，覆盖不到滚动惯性与软键盘弹起后的重排。
+- 黑盒体检覆盖主流程与上述盲区，但组件级交互/手势仍靠 `tools/pager_test.mjs` 手工跑。
+- 尺寸体检只覆盖静态布局，覆盖不到滚动惯性与软键盘弹起后的重排；APK 返回键与安装包需真机验证。

@@ -3,6 +3,9 @@
 用法：
   python tools/check.py                 # 默认：后端单元测试 + 前端数据层测试（约 15 秒）
   python tools/check.py --full          # 再加集成测试 + 静态包体检（提交前/发版前）
+  python tools/check.py --full --blackbox
+                                        # 发版前：再加黑盒体检（真构建 + 无头浏览器，
+                                        # 约 40 秒；见 docs/黑盒测试.md）
   python tools/check.py --backend       # 只跑后端
   python tools/check.py --frontend      # 只跑前端
   python tools/check.py --full --db "$LOCALAPPDATA/ThePassenger/passenger.db"
@@ -81,6 +84,11 @@ def _tail(text: str, lines: int = 12) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description="跑后端单元测试 / 前端数据层测试")
     ap.add_argument("--full", action="store_true", help="加上集成测试与静态包体检")
+    ap.add_argument(
+        "--blackbox",
+        action="store_true",
+        help="单测后用真构建 + 无头浏览器跑一遍黑盒体检（隐含 --full）",
+    )
     ap.add_argument("--backend", action="store_true", help="只跑后端")
     ap.add_argument("--frontend", action="store_true", help="只跑前端")
     ap.add_argument("--db", default="", help="静态包体检时比对的后端缓存库")
@@ -88,6 +96,8 @@ def main() -> int:
 
     only_backend = args.backend and not args.frontend
     only_frontend = args.frontend and not args.backend
+    if args.blackbox:
+        args.full = True
 
     steps: list[Step] = []
 
@@ -127,6 +137,16 @@ def main() -> int:
                 skip="静态数据未导出（export_static.py 产物）"
                 if not (frontend / "public" / "static-data" / "index.json").exists()
                 else None,
+            )
+        )
+
+    if args.blackbox:
+        node = shutil.which("node")
+        steps.append(
+            Step(
+                "黑盒体检",
+                [node or "node", "tools/blackbox_check.mjs"],
+                skip="没装 node（黑盒体检需要 node + Edge）" if node is None else None,
             )
         )
 

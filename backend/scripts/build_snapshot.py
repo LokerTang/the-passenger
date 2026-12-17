@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.core.config import Settings  # noqa: E402
+from app.core.script_settings import script_settings  # noqa: E402
 from app.core.logging import setup_logging  # noqa: E402
 from app.crawler.client import TwelveClient  # noqa: E402
 from app.repos.cache_repo import CacheRepo  # noqa: E402
@@ -50,7 +50,7 @@ async def build_one(service: ReachService, client: TwelveClient, city: str, minu
 
 
 async def run(args) -> int:
-    settings = Settings(
+    settings = script_settings(
         rate_per_sec=args.rate,
         burst_size=20,
         pause_seconds=45,
@@ -60,6 +60,8 @@ async def run(args) -> int:
         # 用 3 天内的车次才算「新鲜」。桌面端是实时查询，用户自己会点刷新，
         # 所以那边沿用 config 的 7 天，不必跟着收紧。
         cache_reuse_days=args.reuse_days,
+        # 抓取脚本必须联网：config.json 的「离线模式」只约束桌面查询，不能把构建卡死
+        offline=False,
     )
 
     repo = get_station_repo(settings.data_dir)

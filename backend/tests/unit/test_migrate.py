@@ -12,10 +12,13 @@ from app.repos.cache_repo import CacheRepo
 from app.services.settings_service import SettingsService
 
 
-def _service(old_dir: Path) -> tuple[SettingsService, CacheRepo]:
-    monkey = pytest.MonkeyPatch()
-    monkey.setattr(appconfig, "config_path", lambda: old_dir / "config.json")
-    monkey.setattr(appconfig, "config_dir", lambda: old_dir)
+def _service(
+    old_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[SettingsService, CacheRepo]:
+    # 必须用 pytest 的 monkeypatch fixture：手动 `pytest.MonkeyPatch()` 不 undo，
+    # appconfig 的路径补丁会泄漏给后续测试（实测把 test_script_settings 拖挂）。
+    monkeypatch.setattr(appconfig, "config_path", lambda: old_dir / "config.json")
+    monkeypatch.setattr(appconfig, "config_dir", lambda: old_dir)
 
     settings = Settings(user_data_dir=old_dir, db_path=old_dir / "passenger.db")
     cache = CacheRepo(settings.db_path)
@@ -24,10 +27,10 @@ def _service(old_dir: Path) -> tuple[SettingsService, CacheRepo]:
     return SettingsService(settings, cache), cache
 
 
-def test_migrate_moves_db_and_leaves_no_trace(tmp_path: Path):
+def test_migrate_moves_db_and_leaves_no_trace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     old = tmp_path / "old"
     new = tmp_path / "new"
-    svc, cache = _service(old)
+    svc, cache = _service(old, monkeypatch)
 
     svc.update({"data_dir": str(new)})
 
@@ -44,9 +47,9 @@ def test_migrate_moves_db_and_leaves_no_trace(tmp_path: Path):
     cache.close()
 
 
-def test_migrate_refuses_bad_target(tmp_path: Path):
+def test_migrate_refuses_bad_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     old = tmp_path / "old"
-    svc, cache = _service(old)
+    svc, cache = _service(old, monkeypatch)
 
     with pytest.raises(Exception):
         svc.update({"data_dir": "relative/path"})
@@ -55,9 +58,9 @@ def test_migrate_refuses_bad_target(tmp_path: Path):
     cache.close()
 
 
-def test_toggles_apply_without_migration(tmp_path: Path):
+def test_toggles_apply_without_migration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     old = tmp_path / "old"
-    svc, cache = _service(old)
+    svc, cache = _service(old, monkeypatch)
 
     r = svc.update({"offline": True, "auto_update": False})
     assert r["restart_required"] is False
