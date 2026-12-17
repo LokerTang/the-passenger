@@ -179,7 +179,7 @@ def main() -> None:
     ap.add_argument("--rate", type=float, default=0.33, help="每秒请求数，宁小勿大")
     ap.add_argument("--limit", type=int, default=0,
                     help="已废弃：候选站不再按数量截断，请用 --budget 控制单轮请求量（保留仅为兼容旧脚本）")
-    ap.add_argument("--budget", type=int, default=130, help="本轮最多请求数，0 为不限")
+    ap.add_argument("--budget", type=int, default=280, help="本轮最多请求数，0 为不限（默认 280：覆盖最大城 267 组，一轮刷完一城）")
     ap.add_argument("--min-interval", type=int, default=25, help="两轮之间至少间隔多少分钟")
     ap.add_argument(
         "--reuse-days",

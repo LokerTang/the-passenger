@@ -26,6 +26,7 @@ import argparse
 import subprocess
 import sys
 from collections import defaultdict
+from datetime import date, datetime
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -73,6 +74,24 @@ QUEUE = [
     "西宁",
     "拉萨",
 ]
+
+# 分层 SLA（天）：数据参考日期最多允许落后多少天。
+# 为什么分层：每天把 29 城 5h 档全部刷到最新要 ~6087 次请求，而每小时 1 轮
+# 历史供给只有 ~2600 次/天，平均落后会线性累积。热门/首页城市必须每天新鲜，
+# 长尾允许旧几天；调度按「落后天数 / SLA 天数」挑最超期的一座，而不是挑绝对最旧。
+SLA_DAYS: dict[str, int] = {
+    # T0 高频：首页默认、快捷入口与一线枢纽 —— 每天刷
+    "深圳": 1, "北京": 1, "上海": 1, "广州": 1, "杭州": 1, "成都": 1,
+    # T1 省会 / 热门旅游：每 2 天
+    "武汉": 2, "南京": 2, "西安": 2, "重庆": 2, "长沙": 2, "郑州": 2, "天津": 2,
+    "青岛": 2, "厦门": 2, "福州": 2, "合肥": 2, "济南": 2, "南宁": 2, "昆明": 2,
+    "贵阳": 2, "南昌": 2, "石家庄": 2, "太原": 2, "沈阳": 2,
+    # T2 长尾：每 4 天
+    "兰州": 4, "哈尔滨": 4, "长春": 4, "呼和浩特": 4,
+    # 远西：导出时本来就被跳过，给了也排在最后；显式列全避免默认值突然变悲观
+    "海口": 7, "乌鲁木齐": 7, "银川": 7, "西宁": 7, "拉萨": 7,
+}
+DEFAULT_SLA_DAYS = 4
 
 
 def coverage() -> dict[str, int]:
@@ -162,17 +181,68 @@ def freshness() -> dict[str, int]:
     return out
 
 
+def _ref_day(value: int) -> date | None:
+    try:
+        return datetime.strptime(str(value), "%Y%m%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def lag_days(value: int, today: date | None = None) -> int | None:
+    """参考日期落后今天几天；解析不了返回 None。"""
+    d = _ref_day(value)
+    if d is None:
+        return None
+    return ((today or date.today()) - d).days
+
+
 def describe(city: str, counts: dict[str, int], by: str) -> str:
-    """打印这一城的当前状态，三种口径说法不一样。"""
-    if by == "freshness":
+    """打印这一城的当前状态，各口径说法不一样。"""
+    if by in ("freshness", "sla"):
         v = counts.get(city)
         if not v:
             return "参考日期未知"
         s = str(v)
-        return f"数据参考 {s[:4]}-{s[4:6]}-{s[6:]}"
+        base = f"数据参考 {s[:4]}-{s[4:6]}-{s[6:]}"
+        if by == "sla":
+            age = lag_days(v)
+            sla = SLA_DAYS.get(city, DEFAULT_SLA_DAYS)
+            if age is not None:
+                base += f"（滞后 {age} 天 / SLA {sla} 天）"
+        return base
     unit = "点" if by == "points" else "条线路"
     hit = sum(x for k, x in counts.items() if k.startswith(city))
     return f"当前 {hit} {unit}"
+
+
+def pick_sla(
+    counts: dict[str, int],
+    skip: set[str] | None = None,
+    today: date | None = None,
+) -> str | None:
+    """按分层 SLA 挑下一座：逾期比例 = 落后天数 / SLA 天数 最大者。
+
+    - 只有 `落后天数 >= SLA` 才算待刷；全部达标返回 None（这一轮不用跑）。
+    - 同比例时 SLA 短的优先（更热门），其次更旧、再按 QUEUE 顺序，保证结果确定。
+    - `counts` 里没有的城（未导出/远西）不参与，`skip` 里的城直接跳过。
+    """
+    skip = skip or set()
+    day = today or date.today()
+    candidates: list[tuple[float, int, int, int, str]] = []
+    for idx, city in enumerate(QUEUE):
+        if city in skip or city not in counts:
+            continue
+        age = lag_days(counts[city], day)
+        if age is None:
+            continue
+        sla = SLA_DAYS.get(city, DEFAULT_SLA_DAYS)
+        if age < sla:
+            continue
+        candidates.append((-(age / sla), sla, -age, idx, city))
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[0][4]
 
 
 def pick(counts: dict[str, int], threshold: int, skip: set[str] | None = None) -> str | None:
@@ -202,7 +272,11 @@ def pick(counts: dict[str, int], threshold: int, skip: set[str] | None = None) -
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--threshold", type=int, default=110, help="少于多少条线路算「还没跑够」")
-    ap.add_argument("--budget", type=int, default=120)
+    ap.add_argument(
+        "--budget", type=int, default=280,
+        help="本轮最多请求数（默认 280，覆盖最大城 267 组，一轮刷完一城；"
+        "速率不变，只是把单轮从 10 分钟延长到约 24 分钟，消掉冷却/整点空转）",
+    )
     ap.add_argument("--hours", type=float, default=5.0,
                     help="传给 build_snapshot 的档位（默认 5 小时；抓取始终扫 5 小时档）")
     ap.add_argument("--dry-run", action="store_true")
@@ -215,10 +289,11 @@ def main() -> int:
     )
     ap.add_argument(
         "--by",
-        choices=("rows", "points", "freshness"),
+        choices=("rows", "points", "freshness", "sla"),
         default="rows",
         help="按什么挑城市：rows=OD 行数（旧行为），points=导出点数（用户看到的覆盖），"
-        "freshness=数据参考日期最旧（刷新车次；不看 done 标记）",
+        "freshness=数据参考日期最旧（刷新车次；不看 done 标记），"
+        "sla=分层 SLA 逾期比例（T0 每日/T1 2 天/T2 4–7 天；只挑已超期的）",
     )
     ap.add_argument("--forget", default="", help="逗号分隔，清掉这些城市的「已跑满」标记，让它们重新进队列")
     ap.add_argument(
@@ -246,7 +321,7 @@ def main() -> int:
         # 队列里没被导出的城市（远西那几座）记 0 点；用 --skip 排除它们，
         # 否则会被当成"最薄"反复选中
         counts = {city: points.get(city) for city in QUEUE if city in points}
-    elif by == "freshness":
+    elif by in ("freshness", "sla"):
         fresh = freshness()
         if not fresh:
             print("没有 static-data/*.json，先跑 export_static.py 才能按新鲜度挑")
@@ -257,15 +332,24 @@ def main() -> int:
         threshold = 99_999_999
     done = done_cities()
     manual_skip = {c.strip() for c in args.skip.replace("，", ",").split(",") if c.strip()}
-    if by == "freshness":
+    if by in ("freshness", "sla"):
         # 「候选线路查完」和「车次够不够新」是两个维度：一座城可能早就查满了，
-        # 但数据是一周前的 —— 那正该重抓。所以这个口径下不看 done 标记。
+        # 但数据是一周前的 —— 那正该重抓。所以这两个口径都不看 done 标记。
         done = {c for c in dict.fromkeys(QUEUE) if c not in counts} | manual_skip
     if manual_skip:
         print(f"本轮跳过：{'、'.join(sorted(manual_skip))}")
-    city = pick(counts, threshold, done | manual_skip)
+
+    def next_city(blocked: set[str]) -> str | None:
+        if by == "sla":
+            return pick_sla(counts, blocked)
+        return pick(counts, threshold, blocked)
+
+    city = next_city(done | manual_skip)
     if city is None:
-        print(f"队列里的城市都已达到阈值或已跑满（跑满 {len(done)} 座），没有要跑的了")
+        if by == "sla":
+            print("所有已导出城市都在 SLA 窗口内，本轮不用刷")
+        else:
+            print(f"队列里的城市都已达到阈值或已跑满（跑满 {len(done)} 座），没有要跑的了")
         return 0
 
     tried: list[str] = []
@@ -299,7 +383,7 @@ def main() -> int:
                 f"这些城 5 小时可达方向天然就少（或候选线路已全部查完），不是抓漏了。",
             )
             return 0
-        city = pick(counts, threshold, done | blocked_this_round)
+        city = next_city(done | blocked_this_round)
         if city is None:
             print(f"连着试了 {'、'.join(tried)}，队列里再没有可推进的城市了")
             return 0
