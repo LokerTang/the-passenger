@@ -9,7 +9,15 @@ from __future__ import annotations
 
 from datetime import date
 
-from scripts.build_queue import DEFAULT_SLA_DAYS, QUEUE, SLA_DAYS, pick_sla
+import json
+
+from scripts.build_queue import (
+    DEFAULT_SLA_DAYS,
+    QUEUE,
+    SLA_DAYS,
+    freshness,
+    pick_sla,
+)
 
 TODAY = date(2026, 12, 17)
 
@@ -61,3 +69,22 @@ def test_pick_sla_skips_manual_and_missing_cities():
     # 队列里的远西城市没有静态数据 → 不参与也不会误报
     counts2 = {"深圳": 20261210}
     assert pick_sla(counts2, today=TODAY) == "深圳"
+
+
+def test_freshness_null_reference_date_counts_as_today(tmp_path):
+    """reference_date=null 表示全是当天新抓的数据，必须按今天入库。
+
+    以前这里直接跳过：刚刷完的城从 counts 里消失，--by sla/freshness 把它们
+    当作「没静态数据」永久跳过，再也不会刷新。
+    """
+    (tmp_path / "南昌.json").write_text(
+        json.dumps({"3": {"reference_date": None}}), encoding="utf-8"
+    )
+    (tmp_path / "兰州.json").write_text(
+        json.dumps({"3": {"reference_date": "2026-12-10"}}), encoding="utf-8"
+    )
+    fresh = freshness(tmp_path, today=TODAY)
+    assert fresh["南昌"] == 20261217
+    assert fresh["兰州"] == 20261210
+    # 空参考日期的城刚刷过，不再被 SLA 选中
+    assert pick_sla({"南昌": fresh["南昌"]}, today=TODAY) is None

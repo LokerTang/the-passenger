@@ -149,7 +149,9 @@ def clear_done(city: str) -> int:
         cache.close()
 
 
-def freshness() -> dict[str, int]:
+def freshness(
+    folder: Path | None = None, today: date | None = None
+) -> dict[str, int]:
     """各城数据的参考日期，做成 yyyymmdd 整数：**越小越旧**。
 
     为什么需要这个口径：覆盖广度已经到顶了 —— 昆明/呼和浩特/沈阳连着一轮只差
@@ -157,13 +159,16 @@ def freshness() -> dict[str, int]:
     默认查询日期是明天，而 `cache_reuse_days` 原来放 30 天，于是每轮都在复用
     一两周前的时刻表，导出 reference_date 停在 12-07、而当天已经是 12-14。
 
-    按这个排，每轮刷的是「数据最旧」的那座城，而不是「站最少」的那座。
+    **reference_date 为空/null 表示「全是当天新抓的数据」**（`stale_dates` 为空，
+    reach_service 只在借用旧日期时才写它）。这种城是最新鲜的，必须按今天入库 ——
+    之前直接跳过，导致刚刷完的 6 城从候选里消失、再也不会被 SLA 调度。
     """
     import json
 
     out: dict[str, int] = {}
-    folder = BACKEND.parent / "frontend" / "public" / "static-data"
-    for f in folder.glob("*.json"):
+    root = folder or (BACKEND.parent / "frontend" / "public" / "static-data")
+    fresh_value = int((today or date.today()).strftime("%Y%m%d"))
+    for f in root.glob("*.json"):
         if f.name == "index.json":
             continue
         try:
@@ -172,12 +177,13 @@ def freshness() -> dict[str, int]:
             continue
         # 取 3 小时档：界面默认档位，也是用户最常看的那一档。
         # v16 起各档由同一批车次派生，reference_date 五档一致；缺 3 档时回退 5 档。
-        ref = str(
-            (data.get("3") or data.get("5") or {}).get("reference_date") or ""
-        )
-        digits = ref.replace("-", "")
+        raw = (data.get("3") or data.get("5") or {}).get("reference_date")
+        digits = str(raw or "").replace("-", "")
         if len(digits) == 8 and digits.isdigit():
             out[f.stem] = int(digits)
+        else:
+            # null/缺失 = 没借用任何旧日期 = 全量当天新数据
+            out[f.stem] = fresh_value
     return out
 
 
