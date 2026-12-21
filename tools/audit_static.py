@@ -144,6 +144,9 @@ def main() -> int:
     docs: list[tuple[str, dict]] = []
 
     for entry in index["cities"]:
+        for key in ("province", "pinyin", "py_initials"):
+            if not entry.get(key):
+                issues.append(f"{entry['city']}: index 缺少 {key}（检查 pypinyin 依赖是否装齐）")
         path = out / f"{entry['city']}.json"
         if not path.exists():
             issues.append(f"{entry['city']}: 缺城市文件")

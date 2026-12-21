@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import urllib.error
 import time
@@ -28,6 +29,18 @@ from datetime import date, timedelta
 
 BASE = "https://abacus.jasoncameron.dev"
 DEFAULT_NS = "the-passenger"
+# Abacus 的键只接受这组字符，中文必须转成 ASCII（与前端 analytics.ts::cityKey 一致）
+KEY_RE = re.compile(r"^[A-Za-z0-9_\-.]{3,64}$")
+
+
+def _city_key(city: str) -> str:
+    """城市简称 → Abacus 键：city-<UTF-8 十六进制>（深圳 → city-e6b7b1e59cb3）。"""
+    name = (city or "").strip()
+    if name.endswith("市"):
+        name = name[:-1]
+    if not name:
+        return ""
+    return "city-" + name.encode("utf-8").hex()
 
 
 def read(ns: str, key: str, tries: int = 3) -> int:
@@ -36,6 +49,8 @@ def read(ns: str, key: str, tries: int = 3) -> int:
     并发多了这个服务会掐连接（URLError），所以带两次重试、并发也压在 4 —— 键一共
     十来个，顺序读也就两秒，没必要为快一倍把准确性搭进去。
     """
+    if not KEY_RE.fullmatch(key or ""):
+        return -1  # 键不合 Abacus 规则（如未转 ASCII 的中文）会被 400
     url = f"{BASE}/get/{ns}/{urllib.parse.quote(key)}"
     for attempt in range(tries):
         try:
@@ -47,7 +62,7 @@ def read(ns: str, key: str, tries: int = 3) -> int:
             if e.code in (429, 500, 502, 503) and attempt < tries - 1:
                 time.sleep(0.4 * (attempt + 1))
                 continue
-            raise
+            return -1  # 非重试类 HTTP 错误也不能让整张表崩掉
         except (urllib.error.URLError, TimeoutError):
             if attempt < tries - 1:
                 time.sleep(0.4 * (attempt + 1))
@@ -120,9 +135,7 @@ def main() -> int:
     # 城市维度计数：前端查询成功时打点，build_queue --by sla 用它按真实热度调 SLA
     cities = _city_list()
     with ThreadPoolExecutor(max_workers=4) as pool:
-        city_vals = dict(
-            zip(cities, pool.map(lambda c: read(args.ns, f"city-{c}"), cities))
-        )
+        city_vals = dict(zip(cities, pool.map(lambda c: read(args.ns, _city_key(c)), cities)))
     ranked = sorted(
         ((c, v) for c, v in city_vals.items() if v > 0), key=lambda kv: (-kv[1], kv[0])
     )

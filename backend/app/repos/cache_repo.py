@@ -17,17 +17,20 @@ import threading
 import time
 from pathlib import Path
 
+from app.crawler.parser import SCHEMA as PARSER_SCHEMA
+
 log = logging.getLogger(__name__)
 
 PROBE_VER = 3  # 探测口径版本：3 = 全城发车量；2 = 多枢纽求和；1/0 = 旧的 0/1 布尔
 SCHEMA_VERSION = 1
+# 快照 payload 瘦身格式版本：起始 1 = 只保留解析器 SCHEMA 引用的字段，其余置空。
+SLIM_FORMAT_VERSION = 1
 
-# 快照瘦身保留的字段下标：对齐 crawler/parser.py 的 SCHEMA，剔除占 payload 约 60%
-# 的 0 号字段 secret（响应签名，解析器不用）。字段总数保持不变（仍是 59 段），
-# 这样旧客户端/解析器的 55–70 字段自检不会被破坏。
-SLIM_KEEP_FIELDS = frozenset(
-    {2, 3, 6, 7, 8, 9, 10, 11, 23, 26, 28, 29, 30, 31, 32, 34, 35, 39}
-)
+# 快照瘦身保留的字段下标：直接从解析器 SCHEMA 派生（不手抄），
+# 这样解析器以后新增/调整下标会自动纳入保留集，不会出现「解析器要了但瘦身丢了」。
+# 0 号字段 secret（响应签名，解析器不用）占 payload 约 60%，被置空；字段总数不变
+# （仍是 59 段），旧客户端/解析器的 55–70 字段自检不会被破坏。
+SLIM_KEEP_FIELDS = frozenset(v for k, v in PARSER_SCHEMA.items() if k != "secret")
 
 
 def slim_payload_text(payload_text: str) -> str:
@@ -150,12 +153,20 @@ class CacheRepo:
             return None
         return payload, int(row["fetched_at"])
 
-    def put_od(self, from_code: str, to_code: str, travel_date: str, payload: list[str]) -> None:
+    def put_od(
+        self,
+        from_code: str,
+        to_code: str,
+        travel_date: str,
+        payload: list[str],
+        fetched_at: int | None = None,
+    ) -> None:
+        ts = int(time.time()) if fetched_at is None else int(fetched_at)
         with self._lock, self._conn:
             self._conn.execute(
                 "INSERT OR REPLACE INTO od_cache(from_code,to_code,travel_date,payload,fetched_at) "
                 "VALUES(?,?,?,?,?)",
-                (from_code, to_code, travel_date, json.dumps(payload, ensure_ascii=False), int(time.time())),
+                (from_code, to_code, travel_date, json.dumps(payload, ensure_ascii=False), ts),
             )
 
     def get_od_nearby(
@@ -190,6 +201,79 @@ class CacheRepo:
             return json.loads(row["payload"]), row["travel_date"]
         except json.JSONDecodeError:
             return None
+
+    def get_od_nearby_info(
+        self, from_code: str, to_code: str, travel_date: str, max_days: int
+    ) -> tuple[list[str], str, int, int, float] | None:
+        """同 get_od_nearby，额外返回 (payload, 来源日期, fetched_at, 空响应确认次数, 日期差天)。
+
+        低产方向剪枝的阶梯 TTL 需要知道这对线路历史上确认过几次空响应；
+        排序口径与 get_od_nearby 完全一致（非空优先 → 最近日期 → 最新抓取）。
+        """
+        if max_days <= 0:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT travel_date, payload, fetched_at, "
+                "ABS(julianday(travel_date) - julianday(?)) AS gap_days, "
+                "(SELECT COUNT(*) FROM od_cache e WHERE e.from_code=? AND e.to_code=? "
+                " AND LENGTH(e.payload) <= 2) AS empty_count "
+                "FROM od_cache WHERE from_code=? AND to_code=? "
+                "AND ABS(julianday(travel_date) - julianday(?)) <= ? "
+                "ORDER BY (LENGTH(payload) <= 2) ASC, "
+                "ABS(julianday(travel_date) - julianday(?)) ASC, fetched_at DESC LIMIT 1",
+                (travel_date, from_code, to_code, from_code, to_code, travel_date, max_days, travel_date),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            payload = json.loads(row["payload"])
+        except json.JSONDecodeError:
+            return None
+        return (
+            payload,
+            row["travel_date"],
+            int(row["fetched_at"]),
+            int(row["empty_count"] or 0),
+            float(row["gap_days"] or 0.0),
+        )
+
+    def pick_empty_probe_targets(
+        self,
+        targets: set[tuple[str, str]],
+        travel_date: str,
+        max_days: int,
+        min_age_seconds: int,
+        limit: int,
+        now: int | None = None,
+    ) -> set[tuple[str, str]]:
+        """挑出本轮要复验的旧空响应线路（最多 limit 条，按上次抓取时间最旧优先）。
+
+        只挑在低产剪枝窗口内、最近一次空响应确认早于 min_age_seconds 的线路；
+        调用方让这些线路绕过空响应复用重新联网，用来发现新开直达车。
+        """
+        if not targets or max_days <= 0 or min_age_seconds <= 0 or limit <= 0:
+            return set()
+        stamp = int(time.time()) if now is None else int(now)
+        origins = sorted({a for a, _ in targets})
+        marks = ",".join("?" * len(origins))
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT from_code, to_code, MAX(fetched_at) AS last_fetch FROM od_cache "
+                f"WHERE from_code IN ({marks}) AND LENGTH(payload) <= 2 "
+                f"AND ABS(julianday(travel_date) - julianday(?)) <= ? "
+                f"GROUP BY from_code, to_code",
+                (*origins, travel_date, max_days),
+            ).fetchall()
+        cutoff = stamp - min_age_seconds
+        candidates: list[tuple[int, tuple[str, str]]] = []
+        for r in rows:
+            pair = (r["from_code"], r["to_code"])
+            last = int(r["last_fetch"] or 0)
+            if pair in targets and last <= cutoff:
+                candidates.append((last, pair))
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        return {pair for _, pair in candidates[:limit]}
 
     def od_rows_from(
         self, codes: list[str], travel_date: str, max_days: int

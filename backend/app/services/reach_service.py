@@ -168,6 +168,21 @@ class ReachService:
         # 2) 地理粗筛（按最高档构造线路）
         pairs = self._build_pairs(city, origins, scan_minutes)
         total = len(pairs)
+        # 低产方向复验配额：过旧的空响应线路每轮最多挑 empty_probe_budget 条重查
+        probe_targets: set[tuple[str, str]] = set()
+        if (
+            not self.settings.offline
+            and self.settings.empty_reuse_days > self.settings.cache_reuse_days
+            and self.settings.empty_probe_days > 0
+            and self.settings.empty_probe_budget > 0
+        ):
+            probe_targets = self.cache.pick_empty_probe_targets(
+                {(o.code, d.code) for o, d, _ in pairs},
+                travel_date,
+                max_days=self.settings.empty_reuse_days,
+                min_age_seconds=self.settings.empty_probe_days * 86400,
+                limit=self.settings.empty_probe_budget,
+            )
         await emit(
             {
                 "phase": "querying",
@@ -179,7 +194,15 @@ class ReachService:
 
         # 3) 并发抓取：一次取回最高档原始车次；进度事件只按本次请求的档位统计
         found_all, stats = await self._fetch_all(
-            city, pairs, travel_date, types, scan_minutes, total, emit, progress_minutes=max_minutes
+            city,
+            pairs,
+            travel_date,
+            types,
+            scan_minutes,
+            total,
+            emit,
+            progress_minutes=max_minutes,
+            probe_targets=probe_targets,
         )
         stats["scan_minutes"] = scan_minutes
 
@@ -557,8 +580,23 @@ class ReachService:
         return pairs
 
     # ---------------------------------------------------------------- #
+    def _empty_reuse_ttl(self, confirmations: int) -> int:
+        """空响应复用的阶梯 TTL：1 次→first（4 天）、2 次→second（7 天）、3+→cap。"""
+        cap = self.settings.empty_reuse_days
+        if cap <= self.settings.cache_reuse_days:
+            return 0
+        if confirmations >= 3:
+            return cap
+        if confirmations == 2:
+            return min(self.settings.empty_reuse_second_days, cap)
+        return min(self.settings.empty_reuse_first_days, cap)
+
     async def _get_od(
-        self, from_code: str, to_code: str, travel_date: str
+        self,
+        from_code: str,
+        to_code: str,
+        travel_date: str,
+        probe_empty: bool = False,
     ) -> tuple[list[str], str | None, bool]:
         """取一对 OD 的时刻数据。
 
@@ -576,16 +614,22 @@ class ReachService:
         nearby = self.cache.get_od_nearby(from_code, to_code, travel_date, self.settings.cache_reuse_days)
         if nearby:
             payload, source_date = nearby
-            return payload, source_date, True
-
-        # 低产方向剪枝：确认无直达（空响应）的方向在更长的窗口内直接复用，不重复发请求。
-        # 只用空响应，且窗口内若存在非空历史（get_od_nearby 非空优先返回）就仍走联网。
-        empty_days = self.settings.empty_reuse_days
-        if empty_days > self.settings.cache_reuse_days:
-            stale_empty = self.cache.get_od_nearby(from_code, to_code, travel_date, empty_days)
-            if stale_empty and not stale_empty[0]:
-                payload, source_date = stale_empty
+            # 复验目标若最近缓存仍是空响应，需绕过常规复用重新联网；非空缓存照常复用。
+            if not (probe_empty and not payload):
                 return payload, source_date, True
+
+        # 低产方向剪枝：确认无直达（空响应）的方向在阶梯窗口内复用，不重复发请求。
+        # 只用空响应，且窗口内若存在非空历史（get_od_nearby_info 非空优先）就仍走联网。
+        # 阶梯：首次确认 4 天 / 第二次 7 天 / 三次及以上 14 天；probe_empty 是抽样复验，
+        # 即使仍在复用窗口内也强制联网重查。
+        empty_days = self.settings.empty_reuse_days
+        if empty_days > self.settings.cache_reuse_days and not probe_empty:
+            info = self.cache.get_od_nearby_info(from_code, to_code, travel_date, empty_days)
+            if info and not info[0]:
+                payload, source_date, _fetched_at, confirmations, gap_days = info
+                ttl = self._empty_reuse_ttl(confirmations)
+                if gap_days <= ttl:
+                    return payload, source_date, True
 
         if self.settings.offline:
             raise OfflineMiss(f"{from_code}->{to_code} 离线未命中")
@@ -604,6 +648,7 @@ class ReachService:
         total: int,
         emit: Emit,
         progress_minutes: int | None = None,
+        probe_targets: set[tuple[str, str]] | None = None,
     ) -> tuple[dict[str, dict], dict]:
         """抓取 pairs 的原始 OD 并归集到达站。
 
@@ -649,7 +694,15 @@ class ReachService:
                 if stop.is_set():
                     return
                 try:
-                    raw, source_date, from_cache = await self._get_od(origin.code, dest.code, travel_date)
+                    # 只有复验目标才传额外关键字，保持旧测试/替身的三参签名兼容
+                    od_kwargs = (
+                        {"probe_empty": True}
+                        if probe_targets and (origin.code, dest.code) in probe_targets
+                        else {}
+                    )
+                    raw, source_date, from_cache = await self._get_od(
+                        origin.code, dest.code, travel_date, **od_kwargs
+                    )
                 except (UpstreamBlocked, BudgetExhausted) as exc:
                     if isinstance(exc, BudgetExhausted):
                         stats["budget_exhausted"] = True

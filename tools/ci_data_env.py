@@ -15,6 +15,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import re
 import shutil
 import sys
 import urllib.request
@@ -23,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_DEFAULT = ROOT / "desktop-snapshot" / "manifest.json"
 UA = "ThePassenger-ci/1.0"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def local_data_dir() -> Path:
@@ -55,7 +57,24 @@ def fetch_first(urls: list[str], dest: Path, timeout: float = 60.0) -> str:
     raise SystemExit(f"所有快照源都下载失败：{last}")
 
 
-def verify_file(path: Path, expected_sha: str, expected_size: int | None = None) -> str:
+def require_integrity(manifest: dict) -> tuple[str, int]:
+    """清单必须显式给出合法 sha256 与 size —— 缺字段不能静默跳过校验。"""
+    raw_sha = manifest.get("sha256")
+    sha = raw_sha.strip().lower() if isinstance(raw_sha, str) else ""
+    if not SHA256_RE.fullmatch(sha):
+        raise SystemExit("清单缺少合法的 sha256，拒绝下载未校验的快照")
+    size = manifest.get("size")
+    if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+        raise SystemExit(f"清单 size 非法（{size!r}），拒绝下载未校验的快照")
+    return sha, size
+
+
+def verify_file(path: Path, expected_sha: str, expected_size: int) -> str:
+    sha = (expected_sha or "").strip().lower()
+    if not SHA256_RE.fullmatch(sha):
+        raise SystemExit("缺少合法的 sha256，拒绝接受未校验的快照")
+    if isinstance(expected_size, bool) or not isinstance(expected_size, int) or expected_size <= 0:
+        raise SystemExit(f"size 非法（{expected_size!r}），拒绝接受未校验的快照")
     digest = hashlib.sha256()
     size = 0
     with path.open("rb") as fh:
@@ -63,9 +82,9 @@ def verify_file(path: Path, expected_sha: str, expected_size: int | None = None)
             digest.update(chunk)
             size += len(chunk)
     got = digest.hexdigest()
-    if expected_sha and got != expected_sha.lower():
-        raise SystemExit(f"快照 sha256 不匹配：期望 {expected_sha[:12]}… 实际 {got[:12]}…")
-    if expected_size is not None and size != expected_size:
+    if got != sha:
+        raise SystemExit(f"快照 sha256 不匹配：期望 {sha[:12]}… 实际 {got[:12]}…")
+    if size != expected_size:
         raise SystemExit(f"快照大小不匹配：期望 {expected_size} 实际 {size}")
     return got
 
@@ -88,6 +107,7 @@ def prepare(manifest_path: Path, out: Path | None = None) -> Path:
     urls = urls_from_manifest(manifest)
     if not urls:
         raise SystemExit(f"{manifest_path} 里没有可用下载地址")
+    expected_sha, expected_size = require_integrity(manifest)
     # 用 <目标>.download 临时文件
     dest = out or (local_data_dir() / "passenger.db")
     tmp_gz = dest.with_suffix(".db.gz.download")
@@ -95,7 +115,7 @@ def prepare(manifest_path: Path, out: Path | None = None) -> Path:
     try:
         used = fetch_first(urls, tmp_gz)
         print(f"✔ 已下载快照：{used}")
-        verify_file(tmp_gz, str(manifest.get("sha256") or ""), manifest.get("size"))
+        verify_file(tmp_gz, expected_sha, expected_size)
         print(f"✔ sha256 校验通过（{tmp_gz.stat().st_size / 1048576:.2f} MB）")
         raw = extract_gz(tmp_gz, dest)
         print(f"✔ 已解压到 {dest}（{raw / 1048576:.1f} MB，数据版本 {manifest.get('data_version')}）")

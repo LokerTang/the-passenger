@@ -80,11 +80,11 @@ tools/
 | `test_derive_tiers.py` | **v16 档位派生**：只扫 5h、五档分别入缓存、价格/车次数按档重算、单调性、换档 0 请求、partial 按请求档位过滤 |
 | `test_od_cache_semantics.py` | 精确日期优先、复用窗口、空响应不遮蔽、坏数据容错 |
 | `test_aggregate.py` | 三层计数自洽、最便宜车次必列、逐档单调 |
-| `test_snapshot_slim.py` / `test_snapshot_import.py` | 瘦身不丢线路、未用字段置空但解析结果逐项一致（59 段结构）、坏 payload 原样保留、导入不覆盖本地 |
+| `test_snapshot_slim.py` / `test_snapshot_import.py` | 瘦身不丢线路、未用字段置空但解析结果逐项一致（59 段结构）、保留字段从 `parser.SCHEMA` 派生、坏 payload 原样保留、导入不覆盖本地、全量母本冷备保留 secret 且拒绝瘦身源 |
 | `test_station_health.py` | `station_hsr` 自动体检：误标翻正 / 无证据删除 / 有证据保留，兼容直连 sqlite |
-| `test_heat_sla.py` | 真实热度 SLA：计数器 URL 编码、Top 6/12/10 分层、样本门槛、6h 缓存与断网回落 |
-| `test_low_yield.py` | 低产方向剪枝：空响应延长复用、超窗口重抓、非空历史不误用、可关闭 |
-| `test_ci_data_env.py` | CI 数据准备：清单主备源排序、sha256/大小校验、gzip 解压、回退镜像 |
+| `test_heat_sla.py` | 真实热度 SLA：Abacus 键为 ASCII 十六进制（满足服务端键规则）、增量差分 + 7 天 EWMA 衰减、计数重置容错、完整样本才覆盖（部分失败忽略）、重试、Top 6/12/10 分层、样本门槛、6h 缓存与断网回落 |
+| `test_low_yield.py` | 低产方向剪枝：4/7/14 天阶梯复用、复验配额按 `fetched_at` 最旧优先、复验绕过复用强制联网、超窗口重抓、非空历史不误用、可关闭 |
+| `test_ci_data_env.py` | CI 数据准备：清单主备源排序、sha256/大小必填校验、gzip 解压、回退镜像 |
 | `test_cache_purge.py` / `test_diagnostics.py` | 过期清理、LRU 封顶、清缓存与诊断导出 |
 | `test_contracts.py` | schema / 版本号 / gradle / 清单 / 首页城市 / 深色主题令牌 的跨文件一致性 |
 | `test_update_apply.py` | 更新脚本只替换 exe + `_internal`（真跑系统脚本验证个人文件不受影响）、结构不对拒绝动手 |
@@ -100,7 +100,7 @@ tools/
 **integration（后端）** —— 只有两条：起 uvicorn 的无头启动、离线跑完整 `search()`。
 
 **前端** —— 数据层：覆盖层读写/回退、更新链路（含 sha256 不匹配、陌生 schema 拒收、
-清单 404、清单按平台取源）、天气复合键、返回键处理器栈。
+清单 404、清单按平台取源）、天气复合键、热度城市键（Abacus 键规则/前后端一致）、返回键处理器栈。
 
 ## 写新测试的规矩
 

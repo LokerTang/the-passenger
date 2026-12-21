@@ -10,7 +10,12 @@
 
 from __future__ import annotations
 
+import gzip
+import importlib.util
+import sqlite3
 from pathlib import Path
+
+import pytest
 
 from app.repos.cache_repo import CacheRepo
 
@@ -164,3 +169,51 @@ def test_slim_does_not_touch_malformed_payloads(tmp_path: Path):
     assert snap.get_od("IOQ", "IZQ", "2026-12-07") is None
     assert snap.od_count() == 1
     snap.close()
+
+
+def test_slim_keep_fields_derived_from_parser_schema():
+    """保留字段必须从解析器 SCHEMA 派生（只排除不用的 secret），不能手抄漂移。"""
+    from app.crawler.parser import SCHEMA
+    from app.repos.cache_repo import SLIM_KEEP_FIELDS
+
+    assert SLIM_KEEP_FIELDS == frozenset(v for k, v in SCHEMA.items() if k != "secret")
+    assert 0 not in SLIM_KEEP_FIELDS, "0 号 secret 必须被裁掉"
+    assert SCHEMA["prices"] in SLIM_KEEP_FIELDS and SCHEMA["yp_ex"] in SLIM_KEEP_FIELDS
+
+
+def test_full_mother_backup_keeps_raw_fields_and_rejects_slim_source(tmp_path: Path):
+    """全量母本备份保留未裁字段；误把瘦身库当母本时必须拒绝。"""
+    from helpers import load_sample
+
+    root = Path(__file__).resolve().parents[3]
+    spec = importlib.util.spec_from_file_location(
+        "backup_full_snapshot_test", root / "tools" / "backup_full_snapshot.py"
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    sample = load_sample()["result"]
+    raw_db = tmp_path / "raw.db"
+    src = CacheRepo(raw_db)
+    src.put_od("IOQ", "IZQ", "2026-12-07", sample)
+    src.close()
+
+    target, sha, size = mod.create_backup(raw_db, tmp_path / "backups")
+    assert target.exists() and target.stat().st_size == size
+    assert target.with_name(target.name + ".sha256").read_text(encoding="utf-8").startswith(sha)
+    restored = tmp_path / "restored.db"
+    restored.write_bytes(gzip.decompress(target.read_bytes()))
+    con = sqlite3.connect(restored)
+    payload = con.execute("SELECT payload FROM od_cache").fetchone()[0]
+    con.close()
+    first = __import__("json").loads(payload)[0].split("|")
+    assert len(first) == 59 and first[0], "全量母本必须保留 0 号 secret 等未裁字段"
+
+    slim_db = tmp_path / "slim.db"
+    s = CacheRepo(tmp_path / "seed.db")
+    s.put_od("IOQ", "IZQ", "2026-12-07", sample)
+    s.export_snapshot(slim_db, slim=True)
+    s.close()
+    with pytest.raises(SystemExit):
+        mod.create_backup(slim_db, tmp_path / "backups2")

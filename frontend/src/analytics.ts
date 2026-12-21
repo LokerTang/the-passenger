@@ -109,13 +109,26 @@ export function trackTheme(mode: string): void {
 }
 
 /**
- * 查询成功时按出发城市记一笔（匿名计数：一个城市一个计数器，不认人、不存设备 id）。
- * 用途：后台覆盖调度 `build_queue.py --by sla` 读取它，按真实查询热度调整 SLA 分层。
- * 编码与 tools/visit_stats.py / build_queue.py 的 quote 口径一致。
+ * 城市计数器的键：`city-` + 城市简称的 UTF-8 十六进制（如 深圳 → city-e6b7b1e59cb3）。
+ *
+ * 不能用 encodeURIComponent：Abacus 的键只接受 `^[A-Za-z0-9_\-.]{3,64}$`，
+ * 百分号编码会直接 400。十六进制只用 0-9a-f，且与 tools/visit_stats.py /
+ * backend/scripts/build_queue.py 的 heat_key 口径逐字节一致。
  */
-export function trackCity(city: string): void {
+export function cityKey(city: string): string {
   // 统一成简称口径（桌面结果 query.origin 是「深圳市」，静态包清单是「深圳」）
   const name = (city || '').trim().replace(/市$/, '')
-  if (!name) return
-  hit(`city-${encodeURIComponent(name)}`)
+  if (!name) return ''
+  let hex = ''
+  for (const b of new TextEncoder().encode(name)) hex += b.toString(16).padStart(2, '0')
+  return `city-${hex}`
+}
+
+/**
+ * 查询成功时按出发城市记一笔（匿名计数：一个城市一个计数器，不认人、不存设备 id）。
+ * 用途：后台覆盖调度 `build_queue.py --by sla` 读取它，按真实查询热度调整 SLA 分层。
+ */
+export function trackCity(city: string): void {
+  const key = cityKey(city)
+  if (key) hit(key)
 }

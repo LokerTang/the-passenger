@@ -13,6 +13,8 @@ frontend/dist/
 .npm-cache/
 build2/
 release/
+# 全量母本冷备（未裁字段，不入库；tools/backup_full_snapshot.py）
+backups/
 .vite/
 
 # 打包产物

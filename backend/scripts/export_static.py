@@ -79,15 +79,16 @@ def _pinyin(city: str) -> tuple[str, str]:
     """城市全拼与首字母：搜索支持「shenzhen」「sz」两种打法。
 
     首字母必须在这里算：拼音是连写的（shijiazhuang），前端拿不到音节边界。
-    缺库时两者都留空，前端退回纯中文匹配。
+    缺库时直接报错（以前静默返回空串，会导出没有拼音的静态包，APK 搜索退化）。
     """
     try:
         from pypinyin import lazy_pinyin
-
-        parts = lazy_pinyin(city)
-        return "".join(parts), "".join(p[0] for p in parts if p)
-    except Exception:  # noqa: BLE001
-        return "", ""
+    except ImportError as exc:  # pragma: no cover - 正常装齐依赖不会走到
+        raise RuntimeError(
+            "导出静态包需要 pypinyin：pip install -r backend/requirements.txt"
+        ) from exc
+    parts = lazy_pinyin(city)
+    return "".join(parts), "".join(p[0] for p in parts if p)
 
 
 def _slim(res: dict) -> dict:

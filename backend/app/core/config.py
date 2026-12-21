@@ -65,6 +65,14 @@ class Settings(BaseSettings):
     # 只在 cache_reuse_days 找不到任何数据后作为第二层兜底；窗口内若出现更近的
     # 非空结果仍优先使用，过期后照常重抓验证。0 = 不延长。
     empty_reuse_days: int = Field(default=14, ge=0, le=120)
+    # 空响应复用 TTL 阶梯：首次确认只复用 4 天、第二次 7 天、连续三次及以上才到
+    # empty_reuse_days（14 天），避免新出现空结果的方向被一口气藏 14 天。
+    empty_reuse_first_days: int = Field(default=4, ge=0, le=120)
+    empty_reuse_second_days: int = Field(default=7, ge=0, le=120)
+    # 低产方向复验：超过 empty_probe_days 未确认的空方向，每轮最多抽
+    # empty_probe_budget 条（按上次抓取最旧优先）重新联网，用来发现新开直达车。
+    empty_probe_days: int = Field(default=7, ge=0, le=120)
+    empty_probe_budget: int = Field(default=3, ge=0, le=50)
     # 本地库清理：超过 retain_days 的抓取记录会被清掉；库体积超过 max_cache_mb
     # 时按"最久未用"继续裁剪，避免长期使用后无限膨胀（曾到 76MB 仍不清）。
     cache_retain_days: int = Field(default=21, ge=1, le=365)

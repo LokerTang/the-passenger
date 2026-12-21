@@ -41,9 +41,16 @@ def test_verify_and_extract(tmp_path: Path):
 
     assert mod.verify_file(gz, digest, gz.stat().st_size) == digest
     with pytest.raises(SystemExit):
-        mod.verify_file(gz, "0" * 64)
+        mod.verify_file(gz, "0" * 64, gz.stat().st_size)
     with pytest.raises(SystemExit):
         mod.verify_file(gz, digest, gz.stat().st_size + 1)
+    # 清单缺 sha256/size 必须拒绝，而不是跳过校验
+    for bad_sha in ("", None, "abc", "z" * 64):
+        with pytest.raises(SystemExit):
+            mod.verify_file(gz, bad_sha, gz.stat().st_size)  # type: ignore[arg-type]
+    for bad_size in (None, 0, -1, True, "10"):
+        with pytest.raises(SystemExit):
+            mod.verify_file(gz, digest, bad_size)  # type: ignore[arg-type]
 
     out = tmp_path / "sub" / "passenger.db"
     raw = mod.extract_gz(gz, out)
@@ -82,3 +89,13 @@ def test_prepare_falls_back_to_mirror_and_rejects_bad_sha(tmp_path: Path, monkey
         mod.prepare(mpath, tmp_path / "bad.db")
     assert not (tmp_path / "bad.db").exists()
     assert not (tmp_path / "bad.db.gz.download").exists()
+
+    # 清单缺字段：在下载之前就拒绝
+    for field in ("sha256", "size"):
+        missing = dict(manifest)
+        missing.pop(field)
+        mpath.write_text(json.dumps(missing), encoding="utf-8")
+        target = tmp_path / f"missing-{field}.db"
+        with pytest.raises(SystemExit):
+            mod.prepare(mpath, target)
+        assert not target.exists()

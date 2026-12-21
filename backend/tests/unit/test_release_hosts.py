@@ -242,6 +242,8 @@ def test_build_desktop_snapshot_manifest_gitee_primary_and_github_mirror(tmp_pat
         "snapshot-202612211200/snapshot.db.gz"
     ]
     assert both["sha256"] == "abc" and both["size"] == 123 and both["raw_size"] == 16
+    assert both["slim"] is True and both["slim_version"] == 1
+    assert both["kept_fields"] == len(pds.SLIM_KEEP_FIELDS)
     single = pds.build_snapshot_manifest(
         db_path=db,
         digest="abc",
@@ -253,6 +255,19 @@ def test_build_desktop_snapshot_manifest_gitee_primary_and_github_mirror(tmp_pat
         min_app_version="0.4.3",
     )
     assert "mirrors" not in single
+    full = pds.build_snapshot_manifest(
+        db_path=db,
+        digest="abc",
+        size=123,
+        version="202612211200",
+        generated_at="2026-12-21 12:00",
+        tag="snapshot-202612211200",
+        hosts=("gitee", "github"),
+        min_app_version="0.4.3",
+        slim=False,
+    )
+    assert full["slim"] is False and full["slim_version"] == 0
+    assert full["kept_fields"] == pds.EXPECTED_FIELDS
 
 
 def test_prune_keeps_latest_snapshots_and_protects_manifest_release():

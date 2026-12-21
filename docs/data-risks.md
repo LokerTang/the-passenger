@@ -156,6 +156,11 @@
       保护 `data-manifest` 与 `snapshot-manifest`）。
     - 剩余空间风险很小；若未来车次量级大增，可再考虑去重 payload（快照里约 42.6 MB
       重复历史已由「每对线路只留最新一天」裁掉大部分，当前库为 9717 对）。
+    - 可逆性 / 防呆（v0.6.0）：`SLIM_KEEP_FIELDS` 改为从 `parser.SCHEMA` 派生（排除
+      `secret`），解析器新增字段自动保留；快照清单记录 `slim / slim_version /
+      kept_fields`；全量母本留在抓取库，用 `tools/backup_full_snapshot.py` 冷备到
+      `backups/`（不入库、不发 Gitee，需自行同步私有存储）。若未来确实需要旧的未解析
+      字段，只能从母本恢复或重抓，瘦身包本身不可逆。
 
 21. **Android 返回键依赖 `@capacitor/app` 插件**
     - `backStack.ts` 纯逻辑有单测，但「物理返回键」只在原生壳里触发；升级
@@ -166,23 +171,37 @@
     - 不要退回整目录改名：PyInstaller onedir 的安装目录可能混有用户个人文件。
       结构预检失败就不动手；脚本行为由 `test_update_apply.py` 真跑验证。
 
-23. **低产方向剪枝：空响应延长复用到 14 天**
+23. **低产方向剪枝：空响应阶梯复用 + 抽样复验**
     - `ReachService._get_od` 先按 `cache_reuse_days`（桌面 7 / 构建 3）找；找不到再按
-      `empty_reuse_days`（默认 14）找，只有**空响应**才当缓存命中，窗口内若有非空
-      历史仍走联网；过期后照常重抓。目的：快照库实测 29.9% 线路为空响应（如海口
-      东线、阿拉善、海西），不再每 3 天把同一批空方向重抓一遍。
-    - 风险：若某方向 14 天内新开直达车，最多晚 14 天才看到；设
-      `empty_reuse_days=0` 可关闭。由 `unit/test_low_yield.py` 覆盖四种情况，
-      `report_coverage.py` 输出空响应占比与低产方向榜单。
+      空响应**确认次数阶梯**复用：1 次 4 天（`empty_reuse_first_days`）、2 次 7 天
+      （`empty_reuse_second_days`）、3 次及以上到上限 14 天（`empty_reuse_days`）。
+      只有空响应才走这条，窗口内出现非空历史仍优先走联网；日期差超过阶梯 TTL 即重抓。
+    - 复验配额：`_fetch_all` 每轮最多抽 `empty_probe_budget`（默认 3）条超过
+      `empty_probe_days`（默认 7 天）未确认的空方向，按上次 `fetched_at` 最旧优先，
+      即使仍在复用窗口内也强制联网重查（`CacheRepo.pick_empty_probe_targets`）。
+    - 残余风险：新开直达车最坏仍需等到阶梯 TTL 或复验配额轮转才被看到；离线模式不探、
+      `empty_reuse_days=0` 可整体关闭。由 `unit/test_low_yield.py` 覆盖阶梯、配额排序、
+      绕过复用与关闭开关；`report_coverage.py` 输出空响应占比与低产方向榜单。
 
 24. **真实热度 SLA 依赖第三方匿名计数器（Abacus）**
-    - 前端查询成功后 `trackCity()` 打点 `city-<urlencode(简称)>`（不认人、不存设备 id，
-      DNT 生效）；`build_queue --by sla` 读 `city-<city>`，与 `visit_stats.py` 同 key。
-    - 计数服务不可达/被拦截或样本总量不足 30 次时 `sla_from_heat` 返回 None，自动回退
-      手工 `SLA_DAYS`；`--no-heat` 可强制静态表；结果在 meta 缓存 6 小时（失败回退上次）。
+    - 前端查询成功后 `trackCity()` 打点 `city-<简称 UTF-8 十六进制>`（如 深圳 →
+      `city-e6b7b1e59cb3`，不认人、不存设备 id，DNT 生效）；`build_queue --by sla` 与
+      `visit_stats.py` 用同一键。**不能用 `encodeURIComponent`**：Abacus 的键只接受
+      `^[A-Za-z0-9_\-.]{3,64}$`，百分号编码会 400（v0.5.0 曾因此让热度统计完全失效，
+      已修复并由 `test_heat_sla.py` / 前端 `test/heat-key.ts` 校验键格式）。
+    - **累计计数只做基线**：`load_heat` 把累计值存 `heat_json`，每轮求
+      `delta = 当前 - 上次`（计数被重置时取当前值），维护近 7 天指数衰减分
+      `score = score·e^(-Δt/τ) + delta`（`τ=7 天`，存 `heat_ewma_json`）。首轮只建基线
+      不把历史累计当热度，避免早期领先锁死排名；`sla_from_heat` 按 `score` 排名。
+    - 抓取健壮性：单城 2 次退避重试、并发 4；`fetch_heat` 任一城市失败即整体返回 None，
+      `load_heat` 不覆盖 `heat_json/heat_ewma_json`，沿用上次完整分数；从未成功过返回
+      None 回退手工 `SLA_DAYS`。`--no-heat` 可强制静态表；成功结果 meta 缓存 6 小时。
+    - 残余风险：EWMA 首次升级需从基线起重新积累样本（近 7 天加权分 <30 仍回退手工表）；
+      Abacus 不可达期间无新热度，恢复后 `delta` 可能包含整段离线期的查询一起计入；
+      `load_heat` 的缓存新鲜期内返回的是上次衰减后的分数（每 6 小时才衰减一次）。
     - 注意：动态结果 `query.origin` 为「深圳市」，前端统一 strip 尾部「市」；
-      若以后新增自治州等非「市」后缀城市，需同步 `trackCity` 与 QUEUE 口径。
-      由 `unit/test_heat_sla.py`（编码/排名/样本门槛/缓存与断网回落）守住。
+      若以后新增自治州等非「市」后缀城市，需同步 `cityKey`/`heat_key` 与 QUEUE 口径。
+      由 `unit/test_heat_sla.py`（键格式/排名/样本门槛/缓存与断网回落）守住。
 
 ## 三、发现数据可疑时的排查顺序
 

@@ -6,3 +6,4 @@ pydantic-settings>=2.3
 pywebview>=5.0
 pyinstaller>=6.6
 pytest>=8.0
+pypinyin==0.55.0

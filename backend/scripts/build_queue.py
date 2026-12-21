@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 import time
@@ -100,54 +101,116 @@ SLA_DAYS: dict[str, int] = {
 DEFAULT_SLA_DAYS = 4
 
 # ---- 真实查询热度（前端 analytics.ts trackCity 打点的匿名城市计数器） ----
-# 一个城市一个 Abacus 计数器：city-<urlencode(城市)>，不认人、不存设备 id。
+# 一个城市一个 Abacus 计数器：city-<城市简称 UTF-8 十六进制>，不认人、不存设备 id。
+# 键必须满足 Abacus 的 ^[A-Za-z0-9_\-.]{3,64}$（百分号编码会 400）。
 HEAT_NS = "the-passenger"
 HEAT_ENDPOINT = "https://abacus.jasoncameron.dev"
 HEAT_TTL_SECONDS = 6 * 3600
-HEAT_MIN_TOTAL = 30  # 样本太小时不拿它改 SLA，继续用手工分层表
-HEAT_READ_TIMEOUT = 2.5
+HEAT_MIN_TOTAL = 30  # 近 7 天加权样本太小时不拿它改 SLA，继续用手工分层表
+HEAT_READ_TIMEOUT = 2.0
+HEAT_READ_ATTEMPTS = 2
+HEAT_READ_BACKOFF = 0.25
+HEAT_READ_WORKERS = 4
+HEAT_TAU_SECONDS = 7 * 86400  # EWMA 半衰约 4.85 天：累计计数按增量衰减，早期领先不会锁死
+# Abacus 是累计计数器（不衰减、不重置）：原始值存 heat_json 作为下次求增量的基线，
+# 真正用于 SLA 排名的是 heat_ewma_json（近 7 天衰减加权分）。
 HEAT_META_KEY = "heat_json"
 HEAT_META_AT = "heat_at"
+HEAT_SCORE_KEY = "heat_ewma_json"
+HEAT_SCORE_AT = "heat_ewma_at"
 
 
 def heat_key(city: str) -> str:
-    return f"city-{city}"
+    """与前端 analytics.ts::cityKey、tools/visit_stats.py::_city_key 同口径。"""
+    name = (city or "").strip()
+    if name.endswith("市"):
+        name = name[:-1]
+    if not name:
+        return ""
+    return "city-" + name.encode("utf-8").hex()
 
 
 def heat_url(city: str, ns: str = HEAT_NS) -> str:
     return f"{HEAT_ENDPOINT}/get/{ns}/{urllib.parse.quote(heat_key(city), safe='')}"
 
 
-def _read_heat_one(city: str, ns: str, timeout: float) -> int | None:
-    try:
-        with urllib.request.urlopen(heat_url(city, ns), timeout=timeout) as r:
-            data = json.loads(r.read().decode("utf-8"))
-        return int(data.get("value") or 0)
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            return 0
-        return None
-    except Exception:  # noqa: BLE001 网络不通/超时：不能当成 0
-        return None
+def _read_heat_one(
+    city: str, ns: str, timeout: float, attempts: int = HEAT_READ_ATTEMPTS
+) -> int | None:
+    """读一个城市的累计计数；404 表示还没人查过（0），瞬时错误退避重试。"""
+    url = heat_url(city, ns)
+    attempts = max(1, attempts)
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            return int(data.get("value") or 0)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return 0
+            if exc.code in (429, 500, 502, 503, 504) and attempt < attempts - 1:
+                time.sleep(HEAT_READ_BACKOFF * (attempt + 1))
+                continue
+            return None
+        except Exception:  # noqa: BLE001 网络不通/超时：不能当成 0
+            if attempt < attempts - 1:
+                time.sleep(HEAT_READ_BACKOFF * (attempt + 1))
+                continue
+            return None
+    return None
 
 
 def fetch_heat(cities: list[str], ns: str = HEAT_NS) -> dict[str, int] | None:
-    """并发读取各城查询计数；全部失败返回 None（调用方回退静态 SLA）。"""
+    """并发读取各城累计计数；任一城市失败就整体返回 None。
+
+    部分失败的结果不能当完整样本（否则漏掉的城市会被当成没人查，且可能被缓存
+    6 小时）；失败时由调用方沿用上一次完整结果或回退手工 SLA。
+    """
     if not cities:
         return {}
     vals: dict[str, int] = {}
-    ok = 0
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=min(HEAT_READ_WORKERS, len(cities))) as pool:
         futs = {pool.submit(_read_heat_one, c, ns, HEAT_READ_TIMEOUT): c for c in cities}
         for fut, city in futs.items():
             v = fut.result()
             if v is None:
-                continue
-            ok += 1
+                return None
             vals[city] = v
-    if not ok:
-        return None
     return vals
+
+
+def _parse_int_map(raw: str) -> dict[str, int] | None:
+    try:
+        parsed = json.loads(raw) if raw else None
+        if isinstance(parsed, dict):
+            return {str(k): int(v) for k, v in parsed.items()}
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def _parse_float_map(raw: str) -> dict[str, float] | None:
+    try:
+        parsed = json.loads(raw) if raw else None
+        if isinstance(parsed, dict):
+            return {str(k): float(v) for k, v in parsed.items()}
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def _parse_ts(raw: str) -> float | None:
+    try:
+        return float(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _score_view(scores: dict[str, float] | None, cities: list[str]) -> dict[str, float] | None:
+    if scores is None:
+        return None
+    wanted = set(cities)
+    return {c: float(v) for c, v in scores.items() if c in wanted and float(v) > 0}
 
 
 def load_heat(
@@ -155,40 +218,57 @@ def load_heat(
     cache: "CacheRepo | None" = None,
     ns: str = HEAT_NS,
     now: float | None = None,
-) -> dict[str, int] | None:
-    """带 6 小时 meta 缓存的热度读取；网络失败时回落到上次成功结果。"""
+    tau: float = HEAT_TAU_SECONDS,
+) -> dict[str, float] | None:
+    """读取并更新「近 7 天指数衰减」的查询热度分。
+
+    累计计数器只存基线；每轮 delta = 当前 - 上次（计数被重置时取当前值），
+    score = score * exp(-Δt/τ) + delta。首次只建基线（score=0），不把历史累计
+    当成本轮热度；样本不足时调用方回退手工 SLA。网络失败不改写任何基线/分数。
+    """
     own = cache is None
     if cache is None:
         cache = CacheRepo(script_settings().db_path)
     try:
-        raw = cache.get_meta(HEAT_META_KEY)
-        at_raw = cache.get_meta(HEAT_META_AT)
-        stamp = time.time() if now is None else now
-        cached: dict[str, int] | None = None
-        try:
-            parsed = json.loads(raw) if raw else None
-            if isinstance(parsed, dict):
-                cached = {str(k): int(v) for k, v in parsed.items()}
-        except (ValueError, TypeError):
-            cached = None
-        if cached is not None and at_raw:
-            try:
-                if stamp - float(at_raw) < HEAT_TTL_SECONDS:
-                    return cached
-            except ValueError:
-                pass
+        stamp = time.time() if now is None else float(now)
+        prev_raw = _parse_int_map(cache.get_meta(HEAT_META_KEY))
+        raw_at = _parse_ts(cache.get_meta(HEAT_META_AT))
+        scores_prev = _parse_float_map(cache.get_meta(HEAT_SCORE_KEY))
+        score_at = _parse_ts(cache.get_meta(HEAT_SCORE_AT))
+        if prev_raw is not None and raw_at is not None and 0 <= stamp - raw_at < HEAT_TTL_SECONDS:
+            return _score_view(scores_prev, cities)
         fresh = fetch_heat(cities, ns)
         if fresh is None:
-            return cached
-        cache.set_meta(HEAT_META_KEY, json.dumps(fresh, ensure_ascii=False))
+            return _score_view(scores_prev, cities) if scores_prev is not None else None
+        scores = dict(scores_prev or {})
+        if score_at is not None and stamp > score_at and tau > 0:
+            decay = math.exp(-(stamp - score_at) / tau)
+            scores = {c: max(0.0, float(v)) * decay for c, v in scores.items()}
+        for city in cities:
+            cur = int(fresh.get(city, 0))
+            delta = 0
+            if prev_raw is not None and city in prev_raw:
+                before = int(prev_raw[city])
+                delta = cur - before if cur >= before else cur
+            # 首次纳入本轮集合的城市没有上一轮基线：本轮只建基线，不能把历史累计当增量
+            if delta > 0:
+                scores[city] = scores.get(city, 0.0) + delta
+        wanted = set(cities)
+        scores = {c: float(v) for c, v in scores.items() if c in wanted and v > 0}
+        cache.set_meta(
+            HEAT_META_KEY,
+            json.dumps({c: int(fresh.get(c, 0)) for c in cities}, ensure_ascii=False),
+        )
         cache.set_meta(HEAT_META_AT, str(int(stamp)))
-        return fresh
+        cache.set_meta(HEAT_SCORE_KEY, json.dumps(scores, ensure_ascii=False))
+        cache.set_meta(HEAT_SCORE_AT, str(int(stamp)))
+        return scores
     finally:
         if own:
             cache.close()
 
 
-def sla_from_heat(heat: dict[str, int] | None) -> dict[str, int] | None:
+def sla_from_heat(heat: dict[str, float] | None) -> dict[str, int] | None:
     """按真实查询热度给有热度的城市重排 SLA，样本不足返回 None（用手工表）。
 
     Top 6 → 1 天；其次 12 座 → 2 天；再其次 10 座 → 4 天；其余有热度的 → 7 天。
@@ -197,16 +277,16 @@ def sla_from_heat(heat: dict[str, int] | None) -> dict[str, int] | None:
     if not heat:
         return None
     pos = [
-        (city, int(n))
+        (str(city), float(n))
         for city, n in heat.items()
-        if isinstance(n, (int, float)) and n > 0
+        if isinstance(n, (int, float)) and not isinstance(n, bool) and n > 0
     ]
     if len(pos) < 2 or sum(n for _, n in pos) < HEAT_MIN_TOTAL:
         return None
 
     order = {city: i for i, city in enumerate(QUEUE)}
 
-    def rank_key(item: tuple[str, int]):
+    def rank_key(item: tuple[str, float]):
         city, n = item
         return (-n, order.get(city, 10_000), city)
 
@@ -483,19 +563,20 @@ def main() -> int:
         heat = load_heat([c for c in QUEUE if c in counts])
         derived = sla_from_heat(heat)
         if derived:
+            rank_idx = {c: i for i, c in enumerate(QUEUE)}
             hot = sorted(
-                ((c, n) for c, n in (heat or {}).items() if n > 0),
-                key=lambda kv: -kv[1],
+                ((c, float(n)) for c, n in (heat or {}).items() if n > 0),
+                key=lambda kv: (-kv[1], rank_idx.get(kv[0], 10_000)),
             )[:5]
-            total = sum(n for _, n in (heat or {}).items() if n > 0)
+            total = sum(float(n) for n in (heat or {}).values() if n > 0)
             print(
-                f"SLA 按真实查询热度调整（样本 {total} 次；最热："
-                + "、".join(f"{c}{n}" for c, n in hot)
+                f"SLA 按真实查询热度调整（近 7 天加权样本 {total:.0f} 次；最热："
+                + "、".join(f"{c}{n:.0f}" for c, n in hot)
                 + "）"
             )
             sla_map = derived
         else:
-            print("SLA 使用手工分层表（真实热度样本不足或计数服务不可达）")
+            print("SLA 使用手工分层表（近 7 天热度样本不足或计数服务不可达）")
     done = done_cities()
     manual_skip = {c.strip() for c in args.skip.replace("，", ",").split(",") if c.strip()}
     if by in ("freshness", "sla"):

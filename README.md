@@ -66,6 +66,15 @@
 
 覆盖率：3411 站中约 47% 能定位到区县（其余本身就在市区，属正常）。区县判定直接决定"小县城"能不能被看见，这是整个项目最花心思的地方。
 
+### 算法亮点
+
+- **热度自适应的分层 SLA（增量 + EWMA）**：前端每次查询成功按出发城市打一个匿名计数（不认人、不存设备 id，DNT 生效）；后端不直接用累计值排名，而是以累计值为基线求每轮增量 `Δ = 当前 - 上次`（计数被重置时取当前值），维护近 7 天指数衰减分 `score = score·e^(-Δt/7天) + Δ`。首轮只建基线，避免早期累计锁死排名；`score` Top 6 / 其后 12 城 / 再后 10 城分别收紧 SLA 到 1 / 2 / 4 天，其余有热度的放宽到 7 天；近 7 天加权样本不足 30 时回退手工分层表。读数带 2 次退避重试、并发 4；任一城市失败就整轮作废并沿用上次完整结果，不把残缺样本写进 6 小时缓存。
+- **低产方向剪枝（阶梯 TTL + 复验配额）**：快照库里约三成 OD 方向确认没有直达车（空响应）。它们不再每轮重抓，而是按确认次数阶梯复用：首次确认 4 天、二次 7 天、三次及以上 14 天；超过 7 天未确认的旧空方向，每轮最多抽 3 条（按上次抓取时间最旧优先）绕过复用重新联网，专门用来及时发现新开直达车。任何窗口内只要出现过非空车次，永远优先于空响应；过期照常重抓，`empty_reuse_days=0` 可整体关闭。
+- **可逆的快照瘦身（不靠手抄防呆 + 母本分离）**：分发快照只保留解析器 `SCHEMA` 实际引用的字段（0 号 `secret` 等置空，59 段结构不变），原始 119.5 → 27.9 MB、gzip 63 → **4.9 MB**，9717 对线路一条不丢；保留字段集合直接从 `parser.SCHEMA` 派生，解析器以后新增字段会自动纳入，不会出现「解析器要了但瘦身丢了」。清单写入 `slim / slim_version / kept_fields` 供排障与升级判断；真正的全量母本留在抓取库，用 `tools/backup_full_snapshot.py` 冷备到 `backups/`（不入库、不发 Gitee，可自行同步到私有存储）。
+- **三段式漏斗 + 一次抓取五档派生**：地理粗筛宁松勿紧 → 并发抓取按城查而非按站查（请求量降到按站查的 1/20）→ 时长精筛聚合；只扫 5 小时档，1–4 小时档从同一批车次按分钟截断派生并分档缓存，换档 0 请求、五档口径一致。缓存键带城市、入口站、档位、日期与车种，入口站记在 meta 里，命缓存不额外联网。
+- **一次中转估算（零额外请求）**：只用本地已缓存的别城 OD 拼 `A → 枢纽 → C`，两段限 G/D/C、同站换乘留 20 分钟（同城异站 60 分钟）、总时长不超过当前档位，只替代该档没有直达的城市（每档最多 30 个），零额外抓取量；结果明确标「估算」。
+- **站标自愈体检**：`station_hsr` 负标记在构建快照 / 导出静态包前自动按 `od_cache` 反查 —— 有 G/D/C 正面证据的误标直接翻正，只由空响应推断且无证据的负标记删除回「未知」，有证据的保留；无法翻正风险，最坏只是回到未标记状态。
+
 ---
 
 ## 关于限速：这一节请务必读
@@ -115,13 +124,15 @@ python backend/scripts/build_queue.py --by sla --budget 280            # 跑一�
 python backend/scripts/build_queue.py --by sla --budget 280 --dry-run  # 只说要跑哪座
 ```
 
-**按真实热度调 SLA**：`--by sla` 会读取前端匿名城市计数（`analytics.ts trackCity`，
-每城一个 Abacus 计数器，不认人、不存设备 id，DNT 生效），Top 6 收紧到 1 天、其后
-12 城 2 天、再后 10 城 4 天，其余有热度的 7 天；样本不足 30 次或计数服务不可达时
-自动回退上面的手工分层表；`--no-heat` 可强制不用热度。`tools/visit_stats.py`
-会多打印一张「城市查询热度」表。**低产方向剪枝**：已确认无直达（空响应，快照库
-实测约 29.9%）的 OD 方向按 14 天窗口复用，不再每 3 天重抓一遍；出现非空结果或
-过期后照常重抓（`empty_reuse_days` 可调，0 关闭）。
+**按真实热度调 SLA**：`--by sla` 读取前端匿名城市计数（`analytics.ts trackCity`，
+每城一个 Abacus 计数器，不认人、不存设备 id，DNT 生效）。累计值只作基线，按增量
+做 7 天指数衰减（EWMA）；近 7 天加权样本 Top 6 收紧到 1 天、其后 12 城 2 天、再后
+10 城 4 天、其余有热度的 7 天；加权样本不足 30 或计数服务不可达时自动回退上面的
+手工分层表；`--no-heat` 可强制不用热度。`tools/visit_stats.py` 会多打印一张
+「城市查询热度」表。**低产方向剪枝**：确认无直达（空响应）的 OD 方向按确认次数
+阶梯复用（首次 4 / 二次 7 / 三次及以上 14 天），超过 7 天未确认的旧空方向每轮最多
+抽 3 条最旧优先重新联网复验，出现非空结果或过期照常重抓（`empty_reuse_days`、
+`empty_probe_days`、`empty_probe_budget` 可调，`empty_reuse_days=0` 关闭）。
 
 口径与背后的供给账见 [`docs/数据采集与限速策略.md`](docs/数据采集与限速策略.md)，
 每轮结果记在 [`docs/数据覆盖-流水.md`](docs/数据覆盖-流水.md)。
@@ -133,14 +144,14 @@ python backend/scripts/build_queue.py --by sla --budget 280 --dry-run  # 只说�
 export GITEE_TOKEN=xxxx          # Gitee 令牌（勾 projects 权限）
 export GITHUB_TOKEN=xxxx         # GitHub 令牌；fine-grained 给 Contents 读写，或 classic 勾 repo
 
-python tools/make_release.py 0.5.0             # 只构建：出 zip + 更新 version.json
-python tools/make_release.py 0.5.0 --upload    # 构建 + 提交打 tag + 双平台建 Release 传附件（不推 main）
-python tools/make_release.py 0.5.0 --publish   # 一条命令发完：上面全做 + 双平台推 main
-python tools/make_release.py 0.5.0 --host gitee --publish   # 应急单发 Gitee
-python tools/make_release.py 0.5.0 --host github --publish  # 应急单发 GitHub
+python tools/make_release.py 0.6.0             # 只构建：出 zip + 更新 version.json
+python tools/make_release.py 0.6.0 --upload    # 构建 + 提交打 tag + 双平台建 Release 传附件（不推 main）
+python tools/make_release.py 0.6.0 --publish   # 一条命令发完：上面全做 + 双平台推 main
+python tools/make_release.py 0.6.0 --host gitee --publish   # 应急单发 Gitee
+python tools/make_release.py 0.6.0 --host github --publish  # 应急单发 GitHub
 ```
 
-产物是 `release/ThePassenger-v0.5.0-win64.zip`，Release 页主入口在
+产物是 `release/ThePassenger-v0.6.0-win64.zip`，Release 页主入口在
 `gitee.com/loker2077/the-passenger/releases`，镜像在 `github.com/LokerTang/the-passenger/releases`。
 `version.json` 的 `page` / `package.url` 永远写 **Gitee 主地址**（老客户端只读这两个字段，
 无需升级就走 Gitee），`page_mirrors` / `package.mirrors` 写 GitHub 备地址（新客户端下载失败时回退）。
@@ -179,17 +190,18 @@ python tools/make_release.py 0.5.0 --host github --publish  # 应急单发 GitHu
 
 1. **发版前体检**：`python tools/check.py --full --blackbox`（单测 + 集成 + 前端数据层 +
    静态包体检 + 真构建双包/无头浏览器 31 项黑盒，见 [`docs/黑盒测试.md`](docs/黑盒测试.md)）
-2. **Android APK**：`cd frontend && APP_VERSION=0.5.0 npm run sync:android`，再
+2. **Android APK**：`cd frontend && APP_VERSION=0.6.0 npm run sync:android`，再
    `gradlew assembleDebug`（需 JDK 21 + Android SDK），复制为
-   `release/ThePassenger-v0.5.0-android.apk`，随 `make_release.py --apk ...` 一起上传
+   `release/ThePassenger-v0.6.0-android.apk`，随 `make_release.py --apk ...` 一起上传
 3. **离线数据包 + PWA**：`python tools/publish_mobile_data.py --bundle release/mobile-data.json --notes "..."`
    双源上传到 Gitee 与 GitHub Release（数据包独立 tag `data-<版本>`，`bundle_url` 写 Gitee、
    `bundle_mirrors` 写 GitHub）并更新 `mobile-data/manifest.json`；同时覆盖上传 Gitee 固定
    `data-manifest` Release 里的 `manifest.json`（带 CORS，网页 PWA 读取最新清单用）；
    `make_release.py` 会把 `frontend/dist` 换成桌面包，
-   所以之后必须再 `APP_VERSION=0.5.0 npm run build:mobile` 并重新部署 `frontend/dist`，
+   所以之后必须再 `APP_VERSION=0.6.0 npm run build:mobile` 并重新部署 `frontend/dist`，
    最后跑 `node tools/pwa_check.mjs --url "..."` 验收（否则线上会变成桌面版或旧版本）
-4. **桌面首次运行快照**：`python tools/publish_desktop_snapshot.py --notes "..."` 先把
+4. **桌面首次运行快照**：发版前按需 `python tools/backup_full_snapshot.py` 把抓取库
+   冷备为未裁字段的全量母本（`backups/`，不入库不发布）；`python tools/publish_desktop_snapshot.py --notes "..."` 先把
    `backend/data/snapshot.db` 导出 slim 副本（自动裁剪未用字段）再压成 `snapshot.db.gz`
    （约 4.9 MB）双源上传（tag `snapshot-<版本>`，`url` 写 Gitee、`mirrors` 写 GitHub），
    并把清单覆盖上传到两个平台的固定 `snapshot-manifest` Release；桌面客户端首次启动读取
@@ -197,10 +209,12 @@ python tools/make_release.py 0.5.0 --host github --publish  # 应急单发 GitHu
    首次启动拿不到快照（在线查询仍可用，可稍后重试）。CI 的 `data-layer` job 会读取
    `desktop-snapshot/manifest.json` 下载同一份快照现导出静态包并跑数据层测试
 
-最近一版：**v0.5.0**（2026-12-21）—— 网页 PWA 离线数据热更新 / 一次中转估算 / 天气驱动排序 /
-桌面首次启动快照改为 slim 联网下载（约 4.9 MB）/ 按真实热度调 SLA 与低产方向剪枝；离线数据
-刷新到 **29 城 / 7810 站**（数据版本 `202612211223`）。详见
-[发行说明 v0.5.0](docs/release-notes-0.5.0.md)，上一版见 [发行说明 v0.4.3](docs/release-notes-0.4.3.md)。
+最近一版：**v0.6.0**（2026-12-21）—— 算法升级：热度 SLA 改为增量差分 + 7 天 EWMA
+（修复 v0.5.0 热度键 400 失效、加复验/重试/完整样本约束）；低产方向剪枝改为 4/7/14 天
+阶梯 TTL + 每轮最旧优先复验配额；快照瘦身保留字段从解析器 SCHEMA 派生并加冷备母本工具
+与清单元信息；补齐 CI 的 `pypinyin` 依赖与快照 sha256/size 必填校验。离线数据刷新到
+**29 城 / 7814 站**（数据版本 `202612211409`）。详见
+[发行说明 v0.6.0](docs/release-notes-0.6.0.md)，上一版见 [发行说明 v0.5.0](docs/release-notes-0.5.0.md)。
 
 ---
 
@@ -306,7 +320,7 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 
 ## 已知限制
 
-- **数据覆盖是逐渐攒出来的**：仓库不附带原始快照，需要本地跑 `build_snapshot.py` 抓取，生成的快照在调图周期内可跨日复用。v0.5.0 随包导出为 **29 城 / 7810 站**（数据版本 `202612211223`，1–5 档合计；OD 库覆盖 36 座出发城市 / 1.29 万条记录，其中 9717 对线路在线），进度见 [`docs/数据覆盖.md`](docs/数据覆盖.md)
+- **数据覆盖是逐渐攒出来的**：仓库不附带原始快照，需要本地跑 `build_snapshot.py` 抓取，生成的快照在调图周期内可跨日复用。v0.6.0 随包导出为 **29 城 / 7814 站**（数据版本 `202612211409`，1–5 档合计；OD 库覆盖 36 座出发城市 / 1.3 万条记录，桌面快照含 9808 对线路），进度见 [`docs/数据覆盖.md`](docs/数据覆盖.md)
 - 每个目的地城市只查 1 个代表站（优先选**已确认有高铁停靠**的站，其次才看站名像不像枢纽），少数只在小站停靠的车次可能漏掉
 - 遇到问题先看 [`docs/常见问题.md`](docs/常见问题.md)（图标变白板、闪退、查询慢都在里面）
 - 坐标：2387/3411 站已用真实站址；其余 1024 站（多为 2021 年后新开站）仍用区县/城市中心近似（466 站区县中心 + 558 站城市中心），边界附近会有几十公里误差（不影响可达判定，粗筛留了 1.3 倍冗余）。静态包新增 `precision` 字段标明 `station/county/city`；无公开权威站址源，暂无法自动补齐
@@ -356,8 +370,8 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 - [x] CI 补后端单元/集成、前端纯逻辑单测与桌面/移动两套构建；前端 App.vue 拆 composables 与纯模块
 - [x] 发布双源：Gitee 主 / GitHub 备（向后兼容清单 + 桌面/移动客户端回退与多源超时优化）；两平台各保留最新 3 套附件
 - [x] 桌面快照与安装包拆分：安装包 ~99→~22 MB；首次运行后台下载 `snapshot.db.gz`（双源清单 + sha256 + 解压导入 + 失败重试）
-- [x] 快照瘦身：导出时裁剪解析器未用字段（`secret` 等，保持 59 段结构）、gzip 从 ~63 MB 降到 ~4.9 MB（原始 ~119→27.9 MB，9717 对线路一条不丢）
-- [x] 按真实查询热度调 SLA（匿名城市计数器，样本不足/不可达回退手工表）；低产方向剪枝（空响应延长复用 14 天，不再每轮重抓）
+- [x] 快照瘦身：导出时裁剪解析器未用字段（`secret` 等，保持 59 段结构）、gzip 从 ~63 MB 降到 ~4.9 MB（原始 ~119→27.9 MB，9717 对线路一条不丢）；`SLIM_KEEP_FIELDS` 从解析器 SCHEMA 派生防漂移；清单带 slim 元信息；`tools/backup_full_snapshot.py` 可冷备未裁字段的全量母本
+- [x] 按真实查询热度调 SLA（累计计数增量 + 7 天 EWMA 衰减，重试/完整样本才覆盖，样本不足回退手工表）；低产方向剪枝升级为阶梯复用（4/7/14 天）+ 每轮最旧优先复验配额（默认 3 条）
 - [x] 数据层遗留：`station_hsr` 构建/导出时自动体检翻正；折扣率复核确认列表接口无原价、锁定不展示假折扣；坐标精度 `precision` 随包导出
 - [x] CI 增加 `data-layer` job：读已发布快照 sha256 校验 → 真实导出静态包 → `test:data` + `audit_static.py`
 

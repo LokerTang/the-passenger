@@ -36,7 +36,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.repos.cache_repo import CacheRepo  # noqa: E402
+from app.crawler.parser import EXPECTED_FIELDS  # noqa: E402
+from app.repos.cache_repo import (  # noqa: E402
+    SLIM_FORMAT_VERSION,
+    SLIM_KEEP_FIELDS,
+    CacheRepo,
+)
 
 from make_release import (  # noqa: E402
     DEFAULT_HOST_ARG,
@@ -86,8 +91,12 @@ def build_snapshot_manifest(
     min_app_version: str,
     notes: str = "",
     raw_size: int | None = None,
+    slim: bool = True,
 ) -> dict:
-    """构造 desktop-snapshot/manifest.json：url 用主源（Gitee），其余进 mirrors。"""
+    """构造 desktop-snapshot/manifest.json：url 用主源（Gitee），其余进 mirrors。
+
+    slim_* 字段是格式说明：客户端忽略即可；排障/未来升级时可确认这份快照是否裁过字段。
+    """
     targets = list(hosts) or [PRIMARY_HOST]
     primary = targets[0]
     manifest = {
@@ -98,6 +107,9 @@ def build_snapshot_manifest(
         "sha256": digest,
         "size": size,
         "raw_size": raw_size if raw_size is not None else (db_path.stat().st_size if db_path.exists() else 0),
+        "slim": bool(slim),
+        "slim_version": SLIM_FORMAT_VERSION if slim else 0,
+        "kept_fields": len(SLIM_KEEP_FIELDS) if slim else EXPECTED_FIELDS,
         "min_app_version": min_app_version,
         "notes": notes,
     }
@@ -218,6 +230,7 @@ def main(argv: list[str] | None = None) -> int:
         hosts=hosts,
         min_app_version=min_app,
         notes=args.notes,
+        slim=not args.no_slim,
     )
     MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
     MANIFEST_PATH.write_text(
