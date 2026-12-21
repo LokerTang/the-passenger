@@ -1,12 +1,12 @@
 {
   "schema": 3,
-  "data_version": "202612181720",
-  "generated_at": "2026-12-18 17:20",
+  "data_version": "202612210853",
+  "generated_at": "2026-12-21 08:53",
   "city_count": 29,
-  "points": 7776,
-  "bundle_url": "https://gitee.com/loker2077/the-passenger/releases/download/data-202612181720/mobile-data.json",
-  "sha256": "033fb50908a943c51a882961a60ac0374454c5d74a35760ad389480f53fa7ff0",
-  "size": 3524059,
+  "points": 7779,
+  "bundle_url": "https://gitee.com/loker2077/the-passenger/releases/download/data-202612210853/mobile-data.json",
+  "sha256": "bc07a58a9f8a90275121f72702461abee6869d1da863cf670b27079d289290fb",
+  "size": 3526025,
   "min_app_version": "0.3.1",
-  "notes": "刷新 29 城车次：南京/济南/南宁/贵阳/南昌/石家庄/天津/太原/沈阳等推进至 12-17~12-18；共 29 城 / 7776 站"
+  "notes": "更新离线数据：29 城 / 7779 站（数据版本 202612210853）"
 }
