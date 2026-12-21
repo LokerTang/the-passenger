@@ -79,6 +79,44 @@ def _num(v) -> float | None:
     return round(f, 1)
 
 
+DAILY = (
+    "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+)
+FORECAST_DAYS = 16
+
+
+def _parse_days(row: dict) -> dict[str, dict]:
+    """把 Open-Meteo 的 daily 并列数组转成 {date: 简要天气}。
+
+    「周末去哪」需要的是目的地**当天**的天气，而不只是此刻的实时天气。
+    一次多拿 16 天预报（接口上限），缓存 30 分钟内所有查询日期都能直接取。
+    """
+    daily = row.get("daily") if isinstance(row, dict) else None
+    if not isinstance(daily, dict):
+        return {}
+    times = daily.get("time") or []
+    codes = daily.get("weather_code") or []
+    tmax = daily.get("temperature_2m_max") or []
+    tmin = daily.get("temperature_2m_min") or []
+    rain = daily.get("precipitation_probability_max") or []
+    out: dict[str, dict] = {}
+    for i, day in enumerate(times):
+        if not day:
+            continue
+        code = codes[i] if i < len(codes) else None
+        text, icon, kind = describe(code if isinstance(code, int) else None)
+        out[str(day)] = {
+            "code": code if isinstance(code, int) else None,
+            "text": text,
+            "icon": icon,
+            "kind": kind,
+            "tmax": _num(tmax[i]) if i < len(tmax) else None,
+            "tmin": _num(tmin[i]) if i < len(tmin) else None,
+            "rain": _num(rain[i]) if i < len(rain) else None,
+        }
+    return out
+
+
 def _key(lng: float, lat: float) -> str:
     return f"{round(lng, 2)},{round(lat, 2)}"
 
@@ -102,13 +140,17 @@ class WeatherService:
         now = time.time()
         result: dict[str, dict] = {}
         missing: list[tuple[float, float]] = []
+        stale: dict[str, dict] = {}
 
         async with self._lock:
             for lng, lat in points:
-                hit = self._cache.get(_key(lng, lat))
+                k = _key(lng, lat)
+                hit = self._cache.get(k)
                 if hit and now - hit[0] < TTL_SECONDS:
-                    result[_key(lng, lat)] = hit[1]
+                    result[k] = hit[1]
                 else:
+                    if hit:
+                        stale[k] = hit[1]
                     missing.append((lng, lat))
 
         if missing:
@@ -117,6 +159,12 @@ class WeatherService:
                 for k, v in fetched.items():
                     self._cache[k] = (now, v)
                     result[k] = v
+            # 降级：上游挂了/超时，仍把上次成功取到的那份旧天气给出去（标 stale）。
+            # 有总比「天气加载失败」好 —— 气温不会因为网络断了就不存在。
+            for lng, lat in missing:
+                k = _key(lng, lat)
+                if k not in result and k in stale:
+                    result[k] = {**stale[k], "stale": True}
 
         out = []
         for lng, lat in points:
@@ -144,26 +192,37 @@ class WeatherService:
                     "temperature_2m,weather_code,is_day,"
                     "apparent_temperature,relative_humidity_2m,wind_speed_10m"
                 ),
+                "daily": DAILY,
+                "forecast_days": FORECAST_DAYS,
                 "timezone": "Asia/Shanghai",
             }
-            try:
-                async with httpx.AsyncClient(timeout=15) as client:
-                    r = await client.get(API, params=params)
-                    r.raise_for_status()
-                    data = r.json()
-            except Exception as exc:  # noqa: BLE001
-                # 兼容性优先：天气挂了也不该让用户看到报错弹窗
-                log.warning("天气请求失败：%s", exc)
+            data = None
+            # 失败重试一次：Open-Meteo 偶发单批超时，一次重试就能救回来
+            for attempt in range(2):
+                try:
+                    async with httpx.AsyncClient(timeout=15) as client:
+                        r = await client.get(API, params=params)
+                        r.raise_for_status()
+                        data = r.json()
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    # 兼容性优先：天气挂了也不该让用户看到报错弹窗
+                    if attempt == 0:
+                        await asyncio.sleep(0.4)
+                        continue
+                    log.warning("天气请求失败：%s", exc)
+            if data is None:
                 continue
 
             rows = data if isinstance(data, list) else [data]
             for (lng, lat), row in zip(chunk, rows):
-                cur = (row or {}).get("current") or {}
+                row = row or {}
+                cur = row.get("current") or {}
                 code = cur.get("weather_code")
                 text, icon, kind = describe(code)
                 out[_key(lng, lat)] = {
                     "temp": _num(cur.get("temperature_2m")),
-                    "code": code,
+                    "code": code if isinstance(code, int) else None,
                     "text": text,
                     "icon": icon,
                     "kind": kind,
@@ -171,6 +230,7 @@ class WeatherService:
                     "feels": _num(cur.get("apparent_temperature")),
                     "humidity": _num(cur.get("relative_humidity_2m")),
                     "wind": _num(cur.get("wind_speed_10m")),
+                    "days": _parse_days(row),
                 }
         return out
 

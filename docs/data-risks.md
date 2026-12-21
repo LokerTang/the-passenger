@@ -26,14 +26,15 @@
 
 ### A. 口径与版本（最容易忘、后果最隐蔽）
 
-1. **结果缓存键不含入口站** `reach_service.py:cache_key`
-   - 换入口站后 2 小时内会命中旧结果。目前靠「升 v 版本号 + 缓存优先选站」压住。
-   - v16 起缓存键仍是 `v16|城市|分钟|日期|车种`，但每次抓取会在同一批车次上
-     派生 1–5 小时五档并**分别写入**（五条键）。改扫描档位/派生口径/半径公式时
-     必须同步升版本并在 `test_derive_tiers.py` 里补断言。
-   - 不建议贸然加：入口站在缓存检查之后才算出来，把它写进键就得先选站，
-     而选站在冷启动时会联网探测 —— 等于给「命中缓存」的请求也加上网络延迟。
-   - 折中方案：把「上次用的入口站」存 meta，键里带它；不一致时再走完整流程。
+1. **结果缓存键不含入口站**（v17 已修）
+   - 换入口站后 2 小时内会命中旧结果 —— 缓存键原先只有 `城市|分钟|日期|车种`。
+   - v17 起键为 `v17|城市|入口站|分钟|日期|车种`。入口站不能现算（现算要先联网探测，
+     命缓存也得等网络），所以把「上次选中的入口站」记在 meta 里（`origin_hint:<城市>`），
+     读缓存时先用它拼键；没有记录时用本地 `od_counts_from` 猜一个（与选站函数的
+     缓存优先分支同口径，不联网）；选完站再写回 meta。
+   - 由 `unit/test_result_cache_key.py`（`test_key_shape_carries_all_dimensions`、
+     `test_origin_hint_changes_cache_key`）与 `test_derive_tiers.py` 守住。
+   - 改扫描档位/派生口径/半径公式时仍须同步升版本前缀。
 
 2. **三处版本号 × 两个 schema**（version.json / `__version__` / gradle；导出 SCHEMA / 前端 SUPPORTED_SCHEMA）
    - 已由 `test_contracts.py` 全部锁住。**改任何一处都要同时改三处**，否则测试会先失败。
@@ -60,9 +61,10 @@
    - 代价：某条线路真的取消直达后，30 天内仍会复用旧时刻表。结果里已有
      `reference_date` 字段说明借用了哪一天，前端应展示。
 
-7. **`enforce_size_limit` 的 VACUUM / checkpoint 顺序非常脆弱**
-   - 顺序错了会「越删越大，一路删到空表」。当前实现正确，但没有测试兜底
-     （要构造一个超限的小库 + 极小阈值，成本略高，暂列为已知缺口）。
+7. **`enforce_size_limit` 的 VACUUM / checkpoint 顺序非常脆弱**（已补测试）
+   - 顺序错了会「越删越大，一路删到空表」。
+   - `unit/test_cache_hygiene.py::test_enforce_size_limit_shrinks_db` 用 220 条
+     4KB 记录 + 50KB 阈值真删、真量磁盘文件体积，并确认主连接之后仍可读写。
 
 8. **快照导入的表结构兼容**（已修）
    - 老快照缺 `reach_cache` 表时原先直接 SELECT 会抛 `no such table`，
@@ -71,10 +73,11 @@
 
 ### D. 并发与事务
 
-9. **`CacheRepo` 是单连接 + 线程锁，而 `import_snapshot` / `enforce_size_limit`
-   会临时把 `isolation_level` 改成 None**
-   - 若此时有别的协程正在写，事务边界会混，可能半提交。
-   - 建议：这类维护操作改用独立连接（`sqlite3.connect` 另一个句柄）而不是改全局状态。
+9. **`CacheRepo` 维护操作不再改主连接事务状态**（已修）
+   - `import_snapshot` / `enforce_size_limit` / `clear_all` 原先临时把共享主连接的
+     `isolation_level` 改成 None；若另一协程此刻在写，事务边界会混。
+   - 现在统一走 `_maintenance_conn()`（独立短命连接，自动提交，用完即关），
+     主连接隔离级别不变。由 `test_cache_hygiene.py::test_import_snapshot_does_not_touch_main_connection` 守住。
 
 10. **进度事件的遍历已改成锁内快照**（本次修）
     - `found.values()` 曾在锁外被遍历，而其它 worker 同时在往 dict 里塞站，
@@ -116,12 +119,14 @@
 
 ### H. 分发与更新
 
-19. **网页 PWA 不能自助换数据包**
-    - Gitee raw 清单无 CORS，网页只能读同域那份构建时烤进去的清单；因此网页 PWA
-      隐藏「离线数据」入口，新数据随应用重新部署一起下发。只有原生 APK 能读
-      Gitee 清单并下载数据包（`manifestSources(true)` 只走 `MANIFEST_URL`）。
-    - 若以后要开放网页自助更新，必须先给清单找带 CORS 的镜像或同域同步；
-      改口径后用 `test/update-flow.ts` 的 `manifestSources` 断言守住。
+19. **网页 PWA 不能自助换数据包**（已修：多源清单）
+    - Gitee raw 清单无 CORS；改由「同域烘焙清单 + jsDelivr/GitHub raw 镜像（带 ACAO）」
+      并行读取，`data_version` 最大的那份胜出 —— 某个镜像滞后不会拖住更新。
+    - 网页 PWA 重新开放离线数据入口（`CAN_UPDATE_DATA = STATIC_MODE`），
+      静默检查节流从 7 天收到 24 小时；数据发布不再必须伴随应用重新部署。
+    - 原生 APK 仍以 Gitee raw 为首选，CDN/GitHub 兜底。多源取最新由
+      `frontend/test/update-flow.ts`（同域清单滞后、CDN 更新的场景）守住；
+      黑盒体检 `tools/blackbox_check.mjs` 验证网页 PWA 首页出现离线数据入口。
 
 20. **Android 返回键依赖 `@capacitor/app` 插件**
     - `backStack.ts` 纯逻辑有单测，但「物理返回键」只在原生壳里触发；升级

@@ -1,6 +1,9 @@
 /**
  * 跑移动端数据层测试：先打包成单文件（浏览器代码在 node 下跑需要处理 TS 与
- * import.meta），再逐个执行。一条命令：npm run test:data
+ * import.meta），再逐个执行。
+ *
+ *   npm run test:data            全部（需要本地静态数据包与 release/mobile-data.json）
+ *   npm run test:unit            只跑不依赖数据产物的纯逻辑用例（CI 用）
  */
 import { buildSync } from 'esbuild'
 import { spawnSync } from 'node:child_process'
@@ -9,17 +12,21 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
+const unitOnly = process.argv.includes('--unit')
 
 const cases = [
-  { entry: 'test/data-overlay.ts', out: '.tmp-overlay.mjs', define: {} },
+  { entry: 'test/data-overlay.ts', out: '.tmp-overlay.mjs', define: {}, unit: false },
   {
     entry: 'test/update-flow.ts',
     out: '.tmp-update.mjs',
     define: { __APP_VERSION__: '"0.4.0"' },
+    unit: false,
   },
-  { entry: 'test/weather-key.ts', out: '.tmp-weather.mjs', define: {} },
-  { entry: 'test/back-stack.ts', out: '.tmp-back.mjs', define: {} },
-]
+  { entry: 'test/weather-key.ts', out: '.tmp-weather.mjs', define: {}, unit: true },
+  { entry: 'test/back-stack.ts', out: '.tmp-back.mjs', define: {}, unit: true },
+  { entry: 'test/query-cards.ts', out: '.tmp-cards.mjs', define: {}, unit: true },
+  { entry: 'test/weather-direct.ts', out: '.tmp-wxdirect.mjs', define: {}, unit: true },
+].filter((c) => !unitOnly || c.unit)
 
 let failed = 0
 for (const c of cases) {

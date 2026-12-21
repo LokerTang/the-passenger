@@ -63,3 +63,7 @@ frontend/.tmp-*.mjs
 # 截图与无头浏览器 profile（tools/preview_shot.mjs / blackbox_check.mjs 产生）
 .tmp_shot/
 .tmp_blackbox/
+
+# 本地预览构建产物（非发版）
+dist-preview/
+build-preview/

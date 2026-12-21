@@ -5,20 +5,49 @@ on:
     branches: [main]
   pull_request:
 
+# 覆盖面（对照 docs/testing.md 的分层）：
+#   backend  —— 单元测试（含数据契约、缓存口径、中转估算、天气降级）
+#                + 集成测试（真实 FastAPI 应用 + 启动链路）
+#   frontend —— 纯逻辑单测（不依赖静态数据产物）+ 桌面/移动两套生产构建
+#                （静态数据包由 export_static.py 生成、不入库，数据层测试在本地/发版体检里跑）
 jobs:
-  test:
+  backend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
       - name: 安装后端依赖
         run: |
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
+      - name: 语法编译检查
+        run: python -m compileall -q backend tools
+      - name: 后端单元测试
+        run: python -m pytest backend/tests/unit -q
+      - name: 后端集成测试
+        run: python -m pytest backend/tests/integration -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: 跑测试并构建前端
-        run: python backend/scripts/check.py --frontend --install
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: 安装前端依赖
+        run: npm ci
+      - name: 前端纯逻辑单测
+        run: npm run test:unit
+      - name: 构建桌面端
+        run: npm run build
+      - name: 构建移动静态包
+        run: npm run build:mobile

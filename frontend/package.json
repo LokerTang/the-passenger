@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "build:mobile": "vite build --mode static",
     "sync:android": "npm run build:mobile && cap sync android",
-    "test:data": "node test/run.mjs"
+    "test:data": "node test/run.mjs",
+    "test:unit": "node test/run.mjs --unit"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",

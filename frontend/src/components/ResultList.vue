@@ -6,10 +6,14 @@
  */
 
 import { ref, watch } from 'vue'
+import type { WeatherPoint } from '../weather'
+import { cardWeatherKey, isGoodWeather, weatherLabel, weatherOn } from '../weatherIndex'
 
 const props = defineProps<{
   hasResult: boolean
   busy: boolean
+  /** 查询进行中、结果尚未落定时的渐进列表 */
+  live?: boolean
   visibleCards: any[]
   flatCards: any[]
   groupedCards: Array<{ province: string; cards: any[]; fastest: number; minPrice: number | null }>
@@ -18,17 +22,35 @@ const props = defineProps<{
   activePlace: string | null
   isFav: (c: any) => boolean
   isVisited: (c: any) => boolean
+  /** 目的地当天天气（按省|市|县取）；不传则不显示天气与晴好排序 */
+  weatherByPlace?: Map<string, WeatherPoint>
+  /** 查询日期 YYYY-MM-DD；为空表示当天/实时 */
+  weatherDate?: string
+  weatherFirst?: boolean
 }>()
 
 const emit = defineEmits<{
   'update:sortBy': ['time' | 'price' | 'trains']
   'toggle-hide-visited': []
+  'toggle-weather-first': []
   'show-all': []
   'open-card': [place: string]
   'toggle-fav': [card: any]
   'toggle-visited': [card: any]
   'export-share': []
 }>()
+
+/** 卡片对应区县在目标日期的天气（没有天气数据时返回 null，卡片不留空行） */
+function wxView(c: any) {
+  const w = props.weatherByPlace?.get(cardWeatherKey(c))
+  return weatherOn(w, props.weatherDate || '')
+}
+function wxText(c: any): string {
+  return weatherLabel(wxView(c))
+}
+function wxGood(c: any): boolean {
+  return isGoodWeather(wxView(c))
+}
 
 function fmtMinutes(m: number) {
   if (m < 60) return `${m} 分`
@@ -65,14 +87,17 @@ function toggleProvince(prov: string) {
       <div class="results-title">
         可以去的县市
         <span class="count" v-if="hasResult">
-          共 {{ visibleCards.length }} 处
-          <template v-if="hideVisited && visibleCards.length !== flatCards.length">
-            （已隐藏 {{ flatCards.length - visibleCards.length }} 处去过的）
+          <template v-if="live">正在查询… 已发现 {{ visibleCards.length }} 处，列表会随结果自动补全</template>
+          <template v-else>
+            共 {{ visibleCards.length }} 处
+            <template v-if="hideVisited && visibleCards.length !== flatCards.length">
+              （已隐藏 {{ flatCards.length - visibleCards.length }} 处去过的）
+            </template>
+            · 按{{ sortLabel[sortBy] }}排列
           </template>
-          · 按{{ sortLabel[sortBy] }}排列
         </span>
       </div>
-      <div class="sort-tabs" v-if="hasResult">
+      <div class="sort-tabs" v-if="hasResult && !live">
         <button :class="{ on: sortBy === 'time' }" @click="emit('update:sortBy', 'time')">车程</button>
         <button :class="{ on: sortBy === 'price' }" @click="emit('update:sortBy', 'price')">票价</button>
         <button :class="{ on: sortBy === 'trains' }" @click="emit('update:sortBy', 'trains')">车次</button>
@@ -82,6 +107,15 @@ function toggleProvince(prov: string) {
           @click="emit('toggle-hide-visited')"
         >
           隐藏去过
+        </button>
+        <button
+          v-if="(weatherByPlace && weatherByPlace.size > 0) || weatherFirst"
+          class="weather-first"
+          :class="{ on: weatherFirst }"
+          :title="weatherFirst ? '恢复原排序' : '把当天天气晴好的目的地排在前面（不隐藏任何地方）'"
+          @click="emit('toggle-weather-first')"
+        >
+          晴好优先
         </button>
         <button class="share-btn" @click="emit('export-share')">分享图</button>
       </div>
@@ -177,6 +211,7 @@ function toggleProvince(prov: string) {
             {{ c.county === c.city ? c.province : c.city }} · {{ c.stationCount }} 站
             <span v-if="c.firstDep" class="dep-range">首班 {{ c.firstDep }} · 末班 {{ c.lastDep }}</span>
           </div>
+          <div v-if="wxText(c)" class="card-wx" :class="{ good: wxGood(c) }">{{ wxText(c) }}</div>
           <div class="metrics">
             <div class="time">{{ fmtMinutes(c.minutes) }}</div>
             <div class="price" v-if="c.price">¥<b>{{ c.price }}</b> 起</div>
@@ -190,9 +225,23 @@ function toggleProvince(prov: string) {
       </div>
     </div>
 
+    <slot name="transfers" />
+
     <div v-if="hasResult && flatCards.length" style="margin: 26px 0 8px; font-size: 11px; color: var(--muted); line-height: 1.9">
       数据来自 12306 公开查询，仅供出行参考，实时余票与票价请以 12306 官方为准。<br />
       本站不提供任何购票、代购能力。
     </div>
   </div>
 </template>
+
+<style scoped>
+.card-wx {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+.card-wx.good {
+  color: var(--teal);
+}
+</style>

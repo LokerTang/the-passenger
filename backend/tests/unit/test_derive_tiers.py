@@ -115,10 +115,12 @@ def test_one_scan_fills_all_five_tiers(rig):
     assert {p["name"] for p in result["points"]} == EXPECTED[60]
     assert result["query"]["max_minutes"] == 60
 
-    # 五档分别落缓存，键仍是 v16|城市|分钟|日期|车种
+    # v17：五档分别落缓存，键是 v17|城市|入口站|分钟|日期|车种
+    origin_code = cache.get_origin_hint(city.name)
+    assert origin_code == "KQW", f"应记下本次入口站，实际 {origin_code!r}"
     stored_sets: list[set[str]] = []
     for tier in (60, 120, 180, 240, 300):
-        key = f"v16|{city.name}|{tier}|{date}|GDC"
+        key = f"v17|{city.name}|{origin_code}|{tier}|{date}|GDC"
         stored = cache.get_reach(key, 3600)
         assert stored is not None, f"{tier} 档没写进 reach_cache"
         names = {p["name"] for p in stored["points"]}

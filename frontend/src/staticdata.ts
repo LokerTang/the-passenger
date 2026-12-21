@@ -160,6 +160,7 @@ export async function loadStaticResult(
     },
     groups: d.groups || [],
     points: d.points || [],
+    transfers: d.transfers || [],
     isochrones: [],
   }
 }

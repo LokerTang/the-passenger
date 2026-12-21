@@ -4,7 +4,7 @@
 用户会拿到一份残缺的旧结果，而且看不出哪里错（12-09 贵阳 4h 比 3h 少 10 站
 就是这批旧键造成的）。这组测试守四条：
 
-  1. 键里必须有口径版本、城市、时长、日期、车种；
+  1. 键里必须有口径版本、城市、入口站、时长、日期、车种；
   2. **车种顺序不影响语义**，就不能拼出两个键（同一次查询白抓两遍）；
   3. TTL 到了必须失效；
   4. 被限流的那一轮**不能写缓存** —— 否则用户两小时内反复看到残缺结果。
@@ -23,7 +23,7 @@ from app.services import reach_service as rs
 
 from helpers import make_service, noop_emit
 
-KEY_RE = re.compile(r"^v\d+\|[^|]+\|\d+\|\d{4}-\d{2}-\d{2}\|[GDC]+$")
+KEY_RE = re.compile(r"^v\d+\|[^|]+\|[^|]+\|\d+\|\d{4}-\d{2}-\d{2}\|[GDC]+$")
 
 
 class _Stop(Exception):
@@ -85,17 +85,26 @@ def test_train_types_change_key(tmp_path: Path):
 
 def test_ttl_expires(tmp_path: Path):
     _repo, cache, _service = make_service(tmp_path)
-    cache.put_reach("v16|测试市|180|2026-12-10|GDC", {"points": []})
+    cache.put_reach("v17|测试市|ABC|180|2026-12-10|GDC", {"points": []})
 
-    assert cache.get_reach("v16|测试市|180|2026-12-10|GDC", 3600) is not None
-    assert cache.get_reach("v16|测试市|180|2026-12-10|GDC", -1) is None, "TTL 到点必须失效"
+    assert cache.get_reach("v17|测试市|ABC|180|2026-12-10|GDC", 3600) is not None
+    assert cache.get_reach("v17|测试市|ABC|180|2026-12-10|GDC", -1) is None, "TTL 到点必须失效"
     cache.close()
+
+
+def _origin_code_for(service, repo, city_name: str) -> str:
+    """离线选站结果（与缓存优先分支同口径）：测试里预置键时用。"""
+    city = repo.resolve_city(city_name)
+    return sorted(city.stations, key=service._hub_name_score(city))[0].code
 
 
 def test_force_refresh_ignores_cached_result(tmp_path: Path):
     repo, cache, service = make_service(tmp_path, offline=True)
     date = service.normalize_date(None)
-    key = f"v16|{repo.resolve_city('深圳').name}|120|{date}|GDC"
+    city_name = repo.resolve_city("深圳").name
+    origin_code = _origin_code_for(service, repo, "深圳")
+    cache.set_origin_hint(city_name, origin_code)
+    key = f"v17|{city_name}|{origin_code}|120|{date}|GDC"
     cache.put_reach(key, {"points": [{"name": "伪造结果"}], "stats": {"station_count": 1}})
 
     assert cache.get_reach(key, 3600) is not None  # 前提：缓存里确实有
@@ -104,11 +113,41 @@ def test_force_refresh_ignores_cached_result(tmp_path: Path):
 
     assert result["stats"]["cached"] is False, "force_refresh 不该返回缓存结果"
     assert all(p["name"] != "伪造结果" for p in result["points"])
-    # v16：一次抓取覆盖五档，强制刷新会把五档缓存都重写，不留旧档位的假结果
+    # v17：一次抓取覆盖五档，强制刷新会把五档缓存都重写，不留旧档位的假结果
     for tier in (60, 120, 180, 240, 300):
-        stored = cache.get_reach(f"v16|{repo.resolve_city('深圳').name}|{tier}|{date}|GDC", 3600)
+        stored = cache.get_reach(f"v17|{city_name}|{origin_code}|{tier}|{date}|GDC", 3600)
         assert stored is not None, f"{tier} 档应被重写"
         assert all(p["name"] != "伪造结果" for p in stored["points"]), f"{tier} 档残留旧结果"
+    cache.close()
+
+
+def test_origin_hint_changes_cache_key(tmp_path: Path):
+    """v17：入口站进入缓存键。换了入口站必须命中新键（旧入口的结果不再复用）。"""
+    repo, cache, service = make_service(tmp_path)
+    city = repo.resolve_city("深圳")
+    date = service.normalize_date(None)
+    cache.set_origin_hint(city.name, "OLD")
+    cache.put_reach(
+        f"v17|{city.name}|OLD|180|{date}|GDC",
+        {"points": [{"name": "旧入口结果"}], "stats": {"station_count": 1}},
+    )
+
+    captured: list[str] = []
+
+    class _Stop(Exception):
+        pass
+
+    def fake_get_reach(key: str, ttl: int):
+        captured.append(key)
+        raise _Stop
+
+    cache.get_reach = fake_get_reach  # type: ignore[assignment]
+    cache.set_origin_hint(city.name, "NEW")
+    with pytest.raises(_Stop):
+        asyncio.run(service.search("深圳", 180, None, ["G", "D", "C"], False, noop_emit))
+    assert captured, "换了入口站仍应查询缓存"
+    assert "|NEW|" in captured[0], f"缓存键必须带当前入口站：{captured[0]}"
+    assert "|OLD|" not in captured[0], "不能用旧入口站的键命中"
     cache.close()
 
 
@@ -126,9 +165,10 @@ def test_blocked_run_is_not_cached(tmp_path: Path):
     assert result["stats"]["blocked"] is True
     date = service.normalize_date(None)
     city_name = repo.resolve_city("深圳").name
-    # v16：一次抓取会写五档，被限流时哪一档都不能落缓存（残缺结果会污染 TTL 内的换档查询）
+    origin_code = _origin_code_for(service, repo, "深圳")
+    # v17：一次抓取会写五档，被限流时哪一档都不能落缓存（残缺结果会污染 TTL 内的换档查询）
     for tier in (60, 120, 180, 240, 300):
-        key = f"v16|{city_name}|{tier}|{date}|GDC"
+        key = f"v17|{city_name}|{origin_code}|{tier}|{date}|GDC"
         assert cache.get_reach(key, 3600) is None, f"{tier} 档限流结果不能写进结果缓存"
     cache.close()
 
@@ -150,8 +190,9 @@ def test_budget_exhausted_run_is_not_cached(tmp_path: Path):
     assert result["stats"]["budget_exhausted"] is True
     date = service.normalize_date(None)
     city_name = repo.resolve_city("深圳").name
+    origin_code = _origin_code_for(service, repo, "深圳")
     for tier in (60, 120, 180, 240, 300):
-        assert cache.get_reach(f"v16|{city_name}|{tier}|{date}|GDC", 3600) is None, (
+        assert cache.get_reach(f"v17|{city_name}|{origin_code}|{tier}|{date}|GDC", 3600) is None, (
             f"预算耗尽的 {tier} 档残缺结果不能写进缓存"
         )
     cache.close()

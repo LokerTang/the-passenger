@@ -10,6 +10,7 @@
 import { computed, ref } from 'vue'
 import MapPanel from '../MapPanel.vue'
 import MobileResultList from '../MobileResultList.vue'
+import TransferList from '../TransferList.vue'
 import type { WeatherPoint } from '../weather'
 
 const props = defineProps<{
@@ -27,6 +28,7 @@ const emit = defineEmits<{
 }>()
 
 const focusProvince = ref<string | null>(null)
+const weatherFirst = ref(false)
 
 const groups = computed<any[]>(() => props.result?.groups || [])
 const points = computed<any[]>(() => props.result?.points || [])
@@ -89,6 +91,15 @@ function onProvince(p: string): void {
         <b>{{ stationCount }}</b> 站
       </span>
       <span v-if="weatherState === 'loading'" class="wx">天气加载中…</span>
+      <button
+        v-else-if="weather.size"
+        class="wx-toggle"
+        :class="{ on: weatherFirst }"
+        :title="weatherFirst ? '恢复原顺序' : '把天气晴好的城市排在前面'"
+        @click="weatherFirst = !weatherFirst"
+      >
+        晴好优先
+      </button>
     </div>
 
     <div class="scroll" data-pager-scroll>
@@ -97,6 +108,13 @@ function onProvince(p: string): void {
         :weather="weather"
         :weather-state="weatherState"
         :focus-province="focusProvince"
+        :weather-first="weatherFirst"
+      />
+      <TransferList
+        v-if="result?.transfers?.length"
+        :transfers="result.transfers"
+        :origin="origin"
+        compact
       />
     </div>
   </div>
@@ -257,6 +275,21 @@ function onProvince(p: string): void {
 .wx {
   color: var(--muted);
   font-size: 11px;
+}
+.wx-toggle {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  padding: 2px 9px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.wx-toggle.on {
+  background: var(--control);
+  border-color: var(--control);
+  color: var(--control-ink);
 }
 .scroll {
   flex: 1;

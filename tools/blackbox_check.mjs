@@ -12,7 +12,7 @@
  *
  * 覆盖：
  *   1. 移动静态包（PWA）：SW 接管/缓存、manifest+图标、断网重开、宽屏仍为移动布局、
- *      网页版不暴露离线数据入口、搜索→结果→返回→最近查询（含本地日期）、无横向溢出
+ *      网页版开放离线数据更新入口、搜索→结果→返回→最近查询（含本地日期）、无横向溢出
  *   2. 桌面构建（后端托管）：桌面布局、不注册 SW/无缓存桶、统计/设置 API 可达、
  *      设置面板能打开、无未捕获异常
  *   3. 两个构建的 build-meta 标记正确（防止把桌面包部署成 PWA 或反过来）
@@ -211,7 +211,7 @@ async function auditMobile(base) {
     check(first.hasHome && !first.hasDesktop, '静态包首屏是移动查询页', JSON.stringify(first))
     check(first.title === '高铁旅人', '移动首屏品牌渲染', first.title)
     check(first.overflow <= 1, '390 宽首页无横向溢出', `溢出 ${first.overflow}px`)
-    check(!first.dataBtn && first.staticRow, '网页 PWA 不暴露离线数据入口（仅展示版本信息）', JSON.stringify(first))
+    check(first.dataBtn && !first.staticRow, '网页 PWA 暴露离线数据入口（支持数据热更新）', JSON.stringify(first))
 
     // PWA：SW、manifest、图标
     const pwa = await page.ev(`(async () => {
@@ -282,15 +282,19 @@ async function auditMobile(base) {
     check(opened, '点击「看看能去哪儿」进入结果页')
     const resInfo = await page.ev(`(() => {
       const lq = JSON.parse(localStorage.getItem('tp.v1.lastQuery') || 'null');
+      const tr = document.querySelector('.m-results [data-transfers]');
       return {
         provs: document.querySelectorAll('.m-results .mobile-list .prov').length,
         cities: document.querySelectorAll('.m-results .mobile-list .city-top').length,
+        transfers: tr ? tr.querySelectorAll('.tr-card').length : 0,
+        trOverflow: tr ? Math.max(0, tr.getBoundingClientRect().right - window.innerWidth) : 0,
         overflow: document.documentElement.scrollWidth - window.innerWidth,
         lq,
       };
     })()`)
     check(resInfo.provs > 0 && resInfo.cities > 0, '结果页渲染出省/市列表', JSON.stringify(resInfo))
-    check(resInfo.overflow <= 1, '390 宽结果页无横向溢出', `溢出 ${resInfo.overflow}px`)
+    check(resInfo.transfers > 0, '结果页展示一次中转估算（深圳 3h，如珠海/梧州经广州南）', `中转 ${resInfo.transfers} 条`)
+    check(resInfo.overflow <= 1 && resInfo.trOverflow <= 1, '390 宽结果页无横向溢出', `溢出 ${resInfo.overflow}px / 中转块 ${resInfo.trOverflow}px`)
 
     await page.ev(`document.querySelector('.m-results .back')?.click()`)
     await sleep(700)

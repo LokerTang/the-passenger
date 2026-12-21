@@ -45,6 +45,9 @@ POINT_KEYS = ("name", "place", "city", "province", "lng", "lat", "minutes", "pri
 STATION_KEYS = ("station", "code", "city", "county", "province", "minutes", "price",
                 "discount", "train_count", "first_dep", "last_dep")
 COUNTY_KEYS = ("county", "minutes", "price", "station_count")
+TRANSFER_KEYS = ("station", "city", "county", "province", "lng", "lat", "minutes", "wait",
+                 "hub", "hub_station", "price", "estimated")
+TRANSFER_LEG_KEYS = ("code", "from", "to", "dep", "arr", "minutes")
 
 # 数据结构版本：mobile-data 包与 APK 内置数据共用同一口径。
 # 改动 JSON 结构（增删字段、改层级）时必须 +1，客户端的 SUPPORTED_SCHEMA 同步改，
@@ -114,9 +117,18 @@ def _slim(res: dict) -> dict:
         groups.append({"province": g.get("province"), "cities": cities})
     stats = res.get("stats", {})
     query = res.get("query", {})
+    # 一次中转估算（附加字段）：老客户端不读它也能照常显示直达结果
+    transfers = []
+    for tr in res.get("transfers") or []:
+        item = {k: tr.get(k) for k in TRANSFER_KEYS}
+        item["legs"] = [
+            {k: leg.get(k) for k in TRANSFER_LEG_KEYS} for leg in (tr.get("legs") or [])
+        ]
+        transfers.append(item)
     return {
         "points": points,
         "groups": groups,
+        "transfers": transfers,
         "reference_date": query.get("reference_date") or stats.get("reference_date"),
         "county_count": stats.get("county_count"),
         "station_count": stats.get("station_count"),

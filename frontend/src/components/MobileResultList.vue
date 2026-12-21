@@ -13,7 +13,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { WeatherPoint } from './weather'
 import WeatherMark from './WeatherMark.vue'
-import { cardWeatherKey } from '../weatherIndex'
+import { cardWeatherKey, weatherOn, weatherRank } from '../weatherIndex'
 
 const props = defineProps<{
   groups: any[]
@@ -23,6 +23,8 @@ const props = defineProps<{
   focusProvince?: string | null
   /** 每个市默认露出几个站，多的折起来 */
   stationPreview?: number
+  /** 晴好优先：把天气好的城市/省份排前面（不隐藏任何目的地） */
+  weatherFirst?: boolean
 }>()
 
 const SPECIAL_PROV: Record<string, string> = {
@@ -228,8 +230,27 @@ function wxOf(province: string | undefined, city: string): WxView {
   return wxMap.value.get(`${province || '其他'}|${city}`) || EMPTY_WX
 }
 
+function cityRank(province: string | undefined, city: any): number {
+  return weatherRank(weatherOn(cityWeather(city, province), ''))
+}
+
+/** 晴好优先时：省内城市按天气排序，省之间按各自最好的天气排序 */
+const orderedGroups = computed(() => {
+  if (!props.weatherFirst) return props.groups
+  return props.groups
+    .map((g) => {
+      const cities = [...(g.cities || [])].sort(
+        (a: any, b: any) => cityRank(g.province, a) - cityRank(g.province, b),
+      )
+      const best = cities.length ? Math.min(...cities.map((c: any) => cityRank(g.province, c))) : 99
+      return { g, cities, best }
+    })
+    .sort((a, b) => a.best - b.best)
+    .map((x) => ({ ...x.g, cities: x.cities }))
+})
+
 const provinceRows = computed(() =>
-  props.groups.map((g) => ({
+  orderedGroups.value.map((g) => ({
     province: g.province || '其他',
     cities: g.cities || [],
     open: expanded.value.has(g.province || '其他'),

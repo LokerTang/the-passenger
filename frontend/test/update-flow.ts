@@ -44,11 +44,15 @@ const manifest = {
 
 let servedBytes = newBundleBytes
 let manifestStatus = 200
+// 模拟「同域烘焙的旧清单 + CDN 上的新清单」：必须取多源里版本最新的那份
+let staleLocalManifest = false
 
 globalThis.fetch = (async (input: any) => {
   const url = String(input)
   if (url.includes('manifest.json')) {
-    return new Response(JSON.stringify(manifest), {
+    const isLocal = !/^https?:/.test(url)
+    const body = staleLocalManifest && isLocal ? { ...manifest, data_version: '200001010000' } : manifest
+    return new Response(JSON.stringify(body), {
       status: manifestStatus,
       headers: { 'Content-Type': 'application/json' },
     })
@@ -91,22 +95,26 @@ assert(MANIFEST_URL.includes('gitee.com'), '清单地址是 Gitee raw 固定路�
 
 // 清单来源按平台拆开：APK 只读 Gitee raw（同域相对地址在原生网络层读不到，或读到构建时旧清单）
 assert(
-  manifestSources(true).length === 1 && manifestSources(true)[0] === MANIFEST_URL,
-  `原生 App 只读 Gitee 清单（实际 ${JSON.stringify(manifestSources(true))}）`,
+  manifestSources(true)[0] === MANIFEST_URL && manifestSources(true).length >= 2,
+  `原生 App 优先 Gitee 清单并有兜底源（实际 ${JSON.stringify(manifestSources(true))}）`,
 )
 assert(
-  manifestSources(false).length === 1 && manifestSources(false)[0] === LOCAL_MANIFEST_URL,
-  `网页 PWA 只读同域清单（实际 ${JSON.stringify(manifestSources(false))}）`,
+  manifestSources(false)[0] === LOCAL_MANIFEST_URL &&
+    manifestSources(false).some((u) => u.includes('jsdelivr.net')),
+  `网页 PWA 读同域清单 + 带 CORS 的 CDN 镜像（实际 ${JSON.stringify(manifestSources(false))}）`,
 )
 
 const before = await currentDataInfo()
 assert(before?.source === 'builtin', `初始来源是内置（实际 ${before?.source}）`)
 console.log(`  内置版本 ${before?.data_version} / ${before?.city_count} 城`)
 
-// 1. 正常检测
+// 1. 正常检测（同域清单滞后时，仍要取 CDN 上更新的那份）
+staleLocalManifest = true
 const r1 = await checkForUpdate(true)
+staleLocalManifest = false
 assert(!r1.error, `检测无错误${r1.error ? '：' + r1.error : ''}`)
 assert(r1.hasUpdate, '识别到有新数据')
+assert(r1.remote?.data_version === NEW_VERSION, `多源取最新版（实际 ${r1.remote?.data_version}）`)
 
 // 2. 校验失败必须不落库
 servedBytes = Buffer.concat([newBundleBytes, Buffer.from(' ')])

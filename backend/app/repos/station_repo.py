@@ -227,6 +227,12 @@ class StationRepo:
     def get(self, code: str) -> Station | None:
         return self._by_code.get(code)
 
+    def city_by_norm(self, city_norm: str) -> City | None:
+        return self._by_city.get(city_norm)
+
+    def city_of(self, station: Station) -> City | None:
+        return self._by_city.get(station.city_norm)
+
 
 @lru_cache(maxsize=4)
 def _repo_singleton(data_dir: str) -> StationRepo:

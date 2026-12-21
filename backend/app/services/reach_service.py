@@ -20,6 +20,7 @@ from app.core.errors import BadRequest, BudgetExhausted, UpstreamBlocked
 from app.crawler.client import TwelveClient
 from app.crawler.parser import Train, parse_result
 from app.geo.isochrone import compute_isochrones
+from app.services.transfer import plan_transfers, transfer_for_tier
 from app.repos.cache_repo import CacheRepo
 from app.repos.station_repo import City, Station, StationRepo, haversine_km
 
@@ -119,9 +120,24 @@ class ReachService:
         #      派生结果与逐档独立抓取等价（只是半径更完整，不会更少），但缓存键
         #      前缀必须升：旧 v15 的单档键是用旧口径算的，混用会拿到缺档结果。
         #      桌面端实时查询与离线导出走同一条路径，口径保持一致。
+        # v17: 缓存键加入入口站编码（v16 键不含入口站：换入口站后 2 小时内
+        #      会命中旧入口算出的结果）。入口站编码不现算 —— 现算就得先联网探测，
+        #      命缓存的请求反而要等网络。用 meta 里记下的「上次入口站」拼键，
+        #      没有记录就当作未命中，走完整流程后在写入时补上。
+        #      入口站选出来后写入 meta，之后的键都用它。
         type_suffix = "".join(types)
-        cache_key = f"v16|{city.name}|{max_minutes}|{travel_date}|{type_suffix}"
-
+        origin_hint = self.cache.get_origin_hint(city.name)
+        if not origin_hint:
+            # 没有提示时用「库里数据最多的站」猜一个（纯本地查询，与选站函数的
+            # 缓存优先分支同口径，不联网）。猜不到就用占位符，照样走一次缓存查询
+            # —— 结果自然是未命中，不影响后续完整流程。
+            counts = self.cache.od_counts_from([st.code for st in city.stations])
+            usable = [
+                (code, n) for code, n in counts.items() if n > 0 and self.repo.get(code) is not None
+            ]
+            if usable:
+                origin_hint = max(usable, key=lambda x: x[1])[0]
+        cache_key = f"v17|{city.name}|{origin_hint or '-'}|{max_minutes}|{travel_date}|{type_suffix}"
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
             if hit:
@@ -145,6 +161,9 @@ class ReachService:
         origins = await self._pick_origin_stations(city, travel_date)
         if not origins:
             raise BadRequest(f"{city.name} 暂未探测到高铁站，请换一个出发城市")
+        # 记住入口站：下一次查结果缓存时不必重新选站（见上方 v17 键说明）
+        self.cache.set_origin_hint(city.name, origins[0].code)
+        origin_code = origins[0].code
 
         # 2) 地理粗筛（按最高档构造线路）
         pairs = self._build_pairs(city, origins, scan_minutes)
@@ -164,25 +183,98 @@ class ReachService:
         )
         stats["scan_minutes"] = scan_minutes
 
-        # 4) 逐档派生 + 聚合：同一批车次按分钟截断，每档都是完整结果
+        # 4) 中转估算：只用库里已缓存的枢纽→目的地线路，不发任何请求。
+        #    结果按档位裁剪（总时长 <= 档位、且终点在该档没有直达）。
+        transfers_all = self._plan_transfers(city, found_all, travel_date, types, scan_minutes)
+
+        # 5) 逐档派生 + 聚合：同一批车次按分钟截断，每档都是完整结果
         payloads: dict[int, dict] = {}
         for tier in tiers:
             tier_found = self._derive_found(found_all, tier)
             payload = self._aggregate(city, tier, travel_date, types, tier_found, stats, origins)
+            direct_cities = {item["station"].city_norm for item in tier_found.values()}
+            tier_transfers = transfer_for_tier(transfers_all, tier, direct_cities)
+            payload["transfers"] = tier_transfers
+            payload["stats"]["transfer_count"] = len(tier_transfers)
             payload["stats"]["derived"] = tier != scan_minutes
             payload["stats"]["elapsed"] = round(time.perf_counter() - started, 2)
             payload["stats"]["cached"] = False
             payloads[tier] = payload
 
-        # 5) 分档位落缓存。被限流或预算耗尽时都是「没查完」的残缺结果：
+        # 6) 分档位落缓存。被限流或预算耗尽时都是「没查完」的残缺结果：
         #    哪一档都不能写，否则 2 小时 TTL 内桌面查询/离线导出会命中截断结果
         #    （v16 一次写五档，原本只挡了 blocked，预算用尽会让整座城缩水）。
         if not stats.get("blocked") and not stats.get("budget_exhausted"):
             for tier, payload in payloads.items():
-                tier_key = f"v16|{city.name}|{tier}|{travel_date}|{type_suffix}"
+                tier_key = f"v17|{city.name}|{origin_code}|{tier}|{travel_date}|{type_suffix}"
                 self.cache.put_reach(tier_key, payload)
         await emit({"phase": "done", "done": total, "total": total, "message": "完成"})
         return payloads[max_minutes]
+
+    # ---------------------------------------------------------------- #
+    def _plan_transfers(
+        self,
+        city: City,
+        found_all: dict[str, dict],
+        travel_date: str,
+        types: list[str],
+        scan_minutes: int,
+    ) -> list[dict]:
+        """基于已缓存 OD 做一次中转估算（读缓存失败一律降级为空，不影响主流程）。"""
+        memo: dict[str, list[tuple[Station, list[Train]]]] = {}
+
+        def name_of(code: str) -> str:
+            st = self.repo.get(code)
+            return st.name if st else ""
+
+        def get_routes(hub_station: Station) -> list[tuple[Station, list[Train]]]:
+            if hub_station.code in memo:
+                return memo[hub_station.code]
+            hub_city = self.repo.city_of(hub_station)
+            codes = [s.code for s in hub_city.stations] if hub_city else [hub_station.code]
+            rows = self.cache.od_rows_from(codes, travel_date, self.settings.cache_reuse_days)
+            grouped: dict[str, dict] = {}
+            for _from, _to, payload, _src in rows:
+                try:
+                    trains = parse_result(payload)
+                except Exception:  # noqa: BLE001 坏响应跳过，不连累估算
+                    continue
+                for t in trains:
+                    if not t.is_hsr:
+                        continue
+                    frm = self.repo.get(t.from_code)
+                    if frm is None or frm.city_norm != hub_station.city_norm:
+                        continue
+                    dst = self.repo.get(t.to_code)
+                    if dst is None:
+                        continue
+                    grouped.setdefault(t.to_code, {"station": dst, "trains": []})["trains"].append(t)
+            out: list[tuple[Station, list[Train]]] = []
+            for item in grouped.values():
+                seen: set[tuple] = set()
+                uniq: list[Train] = []
+                for t in item["trains"]:
+                    k = (t.code, t.dep, t.from_code)
+                    if k in seen:
+                        continue
+                    seen.add(k)
+                    uniq.append(t)
+                out.append((item["station"], uniq))
+            memo[hub_station.code] = out
+            return out
+
+        try:
+            return plan_transfers(
+                direct_found=found_all,
+                get_routes=get_routes,
+                types=types,
+                max_minutes=scan_minutes,
+                origin_city_norm=city.short,
+                name_of=name_of,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("中转估算失败（不影响直达结果）：%s", exc)
+            return []
 
     # ---------------------------------------------------------------- #
     @staticmethod
@@ -619,7 +711,9 @@ class ReachService:
                     # 而其它 worker 可能同时往 found 里塞新站。直接遍历 found.values()
                     # 会撞上 "dictionary changed size during iteration"，把整次查询打断。
                     snapshot = list(found.values())
-                if done % 4 == 0 or done == total:
+                # 第一条线路完成就回传一次：冷启动首查 4 条线路才出第一屏结果，
+                # 用户要盯 20~40 秒的空地图；更早给出「已发现」能显著改善等待感
+                if done == 1 or done % 4 == 0 or done == total:
                     # 边查边给：把当前已发现的站打成 partial 点回传。
                     # pairs 已按距离升序，found 自然由近到远累积，前端可"先近后远"地画。
                     shown = max_minutes if progress_minutes is None else progress_minutes

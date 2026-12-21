@@ -161,9 +161,15 @@ def test_home_cities_have_static_data():
     这条断言直接盯住"首页能点的城市"和"包里有的城市"两个集合。
     """
     source = (ROOT / "frontend" / "src" / "App.vue").read_text(encoding="utf-8")
+    # 默认出发地可能随查询状态机搬到 composables 里
+    query_src = (ROOT / "frontend" / "src" / "composables" / "useReachQuery.ts").read_text(
+        encoding="utf-8"
+    )
     quick = re.search(r"const QUICK = \[([^\]]+)\]", source)
-    default = re.search(r"const origin = ref\('([^']+)'\)", source)
-    assert quick and default, "App.vue 里找不到 QUICK / 默认出发地"
+    default = re.search(r"const origin = ref\('([^']+)'\)", source) or re.search(
+        r"const origin = ref\('([^']+)'\)", query_src
+    )
+    assert quick and default, "找不到 QUICK / 默认出发地"
 
     required = {default.group(1)} | set(re.findall(r"'([^']+)'", quick.group(1)))
     index = _read_json(STATIC_DIR / "index.json")

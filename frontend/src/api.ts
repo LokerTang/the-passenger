@@ -79,6 +79,8 @@ export interface ReachResult {
     trains: number
   }[]
   isochrones?: { minutes: number; rings: [number, number][][] }[]
+  /** 一次中转候选（估算，基于已缓存线路；仅替代该档直达缺失的城市） */
+  transfers?: any[]
 }
 
 export interface ProgressEvent {
@@ -311,6 +313,21 @@ export interface WeatherPoint {
   humidity?: number | null
   /** 风速 km/h */
   wind?: number | null
+  /** 查询日期当天的预报（Open-Meteo daily）：date -> 简要天气 */
+  days?: Record<string, WeatherDay>
+  /** 上游失败时回落到的旧缓存（超过 30 分钟 TTL） */
+  stale?: boolean
+}
+
+export interface WeatherDay {
+  code: number | null
+  text: string
+  icon: string
+  kind: WeatherPoint['kind']
+  tmax?: number | null
+  tmin?: number | null
+  /** 降水概率 % */
+  rain?: number | null
 }
 
 export interface RuntimeInfo {

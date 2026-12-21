@@ -105,3 +105,102 @@ def test_num_never_returns_nan():
     assert _num(True) is None
     assert _num(float("nan")) is None
     assert _num(float("inf")) is None
+
+
+def test_parse_days_maps_date_to_weather():
+    """daily 并列数组 → {date: 简要天气}；无效值不崩、缺列不越界。"""
+    from app.services.weather_service import _parse_days
+
+    days = _parse_days(
+        {
+            "daily": {
+                "time": ["2026-12-21", "2026-12-22"],
+                "weather_code": [0, 63],
+                "temperature_2m_max": [18.4, 12.26],
+                "temperature_2m_min": [9.0, None],
+                "precipitation_probability_max": [0, 80],
+            }
+        }
+    )
+    assert days["2026-12-21"]["kind"] == "sun" and days["2026-12-21"]["tmax"] == 18.4
+    assert days["2026-12-22"]["kind"] == "rain" and days["2026-12-22"]["rain"] == 80
+    assert days["2026-12-22"]["tmin"] is None
+    assert _parse_days({}) == {}
+
+    # 数组长度不齐时只读存在的，不抛 IndexError
+    partial = _parse_days({"daily": {"time": ["2026-12-21"], "weather_code": []}})
+    assert partial["2026-12-21"]["kind"] == "cloud"
+
+
+def test_stale_cache_fallback_when_upstream_fails():
+    """上游失败时回落到 30 分钟 TTL 之外的旧缓存（标 stale），而不是返回空。"""
+    svc = _svc()
+    old = {
+        "temp": 6.0,
+        "code": 0,
+        "text": "晴",
+        "icon": "☀️",
+        "kind": "sun",
+        "is_day": True,
+        "days": {"2026-12-22": {"code": 0, "text": "晴", "icon": "☀️", "kind": "sun"}},
+    }
+    svc._cache["117.0,36.0"] = (0.0, old)  # 很久以前抓的
+
+    async def fail(_points):
+        return {}
+
+    svc._request = fail  # type: ignore[assignment]
+    out = asyncio.run(svc.fetch([(117.0, 36.0)]))
+    assert len(out["points"]) == 1
+    p = out["points"][0]
+    assert p["stale"] is True and p["temp"] == 6.0
+    assert p["days"]["2026-12-22"]["kind"] == "sun", "预报随旧缓存一起保留"
+
+
+def test_parse_days_in_request_includes_daily_params():
+    """_request 必须带上 daily 与 forecast_days，否则周末天气拿不到。"""
+    from app.services import weather_service as ws
+
+    seen: dict = {}
+
+    class FakeResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return [
+                {
+                    "current": {"temperature_2m": 10, "weather_code": 0, "is_day": 1},
+                    "daily": {
+                        "time": ["2026-12-22"],
+                        "weather_code": [1],
+                        "temperature_2m_max": [15],
+                        "temperature_2m_min": [5],
+                        "precipitation_probability_max": [10],
+                    },
+                }
+            ]
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params=None, **k):
+            seen.update(params or {})
+            return FakeResp()
+
+    orig = ws.httpx.AsyncClient
+    ws.httpx.AsyncClient = FakeClient  # type: ignore[assignment]
+    try:
+        svc = _svc()
+        out = asyncio.run(svc.fetch([(117.0, 36.0)]))
+    finally:
+        ws.httpx.AsyncClient = orig  # type: ignore[assignment]
+    assert "daily" in seen and "forecast_days" in seen
+    assert out["points"][0]["days"]["2026-12-22"]["tmax"] == 15

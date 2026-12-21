@@ -15,6 +15,13 @@ python tools/check.py --full --db "$LOCALAPPDATA/ThePassenger/passenger.db"
 
 退出码 0 = 全绿，1 = 有失败，可以直接接 CI 或 git hook。
 
+**CI（GitHub Actions）** 分两个 job：
+- `backend`：`compileall` + 后端单元测试 + 集成测试（契约、缓存口径、中转估算、天气降级都在其中）
+- `frontend`：`npm ci` + `npm run test:unit`（纯逻辑，不依赖静态数据产物）+ 桌面/移动两套生产构建
+
+静态数据包（`frontend/public/static-data`）与 `release/mobile-data.json` 不入库，
+所以依赖它们的数据层测试（`npm run test:data`、`tools/audit_static.py`）仍在本地 / 发版体检里跑。
+
 ## 提交前自动拦一道
 
 仓库里已启用 pre-commit 钩子（`.githooks/pre-commit`，`git config core.hooksPath .githooks`）：
@@ -38,7 +45,9 @@ frontend/test/
   update-flow.ts     清单 → 下载 → 校验 → 落库 → 回退 + 清单按平台取源
   weather-key.ts     天气索引的省|市|县复合键（同名区县不串）
   back-stack.ts      Android 返回键处理器栈（先关浮层再退页，栈空才退出）
-  run.mjs            npm run test:data 的入口
+  query-cards.ts     本地日期/深链解析、卡片与省摘要、目标日期天气与晴好排序（纯逻辑）
+  weather-direct.ts  移动端直连天气：daily 预报解析、本地缓存、失败回落 stale（mock fetch）
+  run.mjs            npm run test:data / npm run test:unit 的入口（--unit 只跑纯逻辑）
 tools/
   blackbox_check.mjs 发版前黑盒体检（自动构建 + 无头浏览器，见 docs/黑盒测试.md）
   layout_audit.mjs   移动端 8 尺寸排版体检
@@ -58,6 +67,9 @@ tools/
 | `test_station_repo.py` | 城市解析、候选半径（宁松勿紧）、站址不串位 |
 | `test_origin_pick.py` / `test_origin_station.py` / `test_origin_offline.py` / `test_anchor_guard.py` | 入口站：缓存优先、离线同源、死站跳过、邻市站拒绝 |
 | `test_dest_rep.py` / `test_budget_and_pairs.py` | 目的地代表站：缓存优先、粘性、剪枝条件、自治州前缀、抓取预算 |
+| `test_transfer.py` | 一次中转估算：换乘留白（同站 20/异站 60 分）、跨零点、车种过滤、总价与分档裁剪 |
+| `test_cache_hygiene.py` | 超限裁剪真缩体积、维护操作独立连接不改主连接、od_rows_from 优先非空与近日期 |
+| `test_weather.py` | WMO 映射、daily 预报解析、缓存命中、上游失败回落旧值标 stale |
 | `test_probe_cache_version.py` / `test_cross_day_cache.py` | 探测口径版本、跨日复用 |
 | `test_non_hsr_learning.py` | 负标记的证据要求（空响应/回放/失败/同城已有高铁） |
 | `test_fetch_guards.py` | 异地车次、超半径、未知编码、车种时长过滤、限流/预算 |

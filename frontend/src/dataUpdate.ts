@@ -1,15 +1,16 @@
 /**
- * 移动端「数据更新」：从 Gitee 拉新的静态数据包，覆盖内置的只读数据。
+ * 移动端 / 网页 PWA「离线数据」：从远端拉新的静态数据包，覆盖内置的只读数据。
  *
  * 这里只搬数据、不抓 12306 —— 抓取与聚合仍然在桌面端离线跑完，再把结果打包上传。
- * 所以移动端仍然是「不联网查询」，只是多了一个「换一份更新的冷数据」的入口。
+ * 数据发布与发版从此解耦：APK 与网页 PWA 都能在应用内自助换一份更新的冷数据。
  *
- * 两个通道（实测行为不同，不能混用）：
- *   manifest —— git raw，几百字节。raw 落地域 raw.giteeusercontent.com **没有**
- *               Access-Control-Allow-Origin，WebView 里 fetch 会被 CORS 拦掉，
- *               必须走 CapacitorHttp（原生 OkHttp）绕开浏览器同源检查。
- *   bundle   —— Release 附件，落地域 foruda.gitee.com 带 ACAO:*，但同样走原生，
- *               免得依赖 302 跳转在 WebView 里的行为差异。
+ * 清单来源（多源取最新版，单源失败不影响其它源）：
+ *   · 网页 PWA：同域烘焙的 `mobile-data/manifest.json`（构建时复制，可能滞后）
+ *              + jsDelivr / GitHub raw 的仓库镜像（带 ACAO:*，浏览器可 fetch）；
+ *              Gitee raw 没有 Access-Control-Allow-Origin，浏览器会被 CORS 拦掉。
+ *   · 原生 APK：Gitee raw（国内直连）、jsDelivr、GitHub raw 都行（走 CapacitorHttp
+ *              绕开 CORS）；取 data_version 最大的那份，避免某个镜像滞后拖住更新。
+ * 数据包本体：Release 附件（Gitee foruda / GitHub release-assets 都带 ACAO:*）。
  *
  * 完整性用字节级 sha256：拿 arraybuffer 而不是 text，避免 Capacitor 对
  * application/json 自动 JSON.parse 再序列化导致字节变化、校验永远不过。
@@ -20,47 +21,71 @@ import { isNativeApp } from './platform'
 import { KEY_INDEX, KEY_MANIFEST, KEY_STATE, cityKey, kvClear, kvGet, kvSetMany } from './dataStore'
 import { resetStaticCache } from './staticdata'
 
-/** 清单地址：git raw 固定路径，主分支更新即生效（APK 用，走原生 HTTP 不受 CORS 限制） */
+/** 清单地址：Gitee raw（原生 APK 旧通道，国内可达，无 CORS 限制） */
 export const MANIFEST_URL =
   'https://gitee.com/loker2077/the-passenger/raw/main/mobile-data/manifest.json'
 
+/** jsDelivr 仓库镜像：带 CORS 头、国内通常可达；推送 manifest 后稍等即生效 */
+export const CDN_MANIFEST_URL =
+  'https://cdn.jsdelivr.net/gh/LokerTang/the-passenger@main/mobile-data/manifest.json'
+
+/** GitHub raw：带 CORS 头（国内网络可能不稳，作为兜底） */
+export const GITHUB_MANIFEST_URL =
+  'https://raw.githubusercontent.com/LokerTang/the-passenger/main/mobile-data/manifest.json'
+
 /**
- * 网页（PWA）里先读同域那一份 —— 构建时由 vite.config.ts 打进 dist。
- *
- * 原因：gitee 的 raw 清单响应只有 Allow-Credentials/Methods/Headers，**没有
- * Access-Control-Allow-Origin**，浏览器 fetch 会被 CORS 拦掉；而 Release 附件那台
- * foruda.gitee.com 是 ACAO:*，所以「下载包」本身没问题，卡住的是「读清单」。
+ * 网页（PWA）先读同域那一份 —— 构建时由 vite.config.ts 打进 dist。
+ * 它是应用当前版本的快照，可能落后于仓库最新；多源取最新版时由 CDN 补上。
  */
 export const LOCAL_MANIFEST_URL = 'mobile-data/manifest.json'
 
 /**
  * 清单来源按平台拆开：
- *   · 原生 APK：只读 Gitee raw（CapacitorHttp 走原生网络，不受 CORS 限制）。
- *     以前把同域相对地址排在第一位，本地 asset 里那份构建时烤进去的旧清单
- *     永远「读取成功」，APK 实际永远发现不了新数据包。
- *   · 网页 PWA：只有同域那份可用（Gitee raw 无 ACAO）；当前网页版不开放
- *     自助更新数据，入口已隐藏，新数据随应用重新部署下发。
+ *   · 原生 APK：Gitee raw 优先，jsDelivr / GitHub raw 兜底；
+ *   · 网页 PWA：同域清单 + CDN + GitHub raw。
+ * 多个来源并行读取，取 data_version 最大的那份（不是「第一个成功」）：
+ * 否则某个镜像滞后时会一直返回旧版本，更新永远发现不了。
  */
 export function manifestSources(native: boolean): string[] {
-  return native ? [MANIFEST_URL] : [LOCAL_MANIFEST_URL]
+  return native
+    ? [MANIFEST_URL, CDN_MANIFEST_URL, GITHUB_MANIFEST_URL]
+    : [LOCAL_MANIFEST_URL, CDN_MANIFEST_URL, GITHUB_MANIFEST_URL]
 }
 
-async function httpGetTextFirst(urls: string[]): Promise<string> {
-  let lastErr: unknown = null
-  for (const url of urls) {
-    try {
-      return await httpGetText(url)
-    } catch (e) {
-      lastErr = e
-    }
+/** 逐个并行取清单并选新版；全部失败才抛错（带一条聚合提示） */
+async function fetchBestManifest(urls: string[]): Promise<DataManifest> {
+  const settled = await Promise.allSettled(
+    urls.map(async (url) => {
+      const text = await httpGetText(url)
+      return JSON.parse(text) as DataManifest
+    }),
+  )
+  const valid: DataManifest[] = []
+  for (const r of settled) {
+    if (r.status !== 'fulfilled') continue
+    const m = r.value
+    if (m && typeof m.data_version === 'string' && m.data_version && m.bundle_url) valid.push(m)
   }
-  throw lastErr instanceof Error ? lastErr : new Error('清单读取失败')
+  if (!valid.length) {
+    const firstErr = settled.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
+    throw new Error(
+      firstErr?.reason instanceof Error ? firstErr.reason.message : '清单读取失败（所有来源均不可达）',
+    )
+  }
+  valid.sort((a, b) => {
+    const na = normalizeVersion(a.data_version)
+    const nb = normalizeVersion(b.data_version)
+    return na < nb ? -1 : na > nb ? 1 : 0
+  })
+  return valid[valid.length - 1]
 }
 
 /** 当前客户端认识的包结构版本；服务端 schema 不一致就拒收 */
 export const SUPPORTED_SCHEMA = 3
 
-const CHECK_INTERVAL_MS = 7 * 24 * 3600 * 1000
+// 静默检查落到启动时（每 24 小时最多联网一次）：数据发布比发版频繁，
+// 以前 7 天节流会让新数据包最多晚一周才被看到
+const CHECK_INTERVAL_MS = 24 * 3600 * 1000
 const CHECKED_AT_KEY = 'tp.dataCheckedAt'
 const DETAIL_PAGE = 'https://gitee.com/loker2077/the-passenger/releases'
 
@@ -99,6 +124,7 @@ export interface CheckResult {
 // HTTP：原生优先
 // ------------------------------------------------------------------ //
 async function httpGetText(url: string): Promise<string> {
+  let body: string
   if (isNativeApp()) {
     const res = await CapacitorHttp.get({
       url,
@@ -109,11 +135,13 @@ async function httpGetText(url: string): Promise<string> {
     })
     if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`)
     // Capacitor 对 application/json 会自动解析成对象，这里统一还原成文本
-    return typeof res.data === 'string' ? res.data : JSON.stringify(res.data)
+    body = typeof res.data === 'string' ? res.data : JSON.stringify(res.data)
+  } else {
+    const r = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(8000) })
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    body = await r.text()
   }
-  const r = await fetch(url, { cache: 'no-store' })
-  if (!r.ok) throw new Error(`HTTP ${r.status}`)
-  return r.text()
+  return body
 }
 
 function base64ToBytes(b64: string): Uint8Array {
@@ -282,8 +310,7 @@ export async function checkForUpdate(force = false): Promise<CheckResult> {
 
   let remote: DataManifest
   try {
-    const text = await httpGetTextFirst(manifestSources(isNativeApp()))
-    remote = JSON.parse(text) as DataManifest
+    remote = await fetchBestManifest(manifestSources(isNativeApp()))
   } catch (e: any) {
     return { current, remote: null, hasUpdate: false, error: e?.message || '清单读取失败' }
   }

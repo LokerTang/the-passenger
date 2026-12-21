@@ -90,6 +90,18 @@ class CacheRepo:
             )
 
     # ---------------------------------------------------------------- #
+    def _maintenance_conn(self) -> sqlite3.Connection:
+        """维护操作（ATTACH / VACUUM / 大删）专用的短命连接。
+
+        以前这些操作用主连接并把 `isolation_level` 临时改成 None ——
+        主连接是全程共享的，一旦另一协程/线程此刻在写，事务边界就混了，
+        可能半提交。独立连接终会关闭，主连接的事务状态永远不被改动。
+        """
+        conn = sqlite3.connect(str(self._path), timeout=15, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    # ---------------------------------------------------------------- #
     def get_od(self, from_code: str, to_code: str, travel_date: str) -> tuple[list[str], int] | None:
         with self._lock:
             row = self._conn.execute(
@@ -144,6 +156,58 @@ class CacheRepo:
             return json.loads(row["payload"]), row["travel_date"]
         except json.JSONDecodeError:
             return None
+
+    def od_rows_from(
+        self, codes: list[str], travel_date: str, max_days: int
+    ) -> list[tuple[str, str, list[str], str]]:
+        """某几座出发站 → 任意目的地，在跨日复用窗口内每条线路取一份有效响应。
+
+        供「一次中转估算」使用：中转枢纽到目的地是**别城出发**的 OD，
+        不在本次查询抓取的线路里，只能读库里已有的原始响应。
+
+        取数规则与 get_od_nearby 一致：非空优先 → 最接近目标日期 → 最新抓取。
+        空 payload 不返回（它对"能不能到"没有正面证据）。
+        """
+        if not codes or max_days <= 0:
+            return []
+        marks = ",".join("?" * len(codes))
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT from_code, to_code, travel_date, payload FROM od_cache "
+                f"WHERE from_code IN ({marks}) "
+                f"AND ABS(julianday(travel_date) - julianday(?)) <= ?",
+                (*codes, travel_date, max_days),
+            ).fetchall()
+        if not rows:
+            return []
+
+        def _gap(d: str) -> float:
+            try:
+                from datetime import date
+
+                a = date.fromisoformat(travel_date)
+                b = date.fromisoformat(d)
+                return abs((a - b).days)
+            except ValueError:
+                return 9999.0
+
+        best: dict[tuple[str, str], tuple[tuple, str, list[str], str]] = {}
+        for r in rows:
+            payload_text = r["payload"]
+            if len(payload_text) <= 2:  # "[]" 空响应
+                continue
+            try:
+                payload = json.loads(payload_text)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(payload, list) or not payload:
+                continue
+            key = (r["from_code"], r["to_code"])
+            rank = (_gap(r["travel_date"]), r["travel_date"])
+            cur = best.get(key)
+            if cur is None or rank < cur[0]:
+                best[key] = (rank, r["from_code"], payload, r["travel_date"])
+        return [(v[1], k[1], v[2], v[3]) for k, v in best.items()]
 
     def od_count(self) -> int:
         with self._lock:
@@ -200,6 +264,19 @@ class CacheRepo:
                 "INSERT OR REPLACE INTO reach_cache(cache_key,result_json,created_at) VALUES(?,?,?)",
                 (key, json.dumps(payload, ensure_ascii=False), int(time.time())),
             )
+
+    # ---------------------------------------------------------------- #
+    # 入口站提示：让结果缓存键带上入口站，又不必在命缓存前联网选站。
+    # 上一次真正选中过哪个站就记下来；下一次查缓存时先用它拼键，命中直接返回
+    # （零网络延迟）。没记录/对不上时走完整流程，选完后覆盖这条提示。
+    _ORIGIN_HINT_PREFIX = "origin_hint:"
+
+    def get_origin_hint(self, city: str) -> str:
+        return self.get_meta(f"{self._ORIGIN_HINT_PREFIX}{city}")
+
+    def set_origin_hint(self, city: str, code: str) -> None:
+        if city and code:
+            self.set_meta(f"{self._ORIGIN_HINT_PREFIX}{city}", code)
 
     # ---------------------------------------------------------------- #
     def get_meta(self, key: str, default: str = "") -> str:
@@ -393,31 +470,31 @@ class CacheRepo:
             return 0  # 这份快照已经导入过
 
         with self._lock:
-            previous = self._conn.isolation_level
-            self._conn.isolation_level = None  # 自动提交，ATTACH 才能执行
+            # 独立连接上操作：主连接可能正被其它协程使用，不能改它的 isolation_level
+            conn = self._maintenance_conn()
             moved = 0
             try:
-                self._conn.execute("ATTACH DATABASE ? AS snap", (str(source),))
+                conn.execute("ATTACH DATABASE ? AS snap", (str(source),))
                 try:
-                    cur = self._conn.execute(
-                        "INSERT OR IGNORE INTO od_cache "
+                    cur = conn.execute(
+                        "INSERT OR IGNORE INTO main.od_cache "
                         "SELECT from_code,to_code,travel_date,payload,fetched_at FROM snap.od_cache"
                     )
                     moved = cur.rowcount or 0
                     # 老快照可能没有 reach_cache 表（它是派生结果，可本地重算）。
                     # 直接 SELECT 会抛 no such table，导致整份快照（连 OD 一起）导入失败。
-                    has_reach = self._conn.execute(
+                    has_reach = conn.execute(
                         "SELECT 1 FROM snap.sqlite_master WHERE type='table' AND name='reach_cache'"
                     ).fetchone()
                     if has_reach:
-                        self._conn.execute(
-                            "INSERT OR IGNORE INTO reach_cache SELECT cache_key,result_json,created_at "
+                        conn.execute(
+                            "INSERT OR IGNORE INTO main.reach_cache SELECT cache_key,result_json,created_at "
                             "FROM snap.reach_cache"
                         )
                 finally:
-                    self._conn.execute("DETACH DATABASE snap")
+                    conn.execute("DETACH DATABASE snap")
             finally:
-                self._conn.isolation_level = previous
+                conn.close()
 
         self.set_meta("snapshot_stamp", stamp)
         return moved
@@ -474,27 +551,26 @@ class CacheRepo:
             return 0
         deleted = 0
         while self._main_size_mb() > max_mb:
-            with self._lock, self._conn:
-                cur = self._conn.execute(
-                    "DELETE FROM od_cache WHERE rowid IN "
-                    "(SELECT rowid FROM od_cache ORDER BY fetched_at ASC LIMIT ?)",
-                    (batch,),
-                )
-                n = cur.rowcount or 0
+            with self._lock:
+                conn = self._maintenance_conn()
+                try:
+                    cur = conn.execute(
+                        "DELETE FROM od_cache WHERE rowid IN "
+                        "(SELECT rowid FROM od_cache ORDER BY fetched_at ASC LIMIT ?)",
+                        (batch,),
+                    )
+                    n = cur.rowcount or 0
+                    if n:
+                        # 删除产物先落 WAL；VACUUM 的产物也在 WAL，必须再 checkpoint 一次
+                        # 才会写回主库、释放磁盘 —— 否则量出来的体积永远不降，会删到空表。
+                        # VACUUM 不能在事务里执行，独立连接是自动提交，可以直接跑。
+                        conn.execute("VACUUM")
+                        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                finally:
+                    conn.close()
             if not n:
                 break
             deleted += n
-            # VACUUM 不能在事务内执行，临时关掉隐式事务。
-            # 顺序很重要：VACUUM 的产物在 WAL 里，必须再 checkpoint 一次才会
-            # 落回主库、释放磁盘——否则量出来的体积永远不降，会一路删到空表。
-            with self._lock:
-                prev = self._conn.isolation_level
-                self._conn.isolation_level = None
-                try:
-                    self._conn.execute("VACUUM")
-                    self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                finally:
-                    self._conn.isolation_level = prev
         if deleted:
             log.info("本地库超过 %d MB，按最久未用清理 %d 条 OD 记录", max_mb, deleted)
         return deleted
@@ -516,13 +592,12 @@ class CacheRepo:
                 n += cur.rowcount or 0
         self._truncate_wal()
         with self._lock:
-            prev = self._conn.isolation_level
-            self._conn.isolation_level = None
+            conn = self._maintenance_conn()
             try:
-                self._conn.execute("VACUUM")
-                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                conn.execute("VACUUM")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             finally:
-                self._conn.isolation_level = prev
+                conn.close()
         return n
 
     def stats(self) -> dict:
