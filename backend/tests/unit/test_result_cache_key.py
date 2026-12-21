@@ -54,7 +54,7 @@ def test_key_shape_carries_all_dimensions(tmp_path: Path):
     key = _capture_key(service, cache, list(DEFAULT_TRAIN_TYPES))
 
     assert KEY_RE.match(key), f"缓存键结构不对：{key}"
-    assert key.endswith("|XGTKDC"), "默认车种口径为 X/G/T/K/D/C（v18）"
+    assert key.endswith("|XGTKDC"), "默认车种口径为 X/G/T/K/D/C（v19）"
     cache.close()
 
 
@@ -86,10 +86,10 @@ def test_train_types_change_key(tmp_path: Path):
 
 def test_ttl_expires(tmp_path: Path):
     _repo, cache, _service = make_service(tmp_path)
-    cache.put_reach("v18|测试市|ABC|180|2026-12-10|XGTKDC", {"points": []})
+    cache.put_reach("v19|测试市|ABC|180|2026-12-10|XGTKDC", {"points": []})
 
-    assert cache.get_reach("v18|测试市|ABC|180|2026-12-10|XGTKDC", 3600) is not None
-    assert cache.get_reach("v18|测试市|ABC|180|2026-12-10|XGTKDC", -1) is None, "TTL 到点必须失效"
+    assert cache.get_reach("v19|测试市|ABC|180|2026-12-10|XGTKDC", 3600) is not None
+    assert cache.get_reach("v19|测试市|ABC|180|2026-12-10|XGTKDC", -1) is None, "TTL 到点必须失效"
     cache.close()
 
 
@@ -105,7 +105,7 @@ def test_force_refresh_ignores_cached_result(tmp_path: Path):
     city_name = repo.resolve_city("深圳").name
     origin_code = _origin_code_for(service, repo, "深圳")
     cache.set_origin_hint(city_name, origin_code)
-    key = f"v18|{city_name}|{origin_code}|120|{date}|XGTKDC"
+    key = f"v19|{city_name}|{origin_code}|120|{date}|XGTKDC"
     cache.put_reach(key, {"points": [{"name": "伪造结果"}], "stats": {"station_count": 1}})
 
     assert cache.get_reach(key, 3600) is not None  # 前提：缓存里确实有
@@ -114,22 +114,22 @@ def test_force_refresh_ignores_cached_result(tmp_path: Path):
 
     assert result["stats"]["cached"] is False, "force_refresh 不该返回缓存结果"
     assert all(p["name"] != "伪造结果" for p in result["points"])
-    # v18：一次抓取覆盖五档，强制刷新会把五档缓存都重写，不留旧档位的假结果
+    # v19：一次抓取覆盖五档，强制刷新会把五档缓存都重写，不留旧档位的假结果
     for tier in (60, 120, 180, 240, 300):
-        stored = cache.get_reach(f"v18|{city_name}|{origin_code}|{tier}|{date}|XGTKDC", 3600)
+        stored = cache.get_reach(f"v19|{city_name}|{origin_code}|{tier}|{date}|XGTKDC", 3600)
         assert stored is not None, f"{tier} 档应被重写"
         assert all(p["name"] != "伪造结果" for p in stored["points"]), f"{tier} 档残留旧结果"
     cache.close()
 
 
 def test_origin_hint_changes_cache_key(tmp_path: Path):
-    """v18：入口站进入缓存键。换了入口站必须命中新键（旧入口的结果不再复用）。"""
+    """v19：入口站进入缓存键。换了入口站必须命中新键（旧入口的结果不再复用）。"""
     repo, cache, service = make_service(tmp_path)
     city = repo.resolve_city("深圳")
     date = service.normalize_date(None)
     cache.set_origin_hint(city.name, "OLD")
     cache.put_reach(
-        f"v18|{city.name}|OLD|180|{date}|XGTKDC",
+        f"v19|{city.name}|OLD|180|{date}|XGTKDC",
         {"points": [{"name": "旧入口结果"}], "stats": {"station_count": 1}},
     )
 
@@ -167,9 +167,9 @@ def test_blocked_run_is_not_cached(tmp_path: Path):
     date = service.normalize_date(None)
     city_name = repo.resolve_city("深圳").name
     origin_code = _origin_code_for(service, repo, "深圳")
-    # v18：一次抓取会写五档，被限流时哪一档都不能落缓存（残缺结果会污染 TTL 内的换档查询）
+    # v19：一次抓取会写五档，被限流时哪一档都不能落缓存（残缺结果会污染 TTL 内的换档查询）
     for tier in (60, 120, 180, 240, 300):
-        key = f"v18|{city_name}|{origin_code}|{tier}|{date}|XGTKDC"
+        key = f"v19|{city_name}|{origin_code}|{tier}|{date}|XGTKDC"
         assert cache.get_reach(key, 3600) is None, f"{tier} 档限流结果不能写进结果缓存"
     cache.close()
 
@@ -193,7 +193,7 @@ def test_budget_exhausted_run_is_not_cached(tmp_path: Path):
     city_name = repo.resolve_city("深圳").name
     origin_code = _origin_code_for(service, repo, "深圳")
     for tier in (60, 120, 180, 240, 300):
-        assert cache.get_reach(f"v18|{city_name}|{origin_code}|{tier}|{date}|XGTKDC", 3600) is None, (
+        assert cache.get_reach(f"v19|{city_name}|{origin_code}|{tier}|{date}|XGTKDC", 3600) is None, (
             f"预算耗尽的 {tier} 档残缺结果不能写进缓存"
         )
     cache.close()

@@ -25,7 +25,7 @@ def _seed(cache: CacheRepo) -> None:
     cache.put_od("IOQ", "IZQ", "2026-12-05", ["v2"])  # 同线路的更新一天
     cache.put_od("IOQ", "TLU", "2026-12-03", ["v3"])
     cache.put_od("KQW", "ASE", "2026-12-02", [])  # 空响应也是一条有效线路
-    cache.put_reach("v18|测试市|ABC|180|2026-12-01|GDC", {"points": []})
+    cache.put_reach("v19|测试市|ABC|180|2026-12-01|GDC", {"points": []})
 
 
 def _pairs(cache: CacheRepo) -> set[tuple[str, str]]:

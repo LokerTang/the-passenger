@@ -44,6 +44,10 @@ PROBE_STATION_LIMIT = 4
 TRAIN_ORDER = {t: i for i, t in enumerate(HSR_PREFIX)}
 # 入口站最多试几个：死站会让整座城市静默归零，宁可多花几次探测
 ANCHOR_TRIES = 3
+# 中转估算第二段读枢纽城市的已缓存 OD 时，固定至少放宽到 30 天（与离线导出一致）。
+# 若跟着 cache_reuse_days（桌面 7 / 快照构建 3）走：快照构建会把「0 条中转」的结果
+# 写进共享结果缓存，2 小时内桌面/离线导出跟着一起没有中转（v0.6.0 前已踩过）。
+TRANSFER_HUB_REUSE_DAYS = 30
 MAX_TRAINS_PER_STATION = 6
 
 # 界面支持的时长档位（小时）。v16 起抓取只扫最高档（5 小时），其余档位
@@ -120,6 +124,8 @@ class ReachService:
         #      派生结果与逐档独立抓取等价（只是半径更完整，不会更少），但缓存键
         #      前缀必须升：旧 v15 的单档键是用旧口径算的，混用会拿到缺档结果。
         #      桌面端实时查询与离线导出走同一条路径，口径保持一致。
+        # v19: 中转估算的枢纽 OD 固定按 30 天窗口读；v18 在快照构建（3 天窗口）下
+        #      会把「0 条中转」写进共享结果缓存被桌面/离线导出复用
         # v18: 2026 版车次编排改革（12-28 第二批）：车种扩为 X/G/T/K/D/C，
         #      默认口径变了，旧结果只有旧编号 G/D/C 必须整体重算
         # v17: 缓存键加入入口站编码（v16 键不含入口站：换入口站后 2 小时内
@@ -139,7 +145,7 @@ class ReachService:
             ]
             if usable:
                 origin_hint = max(usable, key=lambda x: x[1])[0]
-        cache_key = f"v18|{city.name}|{origin_hint or '-'}|{max_minutes}|{travel_date}|{type_suffix}"
+        cache_key = f"v19|{city.name}|{origin_hint or '-'}|{max_minutes}|{travel_date}|{type_suffix}"
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
             if hit:
@@ -231,7 +237,7 @@ class ReachService:
         #    （v16 一次写五档，原本只挡了 blocked，预算用尽会让整座城缩水）。
         if not stats.get("blocked") and not stats.get("budget_exhausted"):
             for tier, payload in payloads.items():
-                tier_key = f"v18|{city.name}|{origin_code}|{tier}|{travel_date}|{type_suffix}"
+                tier_key = f"v19|{city.name}|{origin_code}|{tier}|{travel_date}|{type_suffix}"
                 self.cache.put_reach(tier_key, payload)
         await emit({"phase": "done", "done": total, "total": total, "message": "完成"})
         return payloads[max_minutes]
@@ -257,7 +263,11 @@ class ReachService:
                 return memo[hub_station.code]
             hub_city = self.repo.city_of(hub_station)
             codes = [s.code for s in hub_city.stations] if hub_city else [hub_station.code]
-            rows = self.cache.od_rows_from(codes, travel_date, self.settings.cache_reuse_days)
+            rows = self.cache.od_rows_from(
+                codes,
+                travel_date,
+                max(self.settings.cache_reuse_days, TRANSFER_HUB_REUSE_DAYS),
+            )
             grouped: dict[str, dict] = {}
             for _from, _to, payload, _src in rows:
                 try:

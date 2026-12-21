@@ -67,17 +67,17 @@ tools/
 
 | 文件 | 守的东西 |
 |---|---|
-| `test_parser.py` / `test_parse_multicity.py` / `test_train_numbering.py` | 字段下标、时刻零填充、同城扩展解析；2026 版车种口径（X/G/T/K/D/C、T/K 高速、S 永久排除、默认车种与 v18 键后缀） |
+| `test_parser.py` / `test_parse_multicity.py` / `test_train_numbering.py` | 字段下标、时刻零填充、同城扩展解析；2026 版车种口径（X/G/T/K/D/C、T/K 高速、S 永久排除、默认车种与 v19 键后缀） |
 | `test_station_repo.py` | 城市解析、候选半径（宁松勿紧）、站址不串位 |
 | `test_origin_pick.py` / `test_origin_station.py` / `test_origin_offline.py` / `test_anchor_guard.py` | 入口站：缓存优先、离线同源、死站跳过、邻市站拒绝 |
 | `test_dest_rep.py` / `test_budget_and_pairs.py` | 目的地代表站：缓存优先、粘性、剪枝条件、自治州前缀、抓取预算 |
-| `test_transfer.py` | 一次中转估算：换乘留白（同站 20/异站 60 分）、跨零点、车种过滤（含 2026 版 T/K 高速可选、未选车种排除）、总价与分档裁剪 |
+| `test_transfer.py` | 一次中转估算：换乘留白（同站 20/异站 60 分）、跨零点、车种过滤（含 2026 版 T/K 高速可选、未选车种排除）、总价与分档裁剪、枢纽 OD 30 天窗口 |
 | `test_cache_hygiene.py` | 超限裁剪真缩体积、维护操作独立连接不改主连接、od_rows_from 优先非空与近日期 |
 | `test_weather.py` | WMO 映射、daily 预报解析、缓存命中、上游失败回落旧值标 stale |
 | `test_probe_cache_version.py` / `test_cross_day_cache.py` | 探测口径版本、跨日复用 |
 | `test_non_hsr_learning.py` | 负标记的证据要求（空响应/回放/失败/同城已有高铁） |
 | `test_fetch_guards.py` | 异地车次、超半径、未知编码、车种时长过滤、限流/预算 |
-| `test_result_cache_key.py` | 结果缓存键维度（v18）、车种归一、TTL、force_refresh、限流不写缓存 |
+| `test_result_cache_key.py` | 结果缓存键维度（v19）、车种归一、TTL、force_refresh、限流不写缓存 |
 | `test_derive_tiers.py` | **v16 档位派生**：只扫 5h、五档分别入缓存、价格/车次数按档重算、单调性、换档 0 请求、partial 按请求档位过滤 |
 | `test_od_cache_semantics.py` | 精确日期优先、复用窗口、空响应不遮蔽、坏数据容错 |
 | `test_aggregate.py` | 三层计数自洽、最便宜车次必列、逐档单调 |

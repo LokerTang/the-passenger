@@ -77,8 +77,8 @@ def test_api_default_request_uses_new_types():
     assert req.train_types == DEFAULT_TRAIN_TYPES
 
 
-def test_default_search_cache_key_uses_v18_and_full_suffix(tmp_path: Path):
-    """不传车种时走默认口径 X/G/T/K/D/C，键带 v18 与 XGTKDC 后缀。"""
+def test_default_search_cache_key_uses_v19_and_full_suffix(tmp_path: Path):
+    """不传车种时走默认口径 X/G/T/K/D/C，键带 v19 与 XGTKDC 后缀。"""
     _repo, cache, service = make_service(tmp_path)
     captured: list[str] = []
 
@@ -100,7 +100,7 @@ def test_default_search_cache_key_uses_v18_and_full_suffix(tmp_path: Path):
     finally:
         cache.get_reach = original  # type: ignore[assignment]
 
-    assert captured and captured[0].startswith("v18|"), captured
+    assert captured and captured[0].startswith("v19|"), captured
     assert captured[0].endswith("|XGTKDC"), captured[0]
 
     # 显式传全量车种（顺序打乱）应得到同一个键（无 X 时后缀 GTKDC）

@@ -5,6 +5,10 @@ from __future__ import annotations
 from app.crawler.parser import Train
 from app.repos.station_repo import Station
 from app.services.transfer import plan_transfers, transfer_for_tier
+from datetime import date, timedelta
+
+from app.crawler.parser import DEFAULT_TRAIN_TYPES
+from helpers import make_service
 
 
 def _st(code: str, name: str, city: str, city_norm: str, county: str = "") -> Station:
@@ -202,3 +206,52 @@ def test_transfer_for_tier_filters_direct_and_budget():
     assert transfer_for_tier(plans, 240, {"桂林"}) == [], "该档有直达就不推中转"
     out = transfer_for_tier(plans, 240, set())
     assert "city_norm" not in out[0], "内部字段不进入响应"
+
+
+def _raw_row(code: str, frm: str, to: str, dep: str, arr: str) -> str:
+    f = [""] * 59
+    f[0] = "S" * 64
+    f[2] = f"{code}-01"
+    f[3] = code
+    f[6] = frm
+    f[7] = to
+    f[8] = dep
+    f[9] = arr
+    f[10] = "00:53"
+    f[39] = "O007450000"
+    return "|".join(f)
+
+
+def test_transfer_hub_cache_ignores_narrow_build_window(tmp_path: Path):
+    """快照构建用 3 天窗口时，中转第二段仍按 30 天读已缓存枢纽线路。
+
+    否则 build_snapshot 缓存下的结果是「0 条中转」，桌面/导出在两小时内复用它，
+    结果页整块中转消失（黑盒 14:39 曾因此挂掉）。
+    """
+    dir_today = date.fromisoformat(make_service(tmp_path)[2].normalize_date(None))
+    query_date = dir_today.isoformat()
+    cached_date = (dir_today - timedelta(days=10)).isoformat()
+    _repo, cache, service = make_service(tmp_path, cache_reuse_days=3, offline=True)
+    assert service.settings.cache_reuse_days == 3
+
+    # 广州南 → 珠海（实际到达明珠站）的 10 天前缓存：超过构建窗口 3 天，但在 30 天内
+    cache.put_od("IZQ", "ZHQ", cached_date, [_raw_row("C7711", "IZQ", "MFQ", "19:32", "20:25")])
+    hub = service.repo.get("IZQ")
+    assert hub is not None
+    city = service.repo.resolve_city("深圳")
+    found = {
+        "IZQ": {
+            "station": hub,
+            "trains": [
+                Train(
+                    code="G6014", train_no="G6014-01", from_code="IOQ", to_code="IZQ",
+                    dep="18:41", arr="19:12", minutes=31,
+                    seats={"二等座": {"price": 74.5, "discount": None}},
+                )
+            ],
+        }
+    }
+    plans = service._plan_transfers(city, found, query_date, list(DEFAULT_TRAIN_TYPES), 300)
+    assert len(plans) == 1, f"中转应为 1 条，实际 {plans}"
+    assert plans[0]["station"] == "明珠" and plans[0]["legs"][1]["code"] == "C7711"
+    cache.close()
