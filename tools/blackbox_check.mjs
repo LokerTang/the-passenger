@@ -337,6 +337,8 @@ async function auditDesktop(base) {
       const stats = await statsR.json();
       const settingsR = await fetch('/api/settings');
       const settings = await settingsR.json();
+      const snapR = await fetch('/api/snapshot/status');
+      const snap = await snapR.json();
       const gear = [...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('设置'));
       let panelOpen = false, panelText = '';
       if (gear) {
@@ -356,6 +358,9 @@ async function auditDesktop(base) {
         stations: stats.stations,
         settingsStatus: settingsR.status,
         hasDataDir: typeof settings.data_dir === 'string',
+        snapStatus: snapR.status,
+        snapState: snap.state,
+        snapCard: !!document.querySelector('.snapshot-card'),
         gearFound: !!gear, panelOpen, panelText,
       };
     })()`)
@@ -364,6 +369,8 @@ async function auditDesktop(base) {
     check(info.regs === 0 && info.keys.length === 0, '桌面端不注册 Service Worker、无缓存桶', `regs=${info.regs} caches=${info.keys.join(',')}`)
     check(info.statsStatus === 200 && info.stations > 0, '统计 API 可用', `${info.statsStatus} stations=${info.stations}`)
     check(info.settingsStatus === 200 && info.hasDataDir, '设置 API 直读后端（未被缓存劫持）')
+    check(info.snapStatus === 200 && typeof info.snapState === 'string', '首次运行快照状态 API 可用', `${info.snapStatus} ${info.snapState}`)
+    check(!info.snapCard, '快照已就绪/未启用时不显示下载卡片', `state=${info.snapState}`)
     check(info.gearFound && info.panelOpen && info.panelText.includes('数据存放位置'), '设置面板可打开', info.panelText.slice(0, 60))
     check(page.exceptions.length === 0, '桌面端全程无未捕获异常', page.exceptions.slice(0, 2).join(' | '))
   } finally {
@@ -405,6 +412,8 @@ async function main() {
   apiSrv = spawn(PY, ['desktop/launcher.py', '--serve', '--port', String(apiPort)], {
     cwd: ROOT,
     stdio: 'ignore',
+    // 黑盒体检不联网下快照（本机已有缓存时也会跳过）；单独由单测/冒烟验证下载链路
+    env: { ...process.env, TP_SNAPSHOT_AUTO_DOWNLOAD: '0' },
   })
   cdpPort = await freePort()
   browser = spawn(

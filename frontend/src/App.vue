@@ -34,6 +34,7 @@ import { useOfflineData } from './composables/useOfflineData'
 import { useOnlineUpdate } from './composables/useOnlineUpdate'
 import { useSettingsPanel } from './composables/useSettingsPanel'
 import { usePlaceMarks } from './composables/usePlaceMarks'
+import { useSnapshot } from './composables/useSnapshot'
 
 const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
 
@@ -181,6 +182,25 @@ const drawerPlace = ref<string | null>(null)
 const sortBy = ref<'time' | 'price' | 'trains'>('time')
 const dataset = ref({ stations: 0, cities: 0, od_cache_entries: 0 })
 const weatherFirst = ref(false) // 桌面端「晴好优先」
+
+// 首次启动离线快照下载（发布包不再内置 snapshot.db）
+const {
+  snapshotStatus,
+  snapshotActive,
+  snapshotFailed,
+  snapshotProgressPct,
+  snapshotTitle,
+  snapshotDetail,
+  snapshotBusy,
+  refreshSnapshot,
+  retrySnapshotDownload,
+} = useSnapshot({
+  onReady: () => {
+    fetchStats()
+      .then((d) => (dataset.value = d))
+      .catch(() => {})
+  },
+})
 
 // 设置面板（依赖 notice / result / runtime，放在它们之后）
 const {
@@ -407,6 +427,7 @@ onMounted(() => {
   } else {
     fetchStats().then((d) => (dataset.value = d)).catch(() => {})
     loadRuntime()
+    refreshSnapshot()
     setTimeout(probeUpdate, 1500)
   }
   window.addEventListener('keydown', onKey)
@@ -685,6 +706,26 @@ onBeforeUnmount(() => {
           <button v-if="sharePath" class="notice-link" @click="openFolder">打开文件夹</button>
         </div>
 
+        <!-- 首次启动：后台下载离线快照（不阻塞查询；失败可重试） -->
+        <div v-if="snapshotActive && snapshotStatus" class="update-card snapshot-card">
+          <template v-if="snapshotFailed">
+            <div class="update-title">{{ snapshotTitle }}</div>
+            <div class="snapshot-desc">{{ snapshotDetail }}</div>
+            <div class="snapshot-desc">在线查询仍可用；也可以稍后重试或重启应用。</div>
+            <button class="update-btn" :disabled="snapshotBusy" @click="retrySnapshotDownload">
+              {{ snapshotBusy ? '正在重试…' : '重试下载' }}
+            </button>
+          </template>
+          <template v-else>
+            <div class="update-title">{{ snapshotTitle }}</div>
+            <div class="progress-track" style="margin: 8px 0">
+              <div class="progress-fill" :style="{ width: snapshotProgressPct + '%' }"></div>
+            </div>
+            <div class="snapshot-desc">{{ snapshotDetail }}</div>
+            <div class="snapshot-desc">下载期间可以直接查询，完成后此卡片自动消失。</div>
+          </template>
+        </div>
+
         <!-- 静态包：离线数据版本 + 更新入口（原生与网页 PWA 都开放） -->
         <button v-if="CAN_UPDATE_DATA" class="data-entry" @click="openDataSheet">
           <span class="de-left">
@@ -931,6 +972,16 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line-strong);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.5);
+}
+.snapshot-card {
+  margin: 12px 0 0;
+}
+.snapshot-desc {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.6;
+  margin: 2px 0;
+  word-break: break-all;
 }
 .update-title {
   font-size: 12px;

@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "data_version": "202612211203",
+  "generated_at": "2026-12-21 12:03",
+  "url": "https://gitee.com/loker2077/the-passenger/releases/download/snapshot-202612211203/snapshot.db.gz",
+  "sha256": "03e375eca7a8019dac0a16f1a2044c5ad773372f8910cba728a6a01a69962783",
+  "size": 65967960,
+  "raw_size": 125317120,
+  "min_app_version": "0.4.3",
+  "notes": "桌面首次启动离线快照（工作区当前快照）",
+  "mirrors": [
+    "https://github.com/LokerTang/the-passenger/releases/download/snapshot-202612211203/snapshot.db.gz"
+  ]
+}

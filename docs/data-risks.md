@@ -133,12 +133,14 @@
       `backend/tests/unit/test_release_hosts.py` 守住；黑盒体检验证网页 PWA 首页出现入口。
 
 20. **Gitee 附件配额与 100 MB 单附件上限**
-    - Gitee 仓库附件总配额 1 GiB、单附件约 100 MB；当前桌面 zip 约 99 MB，其中
-      `_internal/data/snapshot.db` 压缩后约 73 MB（占 73%），剩余余量很小。
+    - Gitee 仓库附件总配额 1 GiB、单附件约 100 MB。桌面安装包已拆掉 `snapshot.db`
+      （zip 从约 99 MB 降到约 22 MB）；快照改为 `snapshot.db.gz`（当前约 63 MB）单独发布，
+      首次启动后台下载（`SnapshotService`，清单多源 + sha256 + 解压导入 + 失败可重试）。
     - 发版脚本上传 Gitee 前 >95 MB 告警、>100 MB 拒绝；`prune_releases.py` 在两个平台
-      各保留最新 3 套安装包与最新 3 份数据包（自动在发版后执行，保护 `data-manifest`）。
-    - 若要继续加功能/数据，需缩减 snapshot（快照里 `secret` 字段约占 payload 的 60%，
-      解析器不使用；另有 42.6 MB 重复 payload），或换托管。
+      各保留最新 3 套安装包、最新 3 份数据包与最新 3 份桌面快照（自动在发版后执行，
+      保护 `data-manifest` 与 `snapshot-manifest`）。
+    - 若快照继续膨胀（gzip 逼近 100 MB）仍需缩减：快照里 `secret` 字段约占 payload 的 60%，
+      解析器不使用；另有 42.6 MB 重复 payload。
 
 21. **Android 返回键依赖 `@capacitor/app` 插件**
     - `backStack.ts` 纯逻辑有单测，但「物理返回键」只在原生壳里触发；升级

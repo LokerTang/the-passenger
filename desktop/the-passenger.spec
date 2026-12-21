@@ -3,7 +3,9 @@
 
 关键点：
   * 前端构建产物作为 web/ 一起打包，运行时由 FastAPI 直接托管（同源，无 CORS）
-  * 车站数据集与冷启动快照放 data/，运行时只读
+  * 车站数据集放 data/，运行时只读
+  * 冷启动快照 snapshot.db 不再打进安装包（约 63MB 压缩后数据）：首次启动由
+    SnapshotService 按清单联网下载并校验导入，安装包因此从 ~99MB 降到 ~22MB
   * uvicorn 的动态导入需要显式列进 hiddenimports，否则打包后启动即崩
 """
 
@@ -21,9 +23,6 @@ datas = [
     (str(DATA / "overrides.csv"), "data"),
     (str(WEB), "web"),
 ]
-snapshot = DATA / "snapshot.db"
-if snapshot.exists():
-    datas.append((str(snapshot), "data"))
 
 hiddenimports = [
     "uvicorn.logging",

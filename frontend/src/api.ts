@@ -165,6 +165,29 @@ export function fetchStats() {
   return request<{ stations: number; cities: number; od_cache_entries: number }>('/api/stats')
 }
 
+// ---------------------------------------------------------------- 首次运行快照
+
+export interface SnapshotStatus {
+  state: 'idle' | 'checking' | 'downloading' | 'importing' | 'ready' | 'failed'
+  progress: number
+  error: string
+  data_version?: string
+  source?: string
+  imported?: number
+  has_snapshot?: boolean
+  needed?: boolean
+}
+
+export function fetchSnapshotStatus() {
+  return request<SnapshotStatus>('/api/snapshot/status')
+}
+
+export function retrySnapshot() {
+  return request<{ ok: boolean; started?: boolean; error?: string }>('/api/snapshot/retry', {
+    method: 'POST',
+  })
+}
+
 // ---------------------------------------------------------------- 在线更新
 
 export interface UpdatePackage {

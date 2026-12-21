@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import reach, runtime, settings, share, stations, update, weather
+from app.api.routes import reach, runtime, settings, share, snapshot, stations, update, weather
 from app.core import appconfig
 from app.core.config import get_settings, app_root, user_data_dir
 from app.core.errors import AppError
@@ -24,6 +24,7 @@ from app.repos.cache_repo import CacheRepo
 from app.repos.station_repo import get_station_repo
 from app.services.reach_service import ReachService
 from app.services.settings_service import SettingsService
+from app.services.snapshot_service import SnapshotService
 from app.services.update_service import UpdateService
 from app.services.weather_service import WeatherService
 from app import __version__ as APP_VERSION
@@ -52,13 +53,14 @@ async def lifespan(app: FastAPI):
     cache = CacheRepo(settings.db_path)
     client = TwelveClient(settings)
 
-    # 冷启动：把随包快照并入本地缓存
-    snapshot = settings.data_dir / "snapshot.db"
-    if snapshot.exists():
+    # 开发态/旧包兼容：如果 data 目录里还带着 snapshot.db 就直接并入本地缓存。
+    # 发布版安装包已不再内置它 —— 首次运行由 SnapshotService 联网下载（见下方 start）。
+    bundled_snapshot = settings.data_dir / "snapshot.db"
+    if bundled_snapshot.exists():
         try:
-            moved = cache.import_snapshot(snapshot)
+            moved = cache.import_snapshot(bundled_snapshot)
             if moved:
-                log.info("已导入离线快照 %d 条 OD 记录", moved)
+                log.info("已导入本地快照 %d 条 OD 记录", moved)
         except Exception as exc:  # noqa: BLE001
             log.warning("快照导入失败：%s", exc)
 
@@ -82,10 +84,19 @@ async def lifespan(app: FastAPI):
     app.state.update_service = UpdateService(settings, APP_VERSION)
     app.state.settings_service = SettingsService(settings, cache, APP_VERSION)
     app.state.weather_service = WeatherService(settings)
+    snapshot_service = SnapshotService(settings, cache)
+    app.state.snapshot_service = snapshot_service
+    # 首次启动（本地还没有导入过快照标记）后台下载，不阻塞服务启动与在线查询
+    if settings.snapshot_auto_download and not settings.offline:
+        try:
+            snapshot_service.start()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("启动离线快照下载失败（不影响使用）：%s", exc)
 
     yield
 
     await app.state.hub.shutdown()
+    snapshot_service.close()
     await client.close()
     cache.close()
 
@@ -140,6 +151,7 @@ def create_app() -> FastAPI:
     app.include_router(share.router)
     app.include_router(weather.router)
     app.include_router(runtime.router)
+    app.include_router(snapshot.router)
 
     dist = web_dir()
     if dist:

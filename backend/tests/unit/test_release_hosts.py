@@ -214,3 +214,72 @@ def test_prune_lists_github_with_repo_prefix_and_query_params(monkeypatch):
     )
     assert pr.list_releases("github", "tok") == []
     assert calls == [("/releases", {"per_page": 100, "page": 1})]
+
+
+def test_build_desktop_snapshot_manifest_gitee_primary_and_github_mirror(tmp_path):
+    import publish_desktop_snapshot as pds
+
+    db = tmp_path / "snapshot.db"
+    db.write_bytes(b"raw-sqlite-bytes")
+    both = pds.build_snapshot_manifest(
+        db_path=db,
+        digest="abc",
+        size=123,
+        version="202612211200",
+        generated_at="2026-12-21 12:00",
+        tag="snapshot-202612211200",
+        hosts=("gitee", "github"),
+        min_app_version="0.4.3",
+        notes="测试",
+    )
+    assert both["schema"] == 1
+    assert both["url"] == (
+        "https://gitee.com/loker2077/the-passenger/releases/download/"
+        "snapshot-202612211200/snapshot.db.gz"
+    )
+    assert both["mirrors"] == [
+        "https://github.com/LokerTang/the-passenger/releases/download/"
+        "snapshot-202612211200/snapshot.db.gz"
+    ]
+    assert both["sha256"] == "abc" and both["size"] == 123 and both["raw_size"] == 16
+    single = pds.build_snapshot_manifest(
+        db_path=db,
+        digest="abc",
+        size=123,
+        version="202612211200",
+        generated_at="2026-12-21 12:00",
+        tag="snapshot-202612211200",
+        hosts=("gitee",),
+        min_app_version="0.4.3",
+    )
+    assert "mirrors" not in single
+
+
+def test_prune_keeps_latest_snapshots_and_protects_manifest_release():
+    releases = [
+        _rel("snapshot-202612011200", 1, [(21, "snapshot.db.gz", 60)]),
+        _rel("snapshot-202612021200", 2, [(22, "snapshot.db.gz", 60)]),
+        _rel("snapshot-202612031200", 3, [(23, "snapshot.db.gz", 60)]),
+        _rel("snapshot-202612041200", 4, [(24, "snapshot.db.gz", 60)]),
+        _rel("snapshot-202612051200", 5, [(25, "snapshot.db.gz", 60)]),
+        _rel("snapshot-manifest", 6, [(26, "manifest.json", 1)]),
+        _rel("v0.4.5", 7, [(27, "ThePassenger-v0.4.5-win64.zip", 26)]),
+        _rel("data-202612051200", 8, [(28, "mobile-data.json", 3)]),
+    ]
+    plan = pr.plan_prune("github", releases, keep=3, keep_data=3, keep_snapshot=3)
+    deleted = [(p["tag"], p["asset_id"]) for p in plan]
+    assert ("snapshot-202612011200", 21) in deleted
+    assert ("snapshot-202612021200", 22) in deleted
+    assert all(
+        tag not in ("snapshot-202612031200", "snapshot-202612041200", "snapshot-202612051200",
+                    "snapshot-manifest", "v0.4.5", "data-202612051200")
+        for tag, _ in deleted
+    )
+
+
+def test_desktop_spec_does_not_bundle_snapshot():
+    """安装包不再内置 snapshot.db：datas 列表里不能出现它（首次运行联网下载）。"""
+    spec = (ROOT / "desktop" / "the-passenger.spec").read_text(encoding="utf-8")
+    datas_block = spec.split("datas = [", 1)[1].split("]", 1)[0]
+    assert "snapshot.db" not in datas_block, "snapshot.db 不应再打进 exe"
+    assert "stations.csv" in datas_block and "web" in datas_block

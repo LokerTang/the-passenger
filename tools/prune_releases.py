@@ -5,7 +5,9 @@
     更早版本的 zip / apk / 二维码等附件删除；
   · 离线数据 Release（tag 以 `data-` 开头且不是固定清单 `data-manifest`）：
     只保留最新 `--keep-data` 份（默认 3）的 mobile-data.json，更早的删除；
-  · 固定清单 Release `data-manifest` 与其他未知 tag 一律不动（它只存当前 manifest.json）；
+  · 桌面快照 Release（tag 以 `snapshot-` 开头且不是固定清单 `snapshot-manifest`）：
+    只保留最新 `--keep-snapshot` 份（默认 3）的 snapshot.db.gz，更早的删除；
+  · 固定清单 Release `data-manifest` / `snapshot-manifest` 与其他未知 tag 一律不动；
   · **Release 说明、tag、源码归档都保留**：老版本页面还在、说明还在，只是下载按钮没了；
   · 当前 `version.json` / `mobile-data/manifest.json` 指向的最新附件永远在保留窗口内。
 
@@ -32,7 +34,8 @@ import make_release as mr  # noqa: E402
 
 KEEP_DEFAULT = 3
 KEEP_DATA_DEFAULT = 3
-PROTECTED_TAGS = {mr.DATA_MANIFEST_TAG}
+KEEP_SNAPSHOT_DEFAULT = 3
+PROTECTED_TAGS = {mr.DATA_MANIFEST_TAG, mr.SNAPSHOT_MANIFEST_TAG}
 
 
 # ------------------------------------------------------------------ #
@@ -43,6 +46,7 @@ def plan_prune(
     releases: list[dict],
     keep: int = KEEP_DEFAULT,
     keep_data: int = KEEP_DATA_DEFAULT,
+    keep_snapshot: int = KEEP_SNAPSHOT_DEFAULT,
 ) -> list[dict]:
     """返回待删除附件列表：[{host, tag, release_id, asset_id, name, size}]。
 
@@ -56,6 +60,7 @@ def plan_prune(
     out: list[dict] = []
     app_kept = 0
     data_kept = 0
+    snapshot_kept = 0
     for rel in ordered:
         tag = str(rel.get("tag_name") or "")
         assets = rel.get("assets") or []
@@ -68,6 +73,10 @@ def plan_prune(
         elif tag.startswith("data-"):
             if data_kept < keep_data:
                 data_kept += 1
+                continue
+        elif tag.startswith("snapshot-"):
+            if snapshot_kept < keep_snapshot:
+                snapshot_kept += 1
                 continue
         else:
             continue
@@ -173,6 +182,7 @@ def prune_hosts(
     hosts: tuple[str, ...] | list[str],
     keep: int = KEEP_DEFAULT,
     keep_data: int = KEEP_DATA_DEFAULT,
+    keep_snapshot: int = KEEP_SNAPSHOT_DEFAULT,
     apply: bool = False,
     tokens: dict[str, str] | None = None,
 ) -> list[dict]:
@@ -183,7 +193,9 @@ def prune_hosts(
         if not token:
             raise RuntimeError(f"缺少 {host} 令牌（{mr.token_help(host)}）")
         releases = list_releases(host, token)
-        plans.extend(plan_prune(host, releases, keep=keep, keep_data=keep_data))
+        plans.extend(
+            plan_prune(host, releases, keep=keep, keep_data=keep_data, keep_snapshot=keep_snapshot)
+        )
     if not apply:
         return plans
     for item in plans:
@@ -213,6 +225,12 @@ def main(argv: list[str] | None = None) -> int:
         default=KEEP_DATA_DEFAULT,
         help="离线数据 Release 保留最近几份数据包（默认 3）",
     )
+    ap.add_argument(
+        "--keep-snapshot",
+        type=int,
+        default=KEEP_SNAPSHOT_DEFAULT,
+        help="桌面快照 Release 保留最近几份 snapshot.db.gz（默认 3）",
+    )
     ap.add_argument("--apply", action="store_true", help="真的删除（默认只预览）")
     ap.add_argument("--token", default="", help="Gitee 令牌（可选；默认读 GITEE_TOKEN）")
     args = ap.parse_args(argv)
@@ -226,7 +244,14 @@ def main(argv: list[str] | None = None) -> int:
         tokens[h] = tok
 
     try:
-        plan = prune_hosts(hosts, keep=args.keep, keep_data=args.keep_data, apply=False, tokens=tokens)
+        plan = prune_hosts(
+            hosts,
+            keep=args.keep,
+            keep_data=args.keep_data,
+            keep_snapshot=args.keep_snapshot,
+            apply=False,
+            tokens=tokens,
+        )
     except RuntimeError as exc:
         raise SystemExit(str(exc))
 
@@ -251,7 +276,14 @@ def main(argv: list[str] | None = None) -> int:
         print("\n预览模式，没有删除。确认无误后加 --apply")
         return 0
 
-    results = prune_hosts(hosts, keep=args.keep, keep_data=args.keep_data, apply=True, tokens=tokens)
+    results = prune_hosts(
+        hosts,
+        keep=args.keep,
+        keep_data=args.keep_data,
+        keep_snapshot=args.keep_snapshot,
+        apply=True,
+        tokens=tokens,
+    )
     failed = [r for r in results if not r.get("deleted")]
     for r in results:
         mark = "✔" if r.get("deleted") else "✘"

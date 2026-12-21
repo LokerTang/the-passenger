@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     user_data_dir: Path = Field(default_factory=user_data_dir)
     # 更新清单（仓库里的 version.json，raw 地址可直读）
     update_manifest_url: str = Field(default="")
+    # 首次运行离线快照清单（默认多源：Gitee 固定 Release 附件 / GitHub / raw 兜底）
+    snapshot_manifest_url: str = Field(default="")
+    # 首次运行或本地还没导入过快照时，后台自动下载（自动化/测试可设 TP_SNAPSHOT_AUTO_DOWNLOAD=0）
+    snapshot_auto_download: bool = True
     # 用户开关（运行时由 appconfig.json 覆盖）
     auto_update: bool = True
     offline: bool = False

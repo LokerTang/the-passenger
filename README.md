@@ -84,7 +84,7 @@
 
 还有一条更重要的设计：**快照优先**。
 
-用户第一次查询如果要从零抓几百条线路，既慢又容易踩线。所以项目支持把攒好的数据导出成 `snapshot.db` 随程序分发，打开即用；缺失的部分再由后台慢速补全（`scripts/build_snapshot.py`，可断点续传）。
+用户第一次查询如果要从零抓几百条线路，既慢又容易踩线。所以项目支持把攒好的数据导出成 `snapshot.db`（发布时压成 `snapshot.db.gz` 放 Release），桌面端**首次启动时后台联网下载并导入**（约 63 MB，不随安装包分发，安装包因此从 ~99 MB 降到 ~22 MB）；下载期间可照常在线查询，缺失的部分由后台慢速补全（`scripts/build_snapshot.py`，可断点续传）。
 
 如果你要自己建快照，建议：
 
@@ -162,12 +162,14 @@ python tools/make_release.py 0.4.4 --host github --publish  # 应急单发 GitHu
 > `docs/qr-link.png` 作为附件 `qr-link.png` 上传，正文里引用该 release 附件地址即可。
 
 > 快照文件百 MB 级（存的是原始响应，便于解析器升级后零网络重算），因此不进 Git 仓库。
-> 本地构建后放在 `backend/data/snapshot.db`，打包时会被一并收进 exe。
+> 本地构建后放在 `backend/data/snapshot.db`；**安装包不再内置它**，发布流程用
+> `tools/publish_desktop_snapshot.py` 压成 `snapshot.db.gz` 上传到 Release，桌面端首次运行
+> 后台下载并导入（本地已有快照标记则跳过）。
 
 **完整发版还有三步**（顺序很关键）：
 
 1. **发版前体检**：`python tools/check.py --full --blackbox`（单测 + 集成 + 前端数据层 +
-   静态包体检 + 真构建双包/无头浏览器 28 项黑盒，见 [`docs/黑盒测试.md`](docs/黑盒测试.md)）
+   静态包体检 + 真构建双包/无头浏览器 31 项黑盒，见 [`docs/黑盒测试.md`](docs/黑盒测试.md)）
 2. **Android APK**：`cd frontend && APP_VERSION=0.4.2 npm run sync:android`，再
    `gradlew assembleDebug`（需 JDK 21 + Android SDK），复制为
    `release/ThePassenger-v0.4.2-android.apk`，随 `make_release.py --apk ...` 一起上传
@@ -176,8 +178,13 @@ python tools/make_release.py 0.4.4 --host github --publish  # 应急单发 GitHu
    `bundle_mirrors` 写 GitHub）并更新 `mobile-data/manifest.json`；同时覆盖上传 Gitee 固定
    `data-manifest` Release 里的 `manifest.json`（带 CORS，网页 PWA 读取最新清单用）；
    `make_release.py` 会把 `frontend/dist` 换成桌面包，
-   所以之后必须再 `APP_VERSION=0.4.2 npm run build:mobile` 并重新部署 `frontend/dist`，
+   所以之后必须再 `APP_VERSION=0.4.4 npm run build:mobile` 并重新部署 `frontend/dist`，
    最后跑 `node tools/pwa_check.mjs --url "..."` 验收（否则线上会变成桌面版或旧版本）
+4. **桌面首次运行快照**：`python tools/publish_desktop_snapshot.py --notes "..."` 把
+   `backend/data/snapshot.db` 压成 `snapshot.db.gz`（约 63 MB）双源上传（tag `snapshot-<版本>`，
+   `url` 写 Gitee、`mirrors` 写 GitHub），并把清单覆盖上传到两个平台的固定 `snapshot-manifest`
+   Release；桌面客户端首次启动读取该清单下载、校验 sha256 后解压导入本地缓存。安装包已不再
+   内置 `snapshot.db`，不发这一步时首次启动拿不到快照（在线查询仍可用，可稍后重试）
 
 最近一版：**v0.4.3**（2026-12-21）—— Android 图标与启动闪屏修复（奶油底 + 品牌图标），
 离线数据刷新到 **29 城 / 7779 站**（数据版本 `202612210853`）。详见
@@ -298,7 +305,8 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 - **一次中转是估算**：只用本地已缓存的别城 OD 拼「A → 枢纽 → C」，两段均限 G/D/C、同站换乘留 20 分钟/同城异站 60 分钟、总时长不超过当前档位，且只替代该档没有直达的城市（每档最多 30 个）。未校验接续购票、站台与当日余票；缓存里没有的枢纽线路不会为它发请求
 - **天气**：Open-Meteo 实时 + 16 天每日预报；30 分钟缓存，上游失败时回落到 24 小时内的旧缓存并标 `stale`。桌面端「晴好优先」按查询日期当天的目的地天气排序（不隐藏任何地方），移动端按当前天气排序；预报窗口外不臆造天气
 - 离线数据档位缓存键为 `v17|城市|入口站|分钟|日期|车种`（入口站由上次选站记在 meta，读缓存不额外联网）；`reference_date` 为空表示全部是当天新抓数据。Android APK 与网页 PWA 都支持页内「离线数据」更新：清单多源取最新（原生 Gitee raw / Gitee CORS 清单 / jsDelivr / GitHub raw；网页同域清单 + Gitee CORS 清单 + CDN/GitHub 兜底），首个有效结果到达后只补看 0.7 秒不无限等慢源；数据包主源 Gitee、备源 GitHub，下载失败或 sha256 不符自动换源；静默检查每日最多一次；网页端资源本身仍随部署更新
-- **Gitee 附件限制**：免费仓库附件总配额 1 GiB、单附件 100 MB。当前桌面 zip 约 99 MB（其中 `snapshot.db` 压缩后约 73 MB，占 73%），已接近单附件上限；发布脚本在 >95 MB 时告警、>100 MB 时拒绝上传，需先缩减快照或调整托管。历史附件按保留策略自动清理（各留最新 3 套安装包 / 3 份数据包）
+- **Gitee 附件限制**：免费仓库附件总配额 1 GiB、单附件 100 MB。桌面安装包已拆掉 `snapshot.db`（zip 约 22 MB）；快照以 `snapshot.db.gz` 约 63 MB 单独发布，仍在单附件上限内。发布脚本在 >95 MB 时告警、>100 MB 时拒绝上传；历史附件按保留策略自动清理（每个平台各留最新 3 套安装包 / 3 份数据包 / 3 份桌面快照）
+- **桌面首次启动需要联网下载快照**：首次启动（或本地库里还没有快照标记）会在后台从 Gitee 主源 / GitHub 镜像下载约 63 MB 的 `snapshot.db.gz`，sha256 校验后解压导入；下载期间直接可用在线查询，不阻塞界面；失败时界面显示卡片可重试，下次启动也会自动重试。已有本地数据的老用户升级不受影响
 - 「离线模式」是**不抓新数据**，不是断网保证：它只读本地缓存，未命中的线路直接跳过。想验证完全离线的行为，用开发说明里的 `TP_OFFLINE=1`
 
 ## Roadmap
@@ -326,7 +334,7 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 - [x] 网页 PWA（离线可开、加到主屏幕、分享卡）+ Android APK（物理返回键、离线数据更新）
 - [x] 桌面端自动更新只替换 exe + `_internal`，失败可重试/关闭，不碰同目录个人文件
 - [x] 档位架构 v16：只扫 5 小时档，1–4 小时档由同一批车次派生并分档缓存
-- [x] 离线数据包（GitHub Release）+ 移动静态包一键部署 + 发版前 28 项黑盒体检
+- [x] 离线数据包 + 移动静态包一键部署 + 发版前黑盒体检
 - [x] 覆盖调度分层 SLA + 单轮预算 280，按 `reference_date` 落后比例维护新鲜度
 - [x] 网页 PWA 离线数据热更新（多源清单取最新 + 24h 静默检查，数据发布与发版解耦）
 - [x] 首查等待体验：首条线路即回传渐进点，桌面列表随抓取同步补全（渐进卡片与正式结果同口径）
@@ -335,10 +343,11 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 - [x] 缓存键 v17 带入入口站（meta 提示，不增网络延迟）；缓存维护改为独立连接；超限裁剪补测试
 - [x] CI 补后端单元/集成、前端纯逻辑单测与桌面/移动两套构建；前端 App.vue 拆 composables 与纯模块
 - [x] 发布双源：Gitee 主 / GitHub 备（向后兼容清单 + 桌面/移动客户端回退与多源超时优化）；两平台各保留最新 3 套附件
+- [x] 桌面快照与安装包拆分：安装包 ~99→~22 MB；首次运行后台下载 `snapshot.db.gz`（双源清单 + sha256 + 解压导入 + 失败重试）
 
 待办：
 
-- [ ] 缩减 snapshot.db 体积（剔除未用的大字段/重复 payload；当前压缩后约 73 MB，占安装包 73%）以留足 Gitee 100 MB 单附件余量
+- [ ] 缩减 snapshot.db 体积（剔除未用的大字段/重复 payload；当前 gzip 后约 63 MB）以缩短首次启动下载耗时并留足 Gitee 100 MB 单附件余量
 
 - [ ] 往返组合与过夜可行性（首末班已展示，反向查询 + 当天往返判定）
 - [ ] 按真实查询热度调整 SLA 排序；低产 OD 方向剪枝（需先统计空结果占比，先补匿名城市维度计数）

@@ -59,6 +59,8 @@ DEFAULT_HOST_ARG = "both"
 HOST_CHOICES = ("both", "gitee", "github")
 # 固定 tag 的「最新离线数据清单」Release（Gitee 附件带 ACAO:*，网页 PWA 靠它读清单）
 DATA_MANIFEST_TAG = "data-manifest"
+# 固定 tag 的「桌面首次运行快照清单」Release（桌面客户端靠它发现最新 snapshot.db.gz）
+SNAPSHOT_MANIFEST_TAG = "snapshot-manifest"
 # Gitee 单附件上限按 100 MB 十进制保守拦截（实测 100 MiB 左右；宁早拦截）
 GITEE_ASSET_LIMIT = 100_000_000
 GITEE_ASSET_WARN = 95_000_000

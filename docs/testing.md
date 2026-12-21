@@ -82,6 +82,7 @@ tools/
 | `test_contracts.py` | schema / 版本号 / gradle / 清单 / 首页城市 / 深色主题令牌 的跨文件一致性 |
 | `test_update_apply.py` | 更新脚本只替换 exe + `_internal`（真跑系统脚本验证个人文件不受影响）、结构不对拒绝动手 |
 | `test_update_fallback.py` | 桌面更新：清单多源回退、安装包主源 HTTP 失败/校验不过换镜像、全部失败不留残包 |
+| `test_snapshot_service.py` | 首次运行快照：清单/主源多源回退、真实 gzip 解压 + SQLite 导入、校验失败不落库不留残包、已有标记跳过；本地 HTTP 服务，不连外网 |
 | `test_release_hosts.py` | 双源发版：Gitee 主 URL + GitHub mirrors（向后兼容）、固定 CORS 清单地址、prune 保留最新 3 套且保护 `data-manifest` |
 | `test_script_settings.py` | 数据/构建脚本跟随 config.json 的数据目录，显式 offline=False 优先 |
 | `test_build_queue_sla.py` | 分层 SLA 挑城：逾期比例优先、平局热门优先、SLA 窗口内不刷、skip/缺失城 |
@@ -136,7 +137,7 @@ node tools/layout_audit.mjs --url "http://localhost:4173/?mobile=1" --shots "320
 python tools/check.py --full --blackbox
 ```
 
-它会构建移动静态包 + 桌面包、起两个本地服务和无头 Edge，自动断言 28 项
+它会构建移动静态包 + 桌面包、起两个本地服务和无头 Edge，自动断言 31 项
 （PWA 断网重开、图标/manifest、搜索→结果→返回→最近查询、桌面无 SW、API 直读、
 宽屏静态布局、构建类型标记等）。完整清单、排查方式与替代不了的真机手工项见
 `docs/黑盒测试.md`。改完体检脚本用 `node tools/blackbox_check.mjs --skip-build` 快速重跑。
