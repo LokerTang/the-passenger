@@ -1,14 +1,17 @@
 {
   "schema": 1,
-  "data_version": "202612211232",
-  "generated_at": "2026-12-21 12:32",
-  "url": "https://gitee.com/loker2077/the-passenger/releases/download/snapshot-202612211232/snapshot.db.gz",
-  "sha256": "a85270b57564026dd47f1b543d0f9b7dc9e735afb51f38a29e6d4fac11a9e0e8",
-  "size": 5102121,
-  "raw_size": 29241344,
-  "min_app_version": "0.5.0",
-  "notes": "v0.5.0 瘦身快照（裁剪未用字段，gzip 约 4.9 MB，9717 对线路）",
+  "data_version": "202612211420",
+  "generated_at": "2026-12-21 14:20",
+  "url": "https://gitee.com/loker2077/the-passenger/releases/download/snapshot-202612211420/snapshot.db.gz",
+  "sha256": "77d577ed6383d4ae215016f9007935534b275d3a2b11ba502a1f020d853f31dc",
+  "size": 5116026,
+  "raw_size": 29319168,
+  "slim": true,
+  "slim_version": 1,
+  "kept_fields": 18,
+  "min_app_version": "0.6.0",
+  "notes": "v0.6.0 瘦身快照：保留字段由解析器 SCHEMA 派生，9808 对线路；清单带 slim 元信息，全量母本本地冷备",
   "mirrors": [
-    "https://github.com/LokerTang/the-passenger/releases/download/snapshot-202612211232/snapshot.db.gz"
+    "https://github.com/LokerTang/the-passenger/releases/download/snapshot-202612211420/snapshot.db.gz"
   ]
 }
