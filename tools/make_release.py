@@ -600,6 +600,18 @@ def default_body(version: str, zip_path: Path, digest: str, size: int, apk: Path
     )
 
 
+def render_release_body(body: str, tag: str, host: str) -> str:
+    """Release 正文里的二维码相对引用（`src="qr-link.png"`）换成该平台的附件绝对地址。
+
+    GitHub/Gitee 的 Release 页面不会把相对路径解析到附件，必须写绝对 URL；
+    正文本身仍保持仓库里的相对写法（发到两个平台各自替换，互不串地址）。
+    """
+    if 'src="qr-link.png"' in body:
+        url = release_asset_url(tag, "qr-link.png", host)
+        body = body.replace('src="qr-link.png"', f'src="{url}"')
+    return body
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description="打发布包并（可选）发到 Release（默认双源：Gitee 主 + GitHub 备）"
@@ -720,7 +732,7 @@ def main(argv: list[str] | None = None) -> None:
         token = tokens[h]
         print()
         print(f"→ 发布 {host_label(h)} Release（{tag}）")
-        release = ensure_release(tag, tag, body, token, h)
+        release = ensure_release(tag, tag, render_release_body(body, tag, h), token, h)
         asset = upload_asset(release, zip_path, token, "application/zip", h)
         url = release_asset_url(tag, zip_path.name, h)
         if not verify_asset(asset, size, token, h, url):

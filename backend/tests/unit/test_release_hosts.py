@@ -283,3 +283,18 @@ def test_desktop_spec_does_not_bundle_snapshot():
     datas_block = spec.split("datas = [", 1)[1].split("]", 1)[0]
     assert "snapshot.db" not in datas_block, "snapshot.db 不应再打进 exe"
     assert "stations.csv" in datas_block and "web" in datas_block
+
+
+def test_release_body_qr_relative_becomes_host_absolute_url():
+    """Release 正文里的相对二维码必须按平台替换成绝对附件地址。
+
+    实测发布 v0.5.0 时正文原样上传了 `src="qr-link.png"`：Release 页不解析相对路径，
+    图片裂开；两平台各自的附件 URL 又不同，必须分别替换。
+    """
+    body = '下载见下方\n\n<img src="qr-link.png" width="240" />\n'
+    gh = mr.render_release_body(body, "v0.5.0", "github")
+    gitee = mr.render_release_body(body, "v0.5.0", "gitee")
+    assert 'src="https://github.com/LokerTang/the-passenger/releases/download/v0.5.0/qr-link.png"' in gh
+    assert 'src="https://gitee.com/loker2077/the-passenger/releases/download/v0.5.0/qr-link.png"' in gitee
+    assert 'src="qr-link.png"' not in gh and 'src="qr-link.png"' not in gitee
+    assert mr.render_release_body("没有二维码", "v0.5.0", "github") == "没有二维码"
