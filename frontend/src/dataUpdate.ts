@@ -4,13 +4,15 @@
  * 这里只搬数据、不抓 12306 —— 抓取与聚合仍然在桌面端离线跑完，再把结果打包上传。
  * 数据发布与发版从此解耦：APK 与网页 PWA 都能在应用内自助换一份更新的冷数据。
  *
- * 清单来源（多源取最新版，单源失败不影响其它源）：
+ * 清单来源（多源并行，首个有效结果到达后再等一个很短的补看窗口，取 data_version 最大者）：
  *   · 网页 PWA：同域烘焙的 `mobile-data/manifest.json`（构建时复制，可能滞后）
- *              + jsDelivr / GitHub raw 的仓库镜像（带 ACAO:*，浏览器可 fetch）；
- *              Gitee raw 没有 Access-Control-Allow-Origin，浏览器会被 CORS 拦掉。
- *   · 原生 APK：Gitee raw（国内直连）、jsDelivr、GitHub raw 都行（走 CapacitorHttp
- *              绕开 CORS）；取 data_version 最大的那份，避免某个镜像滞后拖住更新。
- * 数据包本体：Release 附件（Gitee foruda / GitHub release-assets 都带 ACAO:*）。
+ *              + Gitee 固定 Release 附件 `data-manifest/manifest.json`（foruda 带 ACAO:*，
+ *                国内可读；Gitee raw 没有 Access-Control-Allow-Origin，浏览器读不了）
+ *              + jsDelivr / GitHub raw 兜底。
+ *   · 原生 APK：Gitee raw（国内直连，作为主源）→ Gitee CORS 附件 → jsDelivr → GitHub raw
+ *              （走 CapacitorHttp 绕开 CORS）。
+ * 数据包本体：Gitee Release 附件为主（`bundle_url`），GitHub 附件为备（`bundle_mirrors`）；
+ * 任一源下载失败或 sha256 不对就换下一个源。
  *
  * 完整性用字节级 sha256：拿 arraybuffer 而不是 text，避免 Capacitor 对
  * application/json 自动 JSON.parse 再序列化导致字节变化、校验永远不过。
@@ -21,9 +23,13 @@ import { isNativeApp } from './platform'
 import { KEY_INDEX, KEY_MANIFEST, KEY_STATE, cityKey, kvClear, kvGet, kvSetMany } from './dataStore'
 import { resetStaticCache } from './staticdata'
 
-/** 清单地址：Gitee raw（原生 APK 旧通道，国内可达，无 CORS 限制） */
+/** 清单地址：Gitee raw（原生主源，国内可达，无 CORS 限制） */
 export const MANIFEST_URL =
   'https://gitee.com/loker2077/the-passenger/raw/main/mobile-data/manifest.json'
+
+/** Gitee 固定 Release 附件：带 `Access-Control-Allow-Origin: *`，网页 PWA 与原生都可读 */
+export const GITEE_CORS_MANIFEST_URL =
+  'https://gitee.com/loker2077/the-passenger/releases/download/data-manifest/manifest.json'
 
 /** jsDelivr 仓库镜像：带 CORS 头、国内通常可达；推送 manifest 后稍等即生效 */
 export const CDN_MANIFEST_URL =
@@ -35,49 +41,97 @@ export const GITHUB_MANIFEST_URL =
 
 /**
  * 网页（PWA）先读同域那一份 —— 构建时由 vite.config.ts 打进 dist。
- * 它是应用当前版本的快照，可能落后于仓库最新；多源取最新版时由 CDN 补上。
+ * 它是应用当前版本的快照，可能落后于仓库最新；多源取最新版时由其它源补上。
  */
 export const LOCAL_MANIFEST_URL = 'mobile-data/manifest.json'
 
 /**
  * 清单来源按平台拆开：
- *   · 原生 APK：Gitee raw 优先，jsDelivr / GitHub raw 兜底；
- *   · 网页 PWA：同域清单 + CDN + GitHub raw。
+ *   · 原生 APK：Gitee raw 优先 → Gitee CORS 附件 → jsDelivr → GitHub raw 兜底；
+ *   · 网页 PWA：同域清单 + Gitee CORS 附件 + jsDelivr + GitHub raw。
  * 多个来源并行读取，取 data_version 最大的那份（不是「第一个成功」）：
  * 否则某个镜像滞后时会一直返回旧版本，更新永远发现不了。
  */
 export function manifestSources(native: boolean): string[] {
   return native
-    ? [MANIFEST_URL, CDN_MANIFEST_URL, GITHUB_MANIFEST_URL]
-    : [LOCAL_MANIFEST_URL, CDN_MANIFEST_URL, GITHUB_MANIFEST_URL]
+    ? [MANIFEST_URL, GITEE_CORS_MANIFEST_URL, CDN_MANIFEST_URL, GITHUB_MANIFEST_URL]
+    : [LOCAL_MANIFEST_URL, GITEE_CORS_MANIFEST_URL, CDN_MANIFEST_URL, GITHUB_MANIFEST_URL]
 }
 
-/** 逐个并行取清单并选新版；全部失败才抛错（带一条聚合提示） */
+/**
+ * 首个「远端」有效清单到达后最多再等这么久，看其它远端有没有更新的版本。
+ * 避免 GitHub raw 在受限网络里挂起时把整个检查拖到超时；同域内置清单可能滞后，
+ * 只有内置清单成功时不能马上返回，要等远端源（Gitee CORS / CDN）一个等待窗口。
+ */
+const MANIFEST_GRACE_MS = 700
+const LOCAL_ONLY_WAIT_MS = 2500
+
+/** 并行取清单选最新；远端首个有效结果到达后只补看 MANIFEST_GRACE_MS，不无限等慢源 */
 async function fetchBestManifest(urls: string[]): Promise<DataManifest> {
-  const settled = await Promise.allSettled(
-    urls.map(async (url) => {
-      const text = await httpGetText(url)
-      return JSON.parse(text) as DataManifest
-    }),
-  )
-  const valid: DataManifest[] = []
-  for (const r of settled) {
-    if (r.status !== 'fulfilled') continue
-    const m = r.value
-    if (m && typeof m.data_version === 'string' && m.data_version && m.bundle_url) valid.push(m)
-  }
-  if (!valid.length) {
-    const firstErr = settled.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
-    throw new Error(
-      firstErr?.reason instanceof Error ? firstErr.reason.message : '清单读取失败（所有来源均不可达）',
-    )
-  }
-  valid.sort((a, b) => {
-    const na = normalizeVersion(a.data_version)
-    const nb = normalizeVersion(b.data_version)
-    return na < nb ? -1 : na > nb ? 1 : 0
+  return new Promise<DataManifest>((resolve, reject) => {
+    const valid: Array<{ url: string; m: DataManifest }> = []
+    let settled = 0
+    let firstError: unknown = null
+    let grace: ReturnType<typeof setTimeout> | null = null
+    let localWait: ReturnType<typeof setTimeout> | null = null
+    let overall: ReturnType<typeof setTimeout> | null = null
+    let done = false
+
+    const finish = () => {
+      if (done) return
+      done = true
+      if (grace) clearTimeout(grace)
+      if (localWait) clearTimeout(localWait)
+      if (overall) clearTimeout(overall)
+      if (!valid.length) {
+        const msg =
+          firstError instanceof Error ? firstError.message : '清单读取失败（所有来源均不可达）'
+        reject(new Error(msg))
+        return
+      }
+      valid.sort((a, b) => {
+        const na = normalizeVersion(a.m.data_version)
+        const nb = normalizeVersion(b.m.data_version)
+        return na < nb ? -1 : na > nb ? 1 : 0
+      })
+      resolve(valid[valid.length - 1].m)
+    }
+
+    if (!urls.length) {
+      finish()
+      return
+    }
+    // 兜底：所有源都挂起时也要在有限时间内给出结果，不能一直转圈
+    overall = setTimeout(finish, 8000)
+    for (const url of urls) {
+      const isLocal = url === LOCAL_MANIFEST_URL
+      httpGetText(url)
+        .then((text) => {
+          const m = JSON.parse(text) as DataManifest
+          if (!m || typeof m.data_version !== 'string' || !m.data_version || !m.bundle_url) {
+            throw new Error('清单格式不对')
+          }
+          valid.push({ url, m })
+          if (!isLocal) {
+            // 远端结果到手：给其它远端一个短补看窗口后返回（本地已成功过也不影响）
+            if (!grace) {
+              if (localWait) clearTimeout(localWait)
+              grace = setTimeout(finish, MANIFEST_GRACE_MS)
+            }
+          } else if (!grace && !localWait) {
+            // 只有可能滞后的同域内置清单成功：等远端源一个窗口，别直接当最新
+            localWait = setTimeout(finish, LOCAL_ONLY_WAIT_MS)
+          }
+        })
+        .catch((e) => {
+          if (!firstError) firstError = e
+        })
+        .finally(() => {
+          settled += 1
+          if (settled === urls.length) finish()
+        })
+    }
   })
-  return valid[valid.length - 1]
 }
 
 /** 当前客户端认识的包结构版本；服务端 schema 不一致就拒收 */
@@ -95,7 +149,10 @@ export interface DataManifest {
   generated_at: string
   city_count: number
   points: number
+  /** 主下载地址（Gitee 主源；老客户端只认这个字段） */
   bundle_url: string
+  /** 备用下载地址（GitHub 镜像；新客户端失败/校验不过时依次尝试） */
+  bundle_mirrors?: string[]
   sha256: string
   size: number
   min_app_version?: string
@@ -129,8 +186,8 @@ async function httpGetText(url: string): Promise<string> {
     const res = await CapacitorHttp.get({
       url,
       responseType: 'text',
-      connectTimeout: 15000,
-      readTimeout: 60000,
+      connectTimeout: 6000,
+      readTimeout: 8000,
       headers: { 'Cache-Control': 'no-cache' },
     })
     if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`)
@@ -166,7 +223,7 @@ async function httpGetBytes(url: string): Promise<Uint8Array> {
     if (Array.isArray(d)) return Uint8Array.from(d)
     throw new Error('下载内容为空')
   }
-  const r = await fetch(url, { cache: 'no-store' })
+  const r = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(90000) })
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
   return new Uint8Array(await r.arrayBuffer())
 }
@@ -362,25 +419,51 @@ interface Bundle {
   cities: Record<string, any>
 }
 
+/** 数据包下载地址：主源在前，镜像依次在后（去重、过滤空值） */
+export function bundleSources(manifest: Pick<DataManifest, 'bundle_url' | 'bundle_mirrors'>): string[] {
+  const out: string[] = []
+  for (const u of [manifest.bundle_url, ...(manifest.bundle_mirrors || [])]) {
+    if (typeof u === 'string' && u && !out.includes(u)) out.push(u)
+  }
+  return out
+}
+
 /**
  * 下载并应用一份数据包。
  *
- * 顺序刻意如此：先校验通过再写库，任何一步失败都不动现有数据，
- * 用户最坏的情况是「更新没成功，但仍能用旧数据」。
+ * 顺序刻意如此：任一源下载后先校验 sha256，通过才写库；某源失败（网络/校验不过）
+ * 换下一个镜像；全部失败时现有数据不动，用户最坏的情况是「更新没成功，但旧数据还能用」。
  */
 export async function applyUpdate(
   manifest: DataManifest,
   onProgress?: (p: Progress) => void,
 ): Promise<void> {
-  onProgress?.({ phase: 'download', done: 0, total: manifest.size || 0 })
+  const urls = bundleSources(manifest)
+  if (!urls.length) throw new Error('清单里没有下载地址')
 
-  const bytes = await httpGetBytes(manifest.bundle_url)
-  onProgress?.({ phase: 'download', done: bytes.length, total: bytes.length })
+  let bytes: Uint8Array | null = null
+  const errors: string[] = []
+  for (const url of urls) {
+    try {
+      onProgress?.({ phase: 'download', done: 0, total: manifest.size || 0 })
+      const got = await httpGetBytes(url)
+      onProgress?.({ phase: 'download', done: got.length, total: got.length })
 
-  onProgress?.({ phase: 'verify', done: 0, total: 1 })
-  const digest = await sha256Hex(bytes)
-  if (manifest.sha256 && digest !== manifest.sha256.toLowerCase()) {
-    throw new Error('数据包校验失败（可能下载不完整），已保留原有数据')
+      onProgress?.({ phase: 'verify', done: 0, total: 1 })
+      const digest = await sha256Hex(got)
+      if (manifest.sha256 && digest !== manifest.sha256.toLowerCase()) {
+        throw new Error('数据包校验失败（可能下载不完整），已保留原有数据')
+      }
+      bytes = got
+      break
+    } catch (e: any) {
+      errors.push(e?.message || String(e))
+      // 单源失败继续尝试镜像；进度归零，让用户看到换源重试
+      onProgress?.({ phase: 'download', done: 0, total: manifest.size || 0 })
+    }
+  }
+  if (!bytes) {
+    throw new Error(errors.join('；') || '数据包下载失败，已保留原有数据')
   }
 
   const text = new TextDecoder('utf-8').decode(bytes)

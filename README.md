@@ -121,30 +121,41 @@ python backend/scripts/build_queue.py --by sla --budget 280 --dry-run  # 只说�
 ## 发版
 
 ```bash
-# Release 默认发到 GitHub（LokerTang/the-passenger）；旧 Gitee 通道用 --host gitee
+# 默认双源发布：Gitee 主（国内直连）+ GitHub 镜像/备份
+export GITEE_TOKEN=xxxx          # Gitee 令牌（勾 projects 权限）
 export GITHUB_TOKEN=xxxx         # GitHub 令牌；fine-grained 给 Contents 读写，或 classic 勾 repo
 
-python tools/make_release.py 0.4.2             # 只构建：出 zip + 更新 version.json
-python tools/make_release.py 0.4.2 --upload    # 构建 + 提交打 tag + 建 Release 传附件（不推 main）
-python tools/make_release.py 0.4.2 --publish   # 一条命令发完：上面全做 + 推送 main
-python tools/make_release.py 0.4.2 --host gitee --publish   # 旧 Gitee 通道（需 GITEE_TOKEN）
+python tools/make_release.py 0.4.4             # 只构建：出 zip + 更新 version.json
+python tools/make_release.py 0.4.4 --upload    # 构建 + 提交打 tag + 双平台建 Release 传附件（不推 main）
+python tools/make_release.py 0.4.4 --publish   # 一条命令发完：上面全做 + 双平台推 main
+python tools/make_release.py 0.4.4 --host gitee --publish   # 应急单发 Gitee
+python tools/make_release.py 0.4.4 --host github --publish  # 应急单发 GitHub
 ```
 
-产物是 `release/ThePassenger-v0.4.2-win64.zip`，Release 页在
-`github.com/LokerTang/the-passenger/releases`。`--publish` 的顺序是刻意这样排的：
+产物是 `release/ThePassenger-v0.4.4-win64.zip`，Release 页主入口在
+`gitee.com/loker2077/the-passenger/releases`，镜像在 `github.com/LokerTang/the-passenger/releases`。
+`version.json` 的 `page` / `package.url` 永远写 **Gitee 主地址**（老客户端只读这两个字段，
+无需升级就走 Gitee），`page_mirrors` / `package.mirrors` 写 GitHub 备地址（新客户端下载失败时回退）。
+`--publish` 的顺序是刻意这样排的：
 
-1. 提交并推 **tag**（tag 不会触发客户端更新）
-2. 建 Release、上传 zip、验证下载地址返回 200
-3. 最后才推 **main** —— `version.json` 一上线，老用户立刻就能看到新版本
+1. 提交并推 **tag** 到两个平台（tag 不会触发客户端更新）
+2. 双平台建 Release、上传 zip/APK/二维码、各自验证下载地址与大小
+3. 最后才推 **main**（先推 GitHub 镜像、最后推 Gitee 主源）—— `version.json` 一上线，老用户立刻能看到新版本
 
 反过来先推 main 的话，会出现"用户看到更新、点下载却 404"的空窗。同理，重试上传用
 `--upload --skip-build`，复用已有 zip，不重新构建。
+
+> **配额与保留策略**：Gitee 仓库附件配额 1 GB、单附件上限 100 MB（当前桌面 zip 约 99 MB，
+> 接近上限；脚本 >95 MB 告警、>100 MB 直接拒绝上传）。发版成功后会自动清理旧附件：
+> 两个平台都只保留最新 **3 套**应用版本安装包与最新 **3 份**离线数据包；`data-manifest`
+> 固定清单 Release 永不清理。也可手动 `python tools/prune_releases.py [--apply]`（默认只预览）。
 
 > ⚠️ 重发时务必确认 `version.json` 里的 sha256/size 与**实际上传的 zip** 一致。
 > 曾经在 `--skip-build` 下漏提交 version.json，导致清单指向旧包、客户端校验失败；
 > 现在脚本已改为幂等（无变更跳过提交、tag 已存在跳过重打），但仍建议发完核对一次。
 
-客户端只读仓库里的 `version.json`（raw 地址直读），不打 API、不受限流；下载后校验 SHA256，
+客户端只读仓库里的 `version.json`（Gitee raw 主源，失败回退 jsDelivr / GitHub raw），
+不打 API、不受限流；下载优先 Gitee、失败按 `package.mirrors` 换 GitHub 镜像；下载后校验 SHA256，
 替换交给一个独立脚本在退出后执行（exe 自己被锁着，不能原地覆盖）。
 
 > GitHub Release 正文不放网页版 PWA 地址链接，改用二维码：`make_release.py` 会自动把
@@ -161,7 +172,9 @@ python tools/make_release.py 0.4.2 --host gitee --publish   # 旧 Gitee 通道�
    `gradlew assembleDebug`（需 JDK 21 + Android SDK），复制为
    `release/ThePassenger-v0.4.2-android.apk`，随 `make_release.py --apk ...` 一起上传
 3. **离线数据包 + PWA**：`python tools/publish_mobile_data.py --bundle release/mobile-data.json --notes "..."`
-   上传到 GitHub Release（数据包独立 tag `data-<版本>`）并更新 `mobile-data/manifest.json`；
+   双源上传到 Gitee 与 GitHub Release（数据包独立 tag `data-<版本>`，`bundle_url` 写 Gitee、
+   `bundle_mirrors` 写 GitHub）并更新 `mobile-data/manifest.json`；同时覆盖上传 Gitee 固定
+   `data-manifest` Release 里的 `manifest.json`（带 CORS，网页 PWA 读取最新清单用）；
    `make_release.py` 会把 `frontend/dist` 换成桌面包，
    所以之后必须再 `APP_VERSION=0.4.2 npm run build:mobile` 并重新部署 `frontend/dist`，
    最后跑 `node tools/pwa_check.mjs --url "..."` 验收（否则线上会变成桌面版或旧版本）
@@ -284,7 +297,8 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 - 首次查询未缓存的城市会慢：v16 起任何档位首查都按 5 小时档扫描（深圳约 189 组、武汉最多 267 组，0.33 次/秒 + 间歇休息约 10–25 分钟），之后同城换档与重复查询直接命中缓存；换来的是切档 0 请求、五档口径一致。等待期间首条线路完成即回传渐进点，地图与桌面列表随抓取同步补全
 - **一次中转是估算**：只用本地已缓存的别城 OD 拼「A → 枢纽 → C」，两段均限 G/D/C、同站换乘留 20 分钟/同城异站 60 分钟、总时长不超过当前档位，且只替代该档没有直达的城市（每档最多 30 个）。未校验接续购票、站台与当日余票；缓存里没有的枢纽线路不会为它发请求
 - **天气**：Open-Meteo 实时 + 16 天每日预报；30 分钟缓存，上游失败时回落到 24 小时内的旧缓存并标 `stale`。桌面端「晴好优先」按查询日期当天的目的地天气排序（不隐藏任何地方），移动端按当前天气排序；预报窗口外不臆造天气
-- 离线数据档位缓存键为 `v17|城市|入口站|分钟|日期|车种`（入口站由上次选站记在 meta，读缓存不额外联网）；`reference_date` 为空表示全部是当天新抓数据。Android APK 与网页 PWA 都支持页内「离线数据」更新（多源清单取最新：同域/CDN/GitHub raw，静默检查每日最多一次）；网页端资源本身仍随部署更新
+- 离线数据档位缓存键为 `v17|城市|入口站|分钟|日期|车种`（入口站由上次选站记在 meta，读缓存不额外联网）；`reference_date` 为空表示全部是当天新抓数据。Android APK 与网页 PWA 都支持页内「离线数据」更新：清单多源取最新（原生 Gitee raw / Gitee CORS 清单 / jsDelivr / GitHub raw；网页同域清单 + Gitee CORS 清单 + CDN/GitHub 兜底），首个有效结果到达后只补看 0.7 秒不无限等慢源；数据包主源 Gitee、备源 GitHub，下载失败或 sha256 不符自动换源；静默检查每日最多一次；网页端资源本身仍随部署更新
+- **Gitee 附件限制**：免费仓库附件总配额 1 GiB、单附件 100 MB。当前桌面 zip 约 99 MB（其中 `snapshot.db` 压缩后约 73 MB，占 73%），已接近单附件上限；发布脚本在 >95 MB 时告警、>100 MB 时拒绝上传，需先缩减快照或调整托管。历史附件按保留策略自动清理（各留最新 3 套安装包 / 3 份数据包）
 - 「离线模式」是**不抓新数据**，不是断网保证：它只读本地缓存，未命中的线路直接跳过。想验证完全离线的行为，用开发说明里的 `TP_OFFLINE=1`
 
 ## Roadmap
@@ -320,8 +334,11 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 - [x] 天气：16 天每日预报 + 本地持久化缓存/失败回落；桌面与移动「晴好优先」排序、卡片天气标签
 - [x] 缓存键 v17 带入入口站（meta 提示，不增网络延迟）；缓存维护改为独立连接；超限裁剪补测试
 - [x] CI 补后端单元/集成、前端纯逻辑单测与桌面/移动两套构建；前端 App.vue 拆 composables 与纯模块
+- [x] 发布双源：Gitee 主 / GitHub 备（向后兼容清单 + 桌面/移动客户端回退与多源超时优化）；两平台各保留最新 3 套附件
 
 待办：
+
+- [ ] 缩减 snapshot.db 体积（剔除未用的大字段/重复 payload；当前压缩后约 73 MB，占安装包 73%）以留足 Gitee 100 MB 单附件余量
 
 - [ ] 往返组合与过夜可行性（首末班已展示，反向查询 + 当天往返判定）
 - [ ] 按真实查询热度调整 SLA 排序；低产 OD 方向剪枝（需先统计空结果占比，先补匿名城市维度计数）

@@ -170,6 +170,8 @@ export function fetchStats() {
 export interface UpdatePackage {
   name?: string
   url?: string
+  /** 备用下载地址（如 GitHub 镜像）；主源失败/校验不过时由后端依次回退 */
+  mirrors?: string[]
   size?: number
   sha256?: string
 }

@@ -36,6 +36,7 @@ const manifest = {
   city_count: bundle.index.cities.length,
   points: bundle.index.points ?? bundle.points,
   bundle_url: 'https://example.invalid/mobile-data.json',
+  bundle_mirrors: ['https://mirror.invalid/mobile-data.json'],
   sha256: newSha,
   size: newBundleBytes.length,
   min_app_version: '0.3.1',
@@ -43,13 +44,20 @@ const manifest = {
 }
 
 let servedBytes = newBundleBytes
+let mirrorBytes = newBundleBytes
+let primaryStatus = 200
 let manifestStatus = 200
 // 模拟「同域烘焙的旧清单 + CDN 上的新清单」：必须取多源里版本最新的那份
 let staleLocalManifest = false
+// 模拟 GitHub raw 在受限网络里挂起不返回：检查更新不能被它拖住
+let hangGithubRaw = false
 
 globalThis.fetch = (async (input: any) => {
   const url = String(input)
   if (url.includes('manifest.json')) {
+    if (hangGithubRaw && url.includes('raw.githubusercontent.com')) {
+      return await new Promise<Response>(() => {})
+    }
     const isLocal = !/^https?:/.test(url)
     const body = staleLocalManifest && isLocal ? { ...manifest, data_version: '200001010000' } : manifest
     return new Response(JSON.stringify(body), {
@@ -57,8 +65,11 @@ globalThis.fetch = (async (input: any) => {
       headers: { 'Content-Type': 'application/json' },
     })
   }
+  if (url.includes('mirror.invalid/mobile-data.json')) {
+    return new Response(mirrorBytes, { status: 200 })
+  }
   if (url.includes('mobile-data.json')) {
-    return new Response(servedBytes, { status: 200 })
+    return new Response(servedBytes, { status: primaryStatus })
   }
   const path = url.replace(/^https?:\/\/[^/]+\//, '').replace(/^static-data\//, '')
   try {
@@ -71,8 +82,10 @@ globalThis.fetch = (async (input: any) => {
 const {
   MANIFEST_URL,
   LOCAL_MANIFEST_URL,
+  GITEE_CORS_MANIFEST_URL,
   SUPPORTED_SCHEMA,
   manifestSources,
+  bundleSources,
   applyUpdate,
   checkForUpdate,
   currentDataInfo,
@@ -92,16 +105,33 @@ function assert(cond: any, msg: string): void {
 
 // 把清单地址指向本地 mock
 assert(MANIFEST_URL.includes('gitee.com'), '清单地址是 Gitee raw 固定路径')
-
-// 清单来源按平台拆开：APK 只读 Gitee raw（同域相对地址在原生网络层读不到，或读到构建时旧清单）
 assert(
-  manifestSources(true)[0] === MANIFEST_URL && manifestSources(true).length >= 2,
+  GITEE_CORS_MANIFEST_URL.includes('gitee.com') && GITEE_CORS_MANIFEST_URL.includes('data-manifest'),
+  'Gitee 固定 CORS 清单地址指向 data-manifest Release 附件',
+)
+
+// 清单来源按平台拆开：APK 先读 Gitee raw，再读 Gitee CORS 附件 / CDN / GitHub
+assert(
+  manifestSources(true)[0] === MANIFEST_URL &&
+    manifestSources(true).includes(GITEE_CORS_MANIFEST_URL) &&
+    manifestSources(true).length >= 3,
   `原生 App 优先 Gitee 清单并有兜底源（实际 ${JSON.stringify(manifestSources(true))}）`,
 )
 assert(
   manifestSources(false)[0] === LOCAL_MANIFEST_URL &&
+    manifestSources(false).includes(GITEE_CORS_MANIFEST_URL) &&
     manifestSources(false).some((u) => u.includes('jsdelivr.net')),
-  `网页 PWA 读同域清单 + 带 CORS 的 CDN 镜像（实际 ${JSON.stringify(manifestSources(false))}）`,
+  `网页 PWA 读同域清单 + Gitee CORS 清单 + CDN 兜底（实际 ${JSON.stringify(manifestSources(false))}）`,
+)
+assert(
+  bundleSources(manifest).join(',') ===
+    'https://example.invalid/mobile-data.json,https://mirror.invalid/mobile-data.json',
+  `下载源按主源、镜像排序（实际 ${JSON.stringify(bundleSources(manifest))}）`,
+)
+assert(
+  bundleSources({ bundle_url: 'https://a/x', bundle_mirrors: ['https://a/x', '', 'https://b/x'] }).join(',') ===
+    'https://a/x,https://b/x',
+  '下载源会去重并过滤空值',
 )
 
 const before = await currentDataInfo()
@@ -116,8 +146,10 @@ assert(!r1.error, `检测无错误${r1.error ? '：' + r1.error : ''}`)
 assert(r1.hasUpdate, '识别到有新数据')
 assert(r1.remote?.data_version === NEW_VERSION, `多源取最新版（实际 ${r1.remote?.data_version}）`)
 
-// 2. 校验失败必须不落库
-servedBytes = Buffer.concat([newBundleBytes, Buffer.from(' ')])
+// 2. 主源与镜像都校验失败时必须拒绝落库
+const badBytes = Buffer.concat([newBundleBytes, Buffer.from(' ')])
+servedBytes = badBytes
+mirrorBytes = badBytes
 const badManifestSha = manifest.sha256
 let failed = ''
 try {
@@ -130,8 +162,26 @@ const afterBad = await currentDataInfo()
 assert(afterBad?.source === 'builtin', '校验失败后仍是内置数据，没被污染')
 assert(manifest.sha256 === badManifestSha, '清单未被测试改动')
 
+// 2.5 主源 HTTP 失败 / 主源内容损坏 → 自动换镜像并校验通过
+servedBytes = newBundleBytes
+mirrorBytes = newBundleBytes
+primaryStatus = 500
+await applyUpdate(manifest, () => {})
+let afterMirror = await currentDataInfo()
+assert(afterMirror?.source === 'remote' && afterMirror?.data_version === NEW_VERSION, '主源 500 时回退镜像安装成功')
+primaryStatus = 200
+await resetToBuiltin()
+servedBytes = badBytes
+mirrorBytes = newBundleBytes
+await applyUpdate(manifest, () => {})
+afterMirror = await currentDataInfo()
+assert(afterMirror?.source === 'remote' && afterMirror?.data_version === NEW_VERSION, '主源 sha256 不符时换镜像成功')
+await resetToBuiltin()
+assert((await currentDataInfo())?.source === 'builtin', '回退内置后继续后续用例')
+
 // 3. 正常安装
 servedBytes = newBundleBytes
+mirrorBytes = newBundleBytes
 const phases: string[] = []
 await applyUpdate(manifest, (p) => {
   if (!phases.includes(p.phase)) phases.push(p.phase)
@@ -163,6 +213,15 @@ manifest.schema = futureSchema
 // 4. 版本相同就不该提示更新
 const r2 = await checkForUpdate(true)
 assert(!r2.hasUpdate, '已是该版本时不再提示更新')
+
+// 4.5 GitHub raw 挂起时，检查更新靠补看窗口尽快返回，不等它超时
+hangGithubRaw = true
+const t0 = Date.now()
+const rHang = await checkForUpdate(true)
+const cost = Date.now() - t0
+hangGithubRaw = false
+assert(!rHang.error && rHang.remote?.data_version === NEW_VERSION, `慢源挂起仍能取到清单（${rHang.error || 'ok'}）`)
+assert(cost < 4000, `慢源挂起时检查更新不被拖到超时（耗时 ${cost}ms）`)
 
 // 5. 回退
 await resetToBuiltin()

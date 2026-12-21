@@ -1,8 +1,4 @@
-"""发版工具默认目标：GitHub（Gitee 仅保留为 --host gitee 的旧通道）。
-
-这些断言防止再次出现「代码推了 GitHub、Release 附件却发到 Gitee」或改默认 host
-后下载地址/版本清单仍指向旧域名的回归。
-"""
+"""发版工具：默认双源（Gitee 主 + GitHub 备）、向后兼容字段与保留策略。"""
 from __future__ import annotations
 
 import json
@@ -14,14 +10,19 @@ if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
 import make_release as mr  # noqa: E402
+import prune_releases as pr  # noqa: E402
+import publish_mobile_data as pmd  # noqa: E402
 
 
-def test_default_release_host_is_github():
-    assert mr.DEFAULT_HOST == "github"
-    assert mr.GH_REPO == "LokerTang/the-passenger"
+def test_default_release_is_gitee_primary_github_mirror():
+    assert mr.PRIMARY_HOST == "gitee" and mr.MIRROR_HOST == "github"
+    assert mr.DEFAULT_HOST == "gitee"
+    assert mr.resolve_hosts() == ("gitee", "github")
     args = mr.build_parser().parse_args(["0.4.4"])
-    assert args.host == "github"
-    assert mr.build_parser().parse_args(["0.4.4", "--host", "gitee"]).host == "gitee"
+    assert args.host == "both"
+    assert mr.resolve_hosts(args.host) == ("gitee", "github")
+    assert mr.resolve_hosts("gitee") == ("gitee",)
+    assert mr.resolve_hosts("github") == ("github",)
 
 
 def test_release_urls_follow_host():
@@ -40,11 +41,14 @@ def test_release_urls_follow_host():
         mr.release_asset_url("data-202612210853", "mobile-data.json", "github")
         == "https://github.com/LokerTang/the-passenger/releases/download/data-202612210853/mobile-data.json"
     )
-    # 旧 Gitee 通道保持原地址
     assert (
         mr.release_asset_url("v0.4.4", "app.zip", "gitee")
         == "https://gitee.com/loker2077/the-passenger/releases/download/v0.4.4/app.zip"
     )
+    assert (
+        mr.release_asset_url("data-202612210853", "mobile-data.json")
+        == "https://gitee.com/loker2077/the-passenger/releases/download/data-202612210853/mobile-data.json"
+    ), "默认下载地址必须是 Gitee 主源"
 
 
 def test_token_env_prefers_github(monkeypatch):
@@ -59,28 +63,154 @@ def test_token_env_prefers_github(monkeypatch):
     assert mr.token_from_env("gitee") == "gt-token"
 
 
-def test_write_manifest_points_to_selected_host(tmp_path, monkeypatch):
+def test_write_manifest_dual_host_is_backward_compatible(tmp_path, monkeypatch):
     monkeypatch.setattr(mr, "ROOT", tmp_path)
     zip_path = tmp_path / "ThePassenger-v0.4.4-win64.zip"
     zip_path.write_bytes(b"x")
 
-    meta = mr.write_manifest("0.4.4", zip_path, "abc", 1)
+    meta = mr.write_manifest("0.4.4", zip_path, "abc", 1, hosts=("gitee", "github"))
     saved = json.loads((tmp_path / "version.json").read_text(encoding="utf-8"))
     assert saved == meta
-    assert meta["page"] == "https://github.com/LokerTang/the-passenger/releases/tag/v0.4.4"
+    # 老客户端只读 page / package.url：必须是 Gitee
+    assert meta["page"] == "https://gitee.com/loker2077/the-passenger/releases/tag/v0.4.4"
     assert meta["package"]["url"] == (
-        "https://github.com/LokerTang/the-passenger/releases/download/v0.4.4/"
+        "https://gitee.com/loker2077/the-passenger/releases/download/v0.4.4/"
         "ThePassenger-v0.4.4-win64.zip"
     )
+    assert meta["package"]["name"] == "ThePassenger-v0.4.4-win64.zip"
+    assert meta["package"]["sha256"] == "abc" and meta["package"]["size"] == 1
+    # 新客户端才认识的回退地址
+    assert meta["page_mirrors"] == [
+        "https://github.com/LokerTang/the-passenger/releases/tag/v0.4.4"
+    ]
+    assert meta["package"]["mirrors"] == [
+        "https://github.com/LokerTang/the-passenger/releases/download/v0.4.4/"
+        "ThePassenger-v0.4.4-win64.zip"
+    ]
 
-    gitee = mr.write_manifest("0.4.4", zip_path, "abc", 1, host="gitee")
-    assert gitee["page"] == "https://gitee.com/loker2077/the-passenger/releases/tag/v0.4.4"
-    assert gitee["package"]["url"].startswith("https://gitee.com/loker2077/the-passenger/")
+    single = mr.write_manifest("0.4.4", zip_path, "abc", 1, host="github")
+    assert single["page"].startswith("https://github.com/LokerTang/the-passenger/")
+    assert "page_mirrors" not in single and "mirrors" not in single["package"]
+
+
+def test_build_manifest_has_gitee_primary_and_github_mirror():
+    kwargs = dict(
+        schema=3,
+        version="202612211200",
+        generated_at="2026-12-21 12:00",
+        city_count=29,
+        points=7779,
+        tag="data-202612211200",
+        bundle_name="mobile-data.json",
+        digest="abc",
+        size=100,
+        min_app_version="0.3.1",
+        notes="测试",
+    )
+    both = pmd.build_manifest(hosts=("gitee", "github"), **kwargs)
+    assert both["bundle_url"] == (
+        "https://gitee.com/loker2077/the-passenger/releases/download/"
+        "data-202612211200/mobile-data.json"
+    )
+    assert both["bundle_mirrors"] == [
+        "https://github.com/LokerTang/the-passenger/releases/download/"
+        "data-202612211200/mobile-data.json"
+    ]
+    # 老客户端字段保持不变
+    assert both["sha256"] == "abc" and both["size"] == 100
+
+    only_gitee = pmd.build_manifest(hosts=("gitee",), **kwargs)
+    assert "bundle_mirrors" not in only_gitee
+
+
+def _rel(tag: str, day: int, assets: list[tuple[int, str, int]]) -> dict:
+    return {
+        "id": f"id-{tag}",
+        "tag_name": tag,
+        "created_at": f"2026-12-{day:02d}T00:00:00Z",
+        "assets": [{"id": a, "name": n, "size": s} for a, n, s in assets],
+    }
+
+
+def test_prune_plan_keeps_latest_three_and_protects_manifest_release():
+    releases = [
+        _rel("v0.4.1", 1, [(1, "ThePassenger-v0.4.1-win64.zip", 100), (2, "ThePassenger-v0.4.1-android.apk", 10)]),
+        _rel("v0.4.2", 2, [(3, "ThePassenger-v0.4.2-win64.zip", 100)]),
+        _rel("v0.4.3", 3, [(4, "ThePassenger-v0.4.3-win64.zip", 100)]),
+        _rel("v0.4.4", 4, [(5, "ThePassenger-v0.4.4-win64.zip", 100)]),
+        _rel("v0.4.5", 5, [(6, "ThePassenger-v0.4.5-win64.zip", 100)]),
+        _rel("data-202612010000", 1, [(7, "mobile-data.json", 3)]),
+        _rel("data-202612020000", 2, [(8, "mobile-data.json", 3)]),
+        _rel("data-202612030000", 3, [(9, "mobile-data.json", 3)]),
+        _rel("data-202612040000", 4, [(10, "mobile-data.json", 3)]),
+        _rel("data-manifest", 5, [(11, "manifest.json", 1)]),
+    ]
+    plan = pr.plan_prune("gitee", releases, keep=3, keep_data=3)
+    deleted = [(p["tag"], p["asset_id"]) for p in plan]
+    assert ("v0.4.1", 1) in deleted and ("v0.4.1", 2) in deleted, "老版本整套安装包都清"
+    assert ("v0.4.2", 3) in deleted
+    assert all(tag not in ("v0.4.3", "v0.4.4", "v0.4.5") for tag, _ in deleted), "最新 3 套保留"
+    assert ("data-202612010000", 7) in deleted, "最旧数据包清理"
+    assert all(tag not in ("data-202612020000", "data-202612030000", "data-202612040000") for tag, _ in deleted)
+    assert all(tag != "data-manifest" for tag, _ in deleted), "固定 CORS 清单 Release 永不清理"
+    assert all(p["host"] == "gitee" for p in plan)
+
+    # GitHub 用同一套规则，互不影响
+    plan_gh = pr.plan_prune("github", releases, keep=3, keep_data=3)
+    assert len(plan_gh) == len(plan) and all(p["host"] == "github" for p in plan_gh)
 
 
 def test_release_notes_use_qr_instead_of_pwa_link():
-    """GitHub Release 正文不放网页版 PWA 地址链接，只贴二维码（自动作为附件上传）。"""
+    """Release 正文不放网页版 PWA 地址链接，只贴二维码（自动作为附件上传）。"""
     notes = (ROOT / "docs" / "release-notes-0.4.3.md").read_text(encoding="utf-8")
     assert "rail-weekend-trip.app.workbuddy.host" not in notes
     assert "qr-link.png" in notes
     assert mr.PWA_QR.exists(), "docs/qr-link.png 必须在，发版时会自动作为 release 附件上传"
+
+
+def test_prune_lists_github_with_repo_prefix_and_query_params(monkeypatch):
+    """真实冒烟踩过的坑：GitHub 列表少了 /repos/<repo> 前缀会 404；
+    per_page 必须走 params 传递，拼进 path 会被 httpx 合并/丢弃后只拿到默认 20 条。"""
+    import httpx
+
+    seen: dict = {}
+
+    class Resp:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return []
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get(self, url, params=None, **kw):
+            seen["url"] = url
+            seen["params"] = params
+            return Resp()
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    assert pr._fetch_json("github", "/releases", "tok", params={"per_page": 100, "page": 2}) == []
+    assert seen["url"] == "https://api.github.com/repos/LokerTang/the-passenger/releases"
+    assert seen["params"] == {"per_page": 100, "page": 2}
+
+    pr._fetch_json("gitee", "/releases", "gtok", params={"per_page": 100, "page": 1})
+    assert seen["url"] == "https://gitee.com/api/v5/repos/loker2077/the-passenger/releases"
+    assert seen["params"] == {"per_page": 100, "page": 1, "access_token": "gtok"}
+
+    calls = []
+    monkeypatch.setattr(
+        pr,
+        "_fetch_json",
+        lambda host, path, token, params=None: (calls.append((path, params)) or []),
+    )
+    assert pr.list_releases("github", "tok") == []
+    assert calls == [("/releases", {"per_page": 100, "page": 1})]

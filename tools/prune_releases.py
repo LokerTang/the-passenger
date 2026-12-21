@@ -1,103 +1,263 @@
-"""清理 Gitee Release 的历史安装包，腾出附件配额。
+"""清理历史 Release 附件，控制 Gitee 1GB 配额与 GitHub 仓库体积（默认双平台）。
 
-仓库附件配额只有 1 GB，而每个 Windows 包 36～98 MB —— 十几版就把配额吃满，
-新版本会在上传时被拦（报「文件大小已超出仓库附件配额：1 GB」）。0.4.0 就是
-这么被卡住的。
-
-清的是二进制附件（win64.zip / android.apk），**Release 说明、tag、源代码归档都留着**：
-老版本页面还在、笔记还在，只是下载按钮没了 —— 想要旧版的人本来就该用最新版。
+保留策略（两个平台各自独立计算，默认都只留最新 3 套）：
+  · 应用版本 Release（tag 以 `v` 开头）：只保留最新 `--keep` 套（默认 3）的附件，
+    更早版本的 zip / apk / 二维码等附件删除；
+  · 离线数据 Release（tag 以 `data-` 开头且不是固定清单 `data-manifest`）：
+    只保留最新 `--keep-data` 份（默认 3）的 mobile-data.json，更早的删除；
+  · 固定清单 Release `data-manifest` 与其他未知 tag 一律不动（它只存当前 manifest.json）；
+  · **Release 说明、tag、源码归档都保留**：老版本页面还在、说明还在，只是下载按钮没了；
+  · 当前 `version.json` / `mobile-data/manifest.json` 指向的最新附件永远在保留窗口内。
 
 用法：
-  python tools/prune_releases.py                    # 只看会删什么（默认不动手）
-  python tools/prune_releases.py --keep 3 --apply    # 真删，只留最近 3 套安装包
-  python tools/prune_releases.py --keep 3 --apply --token xxx
+  python tools/prune_releases.py                      # 预览两个平台会删什么（默认不动手）
+  python tools/prune_releases.py --apply              # 真删，各自只留最新 3 套
+  python tools/prune_releases.py --keep 3 --keep-data 3 --apply
+  python tools/prune_releases.py --host gitee --apply
 
-刻意不动的：`mobile-data.json`（离线数据包，老客户端靠它更新数据）。
+令牌从环境变量读：GITEE_TOKEN、GITHUB_TOKEN（或 GH_TOKEN）。
 """
 
 from __future__ import annotations
 
 import argparse
-import json
-import os
-import urllib.error
-import urllib.request
+import sys
+from pathlib import Path
 
-REPO = "loker2077/the-passenger"
-API = "https://gitee.com/api/v5"
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
 
+import make_release as mr  # noqa: E402
 
-def call(method: str, path: str, token: str):
-    req = urllib.request.Request(f"{API}/repos/{REPO}{path}", method=method)
-    req.add_header("User-Agent", "ThePassenger-prune")
-    sep = "&" if "?" in path else "?"
-    req.full_url = f"{req.full_url}{sep}access_token={token}"
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            body = r.read().decode("utf-8")
-            return r.status, (json.loads(body) if body.strip() else None)
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode("utf-8", "replace")[:300]
+KEEP_DEFAULT = 3
+KEEP_DATA_DEFAULT = 3
+PROTECTED_TAGS = {mr.DATA_MANIFEST_TAG}
 
 
-def is_package(name: str) -> bool:
-    return name.endswith("-win64.zip") or name.endswith("-android.apk")
+# ------------------------------------------------------------------ #
+# 纯逻辑：按保留策略算出待删附件（便于单测）
+# ------------------------------------------------------------------ #
+def plan_prune(
+    host: str,
+    releases: list[dict],
+    keep: int = KEEP_DEFAULT,
+    keep_data: int = KEEP_DATA_DEFAULT,
+) -> list[dict]:
+    """返回待删除附件列表：[{host, tag, release_id, asset_id, name, size}]。
+
+    releases 需已归一化为 [{id, tag_name, created_at, assets:[{id,name,size}]}]。
+    """
+    ordered = sorted(
+        releases,
+        key=lambda r: (str(r.get("created_at") or ""), str(r.get("tag_name") or "")),
+        reverse=True,
+    )
+    out: list[dict] = []
+    app_kept = 0
+    data_kept = 0
+    for rel in ordered:
+        tag = str(rel.get("tag_name") or "")
+        assets = rel.get("assets") or []
+        if not assets or tag in PROTECTED_TAGS:
+            continue
+        if tag.startswith("v"):
+            if app_kept < keep:
+                app_kept += 1
+                continue
+        elif tag.startswith("data-"):
+            if data_kept < keep_data:
+                data_kept += 1
+                continue
+        else:
+            continue
+        for asset in assets:
+            if not asset.get("id"):
+                continue
+            out.append(
+                {
+                    "host": host,
+                    "tag": tag,
+                    "release_id": rel.get("id"),
+                    "asset_id": asset.get("id"),
+                    "name": asset.get("name", ""),
+                    "size": int(asset.get("size") or 0),
+                }
+            )
+    return out
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--keep", type=int, default=3, help="保留最近几套安装包（默认 3）")
+# ------------------------------------------------------------------ #
+# 平台接口
+# ------------------------------------------------------------------ #
+def _fetch_json(host: str, path: str, token: str, params: dict | None = None):
+    import httpx
+
+    params = dict(params or {})
+    if host == "github":
+        url = f"{mr.GH_API}/repos/{mr.GH_REPO}{path}"
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "ThePassenger-prune",
+        }
+    else:
+        url = f"{mr.GITEE_API}/repos/{mr.GITEE_REPO}{path}"
+        params["access_token"] = token
+        headers = {"User-Agent": "ThePassenger-prune"}
+    with httpx.Client(timeout=30.0, follow_redirects=True, headers=headers) as cli:
+        resp = cli.get(url, params=params)
+    if resp.status_code != 200:
+        raise RuntimeError(f"读取 {host} 列表失败：HTTP {resp.status_code} {resp.text[:200]}")
+    data = resp.json()
+    return data if isinstance(data, list) else []
+
+
+def list_releases(host: str, token: str) -> list[dict]:
+    """列出全部 Release 并归一化附件（Gitee 的附件需另查 attach_files 才带 id/size）。"""
+    raw: list[dict] = []
+    for page in range(1, 11):
+        chunk = _fetch_json(host, "/releases", token, params={"per_page": 100, "page": page})
+        raw.extend(chunk)
+        if len(chunk) < 100:
+            break
+
+    out: list[dict] = []
+    for rel in raw:
+        assets: list[dict] = []
+        if host == "github":
+            for a in rel.get("assets") or []:
+                if a.get("id"):
+                    assets.append(
+                        {"id": a.get("id"), "name": a.get("name", ""), "size": a.get("size", 0)}
+                    )
+        else:
+            files = _fetch_json(host, f"/releases/{rel.get('id')}/attach_files", token)
+            for f in files:
+                if f.get("id"):
+                    assets.append(
+                        {"id": f.get("id"), "name": f.get("name", ""), "size": f.get("size", 0)}
+                    )
+        out.append(
+            {
+                "id": rel.get("id"),
+                "tag_name": rel.get("tag_name") or rel.get("tag") or "",
+                "created_at": rel.get("created_at") or "",
+                "assets": assets,
+            }
+        )
+    return out
+
+
+def delete_asset(host: str, item: dict, token: str) -> tuple[bool, str]:
+    import httpx
+
+    if host == "github":
+        url = f"{mr.GH_API}/repos/{mr.GH_REPO}/releases/assets/{item['asset_id']}"
+        headers = {"Authorization": f"Bearer {token}", "User-Agent": "ThePassenger-prune"}
+        with httpx.Client(timeout=30.0, follow_redirects=True, headers=headers) as cli:
+            resp = cli.delete(url)
+    else:
+        url = (
+            f"{mr.GITEE_API}/repos/{mr.GITEE_REPO}/releases/{item['release_id']}"
+            f"/attach_files/{item['asset_id']}"
+        )
+        with httpx.Client(timeout=30.0, follow_redirects=True) as cli:
+            resp = cli.delete(url, params={"access_token": token})
+    ok = resp.status_code in (200, 204, 404)
+    return ok, "" if ok else f"HTTP {resp.status_code} {resp.text[:160]}"
+
+
+def prune_hosts(
+    hosts: tuple[str, ...] | list[str],
+    keep: int = KEEP_DEFAULT,
+    keep_data: int = KEEP_DATA_DEFAULT,
+    apply: bool = False,
+    tokens: dict[str, str] | None = None,
+) -> list[dict]:
+    """按保留策略清理给定平台的附件；apply=False 只返回计划不删除。"""
+    plans: list[dict] = []
+    for host in hosts:
+        token = (tokens or {}).get(host) or mr.token_from_env(host)
+        if not token:
+            raise RuntimeError(f"缺少 {host} 令牌（{mr.token_help(host)}）")
+        releases = list_releases(host, token)
+        plans.extend(plan_prune(host, releases, keep=keep, keep_data=keep_data))
+    if not apply:
+        return plans
+    for item in plans:
+        host = item["host"]
+        token = (tokens or {}).get(host) or mr.token_from_env(host)
+        ok, err = delete_asset(host, item, token)
+        item["deleted"] = ok
+        if not ok:
+            item["error"] = err
+    return plans
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="清理历史 Release 附件（默认双平台；保留最新 N 套）")
+    ap.add_argument(
+        "--host",
+        choices=mr.HOST_CHOICES,
+        default=mr.DEFAULT_HOST_ARG,
+        help="清理目标：both（默认）/ gitee / github",
+    )
+    ap.add_argument(
+        "--keep", type=int, default=KEEP_DEFAULT, help="应用版本 Release 保留几套安装包（默认 3）"
+    )
+    ap.add_argument(
+        "--keep-data",
+        type=int,
+        default=KEEP_DATA_DEFAULT,
+        help="离线数据 Release 保留最近几份数据包（默认 3）",
+    )
     ap.add_argument("--apply", action="store_true", help="真的删除（默认只预览）")
-    ap.add_argument("--token", default=os.environ.get("GITEE_TOKEN", "").strip())
-    args = ap.parse_args()
+    ap.add_argument("--token", default="", help="Gitee 令牌（可选；默认读 GITEE_TOKEN）")
+    args = ap.parse_args(argv)
 
-    if not args.token:
-        raise SystemExit("需要 GITEE_TOKEN（勾 projects 权限）")
+    hosts = mr.resolve_hosts(args.host)
+    tokens: dict[str, str] = {}
+    for h in hosts:
+        tok = (args.token if h == "gitee" and args.token else "") or mr.token_from_env(h)
+        if not tok:
+            raise SystemExit(mr.token_help(h))
+        tokens[h] = tok
 
-    status, rels = call("GET", "/releases?per_page=100", args.token)
-    if status != 200 or not isinstance(rels, list):
-        raise SystemExit(f"读取 Release 失败：HTTP {status} {rels}")
+    try:
+        plan = prune_hosts(hosts, keep=args.keep, keep_data=args.keep_data, apply=False, tokens=tokens)
+    except RuntimeError as exc:
+        raise SystemExit(str(exc))
 
-    # 按创建时间排，新的在前；只有带安装包的版本参与「保留 N 套」的计数
-    rels = sorted(rels, key=lambda r: r.get("created_at") or "", reverse=True)
-
-    plan: list[tuple[str, int, int, str, int]] = []  # tag, release_id, file_id, name, size
-    kept: list[str] = []
-    for r in rels:
-        st, files = call("GET", f"/releases/{r['id']}/attach_files", args.token)
-        if st != 200 or not isinstance(files, list):
-            raise SystemExit(f"读取 {r['tag_name']} 附件失败：HTTP {st} {files}")
-        pkgs = [f for f in files if is_package(f.get("name", ""))]
-        if not pkgs:
-            continue
-        if len(kept) < args.keep:
-            kept.append(r["tag_name"])
-            continue
-        for f in pkgs:
-            plan.append((r["tag_name"], r["id"], f["id"], f["name"], f.get("size", 0)))
-
-    print(f"保留（最近 {args.keep} 套）：{', '.join(kept) or '无'}")
     if not plan:
-        print("没有需要清理的安装包")
+        print("没有需要清理的附件")
         return 0
-    freed = sum(p[4] for p in plan)
-    print(f"待删除 {len(plan)} 个安装包，释放 {freed / 1048576:.1f} MB：")
-    for tag, _, _, name, size in plan:
-        print(f"  {tag:<14}{size / 1048576:>7.1f} MB  {name}")
+
+    by_host: dict[str, list[dict]] = {}
+    for item in plan:
+        by_host.setdefault(item["host"], []).append(item)
+    total = sum(item["size"] for item in plan)
+    print(f"待删除 {len(plan)} 个附件，预计释放 {total / 1048576:.1f} MB：")
+    for host, items in by_host.items():
+        print(
+            f"[{mr.host_label(host)}] {len(items)} 个，"
+            f"{sum(i['size'] for i in items) / 1048576:.1f} MB"
+        )
+        for it in items:
+            print(f"  {it['tag']:<16}{it['size'] / 1048576:>7.1f} MB  {it['name']}")
 
     if not args.apply:
         print("\n预览模式，没有删除。确认无误后加 --apply")
         return 0
 
-    print()
-    failed = 0
-    for tag, rid, fid, name, _ in plan:
-        st, body = call("DELETE", f"/releases/{rid}/attach_files/{fid}", args.token)
-        ok = st in (200, 204)
-        print(f"  {'✔' if ok else '✘'} {tag:<14}{name}" + ("" if ok else f"  HTTP {st} {body}"))
-        failed += 0 if ok else 1
-
-    print(f"\n完成：删除 {len(plan) - failed} 个，失败 {failed} 个")
+    results = prune_hosts(hosts, keep=args.keep, keep_data=args.keep_data, apply=True, tokens=tokens)
+    failed = [r for r in results if not r.get("deleted")]
+    for r in results:
+        mark = "✔" if r.get("deleted") else "✘"
+        suffix = "" if r.get("deleted") else f"  {r.get('error', '')}"
+        print(f"  {mark} [{r['host']}] {r['tag']}  {r['name']}{suffix}")
+    print(f"\n完成：删除 {len(results) - len(failed)} 个，失败 {len(failed)} 个")
     return 1 if failed else 0
 
 

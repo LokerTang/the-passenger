@@ -1,18 +1,22 @@
 """打发布包：构建前端与 exe → 压 zip → 生成 version.json（含 SHA256）→（可选）发 Release。
 
-默认发布目标是 **GitHub**（`LokerTang/the-passenger`）；Gitee 保留为旧通道（`--host gitee`）。
+默认**双源发布**：Gitee 为主（国内直连），GitHub 为镜像/备份。
+  · version.json 的 page / package.url 写 Gitee（老客户端无需升级也会走 Gitee）；
+    page_mirrors / package.mirrors 放 GitHub（新客户端失败时回退）。
+  · 两个平台都上传附件并核验通过后，才推 main 让新版本生效。
 
 用法：
   python tools/make_release.py 0.4.4              # 只构建，产物留在本地
-  python tools/make_release.py 0.4.4 --upload     # 构建 + 提交打 tag + 建 Release 上传附件（不推 main）
+  python tools/make_release.py 0.4.4 --upload     # 构建 + 提交打 tag + 双平台建 Release 传附件（不推 main）
   python tools/make_release.py 0.4.4 --publish    # 一条命令发完：提交、打 tag、上传、验证、推 main
   python tools/make_release.py 0.4.4 --upload --skip-build   # 重试用：复用已有的 zip
-  python tools/make_release.py 0.4.4 --host gitee --publish  # 旧 Gitee 发布通道
+  python tools/make_release.py 0.4.4 --host gitee --publish   # 只发 Gitee（应急单发）
+  python tools/make_release.py 0.4.4 --host github --publish  # 只发 GitHub
 
-上传需要 GitHub 令牌，从环境变量读（优先级 GITHUB_TOKEN，其次 GH_TOKEN）：
+上传需要两个令牌，从环境变量读：
   export GITHUB_TOKEN=github_pat_xxxx    # fine-grained 需给本仓库 Contents: Read and write
   或 export GITHUB_TOKEN=ghp_xxxx        # classic 需 repo 权限
-Gitee 通道仍读 GITEE_TOKEN。
+  export GITEE_TOKEN=xxxx                # Gitee 令牌（勾 projects）
 GitHub Release 正文不放网页版 PWA 地址链接，改用二维码（自动上传 docs/qr-link.png，
 正文里贴 release 附件地址 .../releases/download/v<版本>/qr-link.png）。
 
@@ -46,9 +50,33 @@ GITEE_API = "https://gitee.com/api/v5"
 GH_REPO = "LokerTang/the-passenger"
 GH_API = "https://api.github.com"
 GH_UPLOADS = "https://uploads.github.com"
-DEFAULT_HOST = "github"
+# 主源 Gitee（国内可达），镜像 GitHub。单发时用 --host gitee/github。
+PRIMARY_HOST = "gitee"
+MIRROR_HOST = "github"
+DEFAULT_HOSTS = (PRIMARY_HOST, MIRROR_HOST)
+DEFAULT_HOST = PRIMARY_HOST
+DEFAULT_HOST_ARG = "both"
+HOST_CHOICES = ("both", "gitee", "github")
+# 固定 tag 的「最新离线数据清单」Release（Gitee 附件带 ACAO:*，网页 PWA 靠它读清单）
+DATA_MANIFEST_TAG = "data-manifest"
+# Gitee 单附件上限按 100 MB 十进制保守拦截（实测 100 MiB 左右；宁早拦截）
+GITEE_ASSET_LIMIT = 100_000_000
+GITEE_ASSET_WARN = 95_000_000
 # GitHub Release 正文不放网页版 PWA 地址链接，改为贴二维码；上传时自动作为附件带上
 PWA_QR = ROOT / "docs" / "qr-link.png"
+
+
+def resolve_hosts(value: str = DEFAULT_HOST_ARG) -> tuple[str, ...]:
+    """把 CLI 的 --host 解析成有序发布目标：both → (gitee, github)。"""
+    if value == "both":
+        return DEFAULT_HOSTS
+    if value in ("gitee", "github"):
+        return (value,)
+    raise SystemExit(f"未知发布目标：{value!r}（可选：{', '.join(HOST_CHOICES)}）")
+
+
+def host_label(host: str) -> str:
+    return "GitHub" if host == "github" else "Gitee"
 
 
 # ------------------------------------------------------------------ #
@@ -144,21 +172,34 @@ def token_help(host: str = DEFAULT_HOST) -> str:
 
 
 def write_manifest(
-    version: str, zip_path: Path, digest: str, size: int, host: str = DEFAULT_HOST
+    version: str,
+    zip_path: Path,
+    digest: str,
+    size: int,
+    host: str = PRIMARY_HOST,
+    hosts: tuple[str, ...] | list[str] | None = None,
 ) -> dict:
+    """写 version.json：主 URL 用 hosts[0]（默认 Gitee，老客户端直接可用），
+    其余主机写进 mirrors（新客户端失败时回退）。向后兼容旧版单字段格式。"""
+    targets = list(hosts) if hosts else [host]
+    primary = targets[0]
+    mirrors = [h for h in targets[1:] if h != primary]
     tag = f"v{version}"
     meta = {
         "version": version,
         "released_at": time.strftime("%Y-%m-%d"),
         "notes": [],
-        "page": release_tag_url(tag, host),
+        "page": release_tag_url(tag, primary),
         "package": {
             "name": zip_path.name,
-            "url": release_asset_url(tag, zip_path.name, host),
+            "url": release_asset_url(tag, zip_path.name, primary),
             "size": size,
             "sha256": digest,
         },
     }
+    if mirrors:
+        meta["page_mirrors"] = [release_tag_url(tag, h) for h in mirrors]
+        meta["package"]["mirrors"] = [release_asset_url(tag, zip_path.name, h) for h in mirrors]
     (ROOT / "version.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -217,6 +258,18 @@ def _gitee_find_release(tag: str, token: str) -> dict | None:
     except Exception:  # noqa: BLE001
         return None
     return data or None
+
+
+def _gitee_attach_files(release_id: int | str, token: str) -> list[dict]:
+    """列出 Release 附件（带 id）。仅 `/releases/tags/{tag}` 的 assets 有时缺 id。"""
+    resp = _api("GET", f"/releases/{release_id}/attach_files", token)
+    if resp.status_code != 200:
+        return []
+    try:
+        data = resp.json()
+    except Exception:  # noqa: BLE001
+        return []
+    return data if isinstance(data, list) else []
 
 
 def _gitee_delete_asset(release_id: int, asset_id: int, token: str) -> None:
@@ -284,28 +337,55 @@ def _gitee_ensure_release(tag: str, name: str, body: str, token: str) -> dict:
 
 
 def _gitee_upload_asset(
-    release: dict, file_path: Path, token: str, content_type: str
+    release: dict,
+    file_path: Path,
+    token: str,
+    content_type: str,
+    force_replace: bool = False,
 ) -> dict:
     release_id = release["id"]
     local_size = file_path.stat().st_size
+    if local_size > GITEE_ASSET_LIMIT:
+        raise SystemExit(
+            f"{file_path.name} 大小 {local_size / 1048576:.1f} MB 超过 Gitee 单附件上限 "
+            f"100 MB，拒绝上传（请先缩减安装包体积，如裁剪 snapshot.db 的未用字段）"
+        )
+    if local_size > GITEE_ASSET_WARN:
+        print(
+            f"  ⚠ {file_path.name} {local_size / 1048576:.1f} MB 已接近 Gitee 单附件 100 MB 上限，"
+            "发完请关注下次体积"
+        )
 
-    # Gitee 的 assets 只给 name + url，没有 id，删不掉同名旧附件；
-    # 所以按「大小一致就当已传好」处理，重试不会产生重复文件。
-    for asset in release.get("assets") or []:
-        if asset.get("name") != file_path.name:
-            continue
-        got = remote_size(asset.get("browser_download_url") or "")
-        if got == local_size:
+    # release.assets 来自 /releases/tags/{tag}，有时只有 name+url 没有 id；
+    # 需要替换/删除时必须查 /attach_files 拿 id，否则会留下同名重复附件。
+    existing = [
+        a for a in (release.get("assets") or [])
+        if a.get("name") == file_path.name
+    ]
+    if not existing or any(not a.get("id") for a in existing):
+        listed = [a for a in _gitee_attach_files(release_id, token) if a.get("name") == file_path.name]
+        if listed:
+            existing = listed
+
+    for asset in existing:
+        got = asset.get("size")
+        if got is None:
+            got = remote_size(asset.get("browser_download_url") or asset.get("url") or "")
+        if not force_replace and got == local_size:
             print(f"  附件已存在且大小一致（{got} 字节），跳过上传")
             return asset
         if asset.get("id"):
             _gitee_delete_asset(release_id, asset["id"], token)
-            print("  已删除同名旧附件")
-            break
-        print(
-            f"  同名附件存在但大小不同（远端 {got}，本地 {local_size}），Gitee 未返回附件 id，"
-            f"继续上传会在网页上留下一个重复文件，传完去 Release 页手动删掉旧的即可"
-        )
+            print(f"  已删除同名旧附件 {asset.get('name')}（{got} 字节）")
+        else:
+            if force_replace:
+                raise SystemExit(
+                    f"同名附件 {asset.get('name')} 存在但拿不到 id，无法安全覆盖，先别继续"
+                )
+            print(
+                f"  同名附件存在但大小不同（远端 {got}，本地 {local_size}），Gitee 未返回附件 id，"
+                f"继续上传会在网页上留下一个重复文件，传完去 Release 页手动删掉旧的即可"
+            )
 
     with open(file_path, "rb") as fh:
         resp = _api(
@@ -375,18 +455,23 @@ def upload_asset(
     token: str,
     content_type: str = "application/zip",
     host: str = DEFAULT_HOST,
+    force_replace: bool = False,
 ) -> dict:
     if host == "gitee":
-        return _gitee_upload_asset(release, file_path, token, content_type)
+        return _gitee_upload_asset(release, file_path, token, content_type, force_replace)
 
     release_id = release["id"]
     local_size = file_path.stat().st_size
 
-    # 同名附件：大小一致直接复用；不同则先删掉再传（GitHub 支持按 asset id 删除）
+    # 同名附件：大小一致直接复用；不同（或强制覆盖）则先删掉再传
     for asset in release.get("assets") or []:
         if asset.get("name") != file_path.name:
             continue
-        if asset.get("size") == local_size and asset.get("state", "uploaded") == "uploaded":
+        if (
+            not force_replace
+            and asset.get("size") == local_size
+            and asset.get("state", "uploaded") == "uploaded"
+        ):
             print(f"  附件已存在且大小一致（{local_size} 字节），跳过上传")
             return asset
         asset_id = asset.get("id")
@@ -469,8 +554,11 @@ def tag_exists(version: str, remote: str = "origin") -> bool:
     return remote_has_tag(version, remote)
 
 
-def commit_and_push_tag(version: str, host: str = DEFAULT_HOST) -> None:
-    remote = target_remote(host)
+def commit_and_push_tag(
+    version: str, host: str | tuple[str, ...] | list[str] = DEFAULT_HOSTS
+) -> None:
+    """提交 version.json 并把 tag 推到各目标 remote（main 不推，客户端还看不到）。"""
+    hosts = [host] if isinstance(host, str) else list(host)
     git("add", "version.json", "backend/app/__init__.py")
     # 幂等：--skip-build 重跑时可能没有任何变更，git commit 会以 1 退出。
     # diff --cached --quiet：返回 0 表示无差异，1 表示有差异。
@@ -479,15 +567,19 @@ def commit_and_push_tag(version: str, host: str = DEFAULT_HOST) -> None:
         git("commit", "-m", f"release: v{version}")
     else:
         print("  version.json / __init__.py 无变更，跳过提交")
-    # 幂等：tag 可能在之前一次失败的发布里建过了
-    if not remote_has_tag(version, remote):
-        local = (git("tag", "--list", f"v{version}", check=False, capture=True).stdout or "").strip()
+
+    local = (git("tag", "--list", f"v{version}", check=False, capture=True).stdout or "").strip()
+    for h in hosts:
+        remote = target_remote(h)
+        # 幂等：tag 可能在之前一次失败的发布里建过了
+        if remote_has_tag(version, remote):
+            print(f"  tag v{version} 已存在于 {remote}，跳过打 tag")
+            continue
         if not local:
             git("tag", "-a", f"v{version}", "-m", f"v{version}")
+            local = f"v{version}"
         git("push", remote, f"v{version}")
         print(f"  已提交并推送 tag v{version} 到 {remote}（main 未推，客户端还看不到）")
-    else:
-        print(f"  tag v{version} 已存在于 {remote}，跳过打 tag")
 
 
 # ------------------------------------------------------------------ #
@@ -508,7 +600,7 @@ def default_body(version: str, zip_path: Path, digest: str, size: int, apk: Path
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
-        description="打发布包并（可选）发到 Release（默认 GitHub；--host gitee 走旧通道）"
+        description="打发布包并（可选）发到 Release（默认双源：Gitee 主 + GitHub 备）"
     )
     ap.add_argument("version", help="版本号，例如 0.4.4")
     ap.add_argument("--upload", action="store_true", help="构建后建 Release 并上传附件（不推 main）")
@@ -518,19 +610,42 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--apk", type=Path, help="可选：同时上传 Android APK 作为第二个附件")
     ap.add_argument(
         "--host",
-        choices=("github", "gitee"),
-        default=DEFAULT_HOST,
-        help="Release 发布目标（默认 github；gitee 为旧通道）",
+        choices=HOST_CHOICES,
+        default=DEFAULT_HOST_ARG,
+        help="发布目标：both（默认，Gitee 主 + GitHub 备）/ gitee / github（应急单发）",
     )
     return ap
+
+
+def push_main(hosts: tuple[str, ...] | list[str]) -> None:
+    """把 main 推到各 remote（version.json 在这里生效）。
+
+    先推镜像 GitHub、最后推主源 Gitee：Gitee 一更新客户端就能读到；
+    镜像推送失败只告警不阻塞主源（新客户端会回退到能用的源）。
+    """
+    ordered = [h for h in hosts if h != PRIMARY_HOST] + [h for h in hosts if h == PRIMARY_HOST]
+    failed_mirrors: list[str] = []
+    for h in ordered:
+        remote = target_remote(h)
+        try:
+            git("push", remote, "main")
+            print(f"  ✔ 已推送 main 到 {remote}（{host_label(h)}）")
+        except subprocess.CalledProcessError:
+            if h == PRIMARY_HOST:
+                raise
+            failed_mirrors.append(h)
+            print(f"  ⚠ 推送 main 到 {remote} 失败（{host_label(h)}），主源已生效，稍后可重试 git push {remote} main")
+    if failed_mirrors:
+        print(f"  ⚠ 镜像推送未完成：{', '.join(failed_mirrors)}")
 
 
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
 
     version = args.version.lstrip("v")
-    host = args.host
-    remote = target_remote(host)
+    hosts = resolve_hosts(args.host)
+    primary = hosts[0]
+    remotes = [target_remote(h) for h in hosts]
     zip_path = ROOT / "release" / f"ThePassenger-v{version}-win64.zip"
 
     if args.apk is not None:
@@ -538,8 +653,10 @@ def main(argv: list[str] | None = None) -> None:
         if not args.apk.exists():
             raise SystemExit(f"APK 不存在：{args.apk}")
 
-    if (args.upload or args.publish) and not args.skip_build and tag_exists(version, remote):
-        raise SystemExit(f"tag v{version} 已存在，换个版本号再发（不覆盖已发布版本）")
+    if (args.upload or args.publish) and not args.skip_build:
+        for h, remote in zip(hosts, remotes):
+            if tag_exists(version, remote):
+                raise SystemExit(f"tag v{version} 已存在于 {host_label(h)}，换个版本号再发（不覆盖已发布版本）")
 
     # 1) 构建
     if args.skip_build:
@@ -547,11 +664,11 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(f"--skip-build 需要已存在的 {zip_path}")
         print(f"跳过构建，复用 {zip_path.name}")
         digest, size = sha256_of(zip_path)
-        write_manifest(version, zip_path, digest, size, host)
+        write_manifest(version, zip_path, digest, size, hosts=hosts)
     else:
         zip_path = build(version)
         digest, size = sha256_of(zip_path)
-        write_manifest(version, zip_path, digest, size, host)
+        write_manifest(version, zip_path, digest, size, hosts=hosts)
 
     print()
     print(f"✔ {zip_path}  {size / 1024 / 1024:.1f} MB")
@@ -564,19 +681,23 @@ def main(argv: list[str] | None = None) -> None:
     print("✔ version.json 已更新")
 
     tag = f"v{version}"
-    url = release_asset_url(tag, zip_path.name, host)
+    primary_url = release_asset_url(tag, zip_path.name, primary)
 
     if not (args.upload or args.publish):
         print()
         print("下一步（想一条命令做完就加 --publish）：")
-        print("  1. 建 Release 并上传 zip")
-        print("  2. 确认下载地址可访问：" + url)
+        print("  1. 双平台建 Release 并上传 zip" if len(hosts) > 1 else "  1. 建 Release 并上传 zip")
+        print("  2. 确认下载地址可访问：" + primary_url)
         print("  3. 最后再 git commit && git push（顺序反了会让用户点更新撞 404）")
         return
 
-    token = token_from_env(host)
-    if not token:
-        raise SystemExit(token_help(host))
+    # 先把所有目标的令牌检查完，避免传了一半才发现缺另一个平台的令牌
+    tokens: dict[str, str] = {}
+    for h in hosts:
+        token = token_from_env(h)
+        if not token:
+            raise SystemExit(token_help(h))
+        tokens[h] = token
 
     body = (
         args.notes.read_text(encoding="utf-8")
@@ -589,42 +710,59 @@ def main(argv: list[str] | None = None) -> None:
     # 之前写成 `if not args.skip_build`，导致 --skip-build + --publish 时
     # 新 version.json（新 sha256）从未提交，最后推上去的是旧清单，
     # 客户端下载新包后 sha256 校验失败——发布出过这个问题。
-    commit_and_push_tag(version, host)
+    commit_and_push_tag(version, hosts)
 
-    # 3) 建 Release + 传附件 + 验下载
-    label = "GitHub" if host == "github" else "Gitee"
-    print()
-    print(f"→ 发布 {label} Release（{tag}）")
-    release = ensure_release(tag, tag, body, token, host)
-    asset = upload_asset(release, zip_path, token, "application/zip", host)
-    if not verify_asset(asset, size, token, host, url):
-        raise SystemExit(f"zip 资产核验失败，先别推 main：{url}")
-    print(f"  ✔ zip 下载地址  {url}")
+    # 3) 逐个平台建 Release + 传附件 + 验下载；任一失败都不推 main
+    urls: dict[str, str] = {}
+    for h in hosts:
+        token = tokens[h]
+        print()
+        print(f"→ 发布 {host_label(h)} Release（{tag}）")
+        release = ensure_release(tag, tag, body, token, h)
+        asset = upload_asset(release, zip_path, token, "application/zip", h)
+        url = release_asset_url(tag, zip_path.name, h)
+        if not verify_asset(asset, size, token, h, url):
+            raise SystemExit(f"{host_label(h)} zip 资产核验失败，先别推 main：{url}")
+        print(f"  ✔ zip 下载地址  {url}")
+        urls[h] = url
 
-    if args.apk:
-        apk_asset = upload_asset(release, args.apk, token, "application/vnd.android.package-archive", host)
-        apk_url = release_asset_url(tag, args.apk.name, host)
-        if not verify_asset(apk_asset, apk_size, token, host, apk_url):
-            raise SystemExit(f"APK 资产核验失败，先别推 main：{apk_url}")
-        print(f"  ✔ APK 下载地址  {apk_url}")
+        if args.apk:
+            apk_asset = upload_asset(
+                release, args.apk, token, "application/vnd.android.package-archive", h
+            )
+            apk_url = release_asset_url(tag, args.apk.name, h)
+            if not verify_asset(apk_asset, apk_size, token, h, apk_url):
+                raise SystemExit(f"{host_label(h)} APK 资产核验失败，先别推 main：{apk_url}")
+            print(f"  ✔ APK 下载地址  {apk_url}")
 
-    if host == "github" and PWA_QR.exists():
-        qr_asset = upload_asset(release, PWA_QR, token, "image/png", host)
-        qr_url = release_asset_url(tag, PWA_QR.name, host)
-        if not verify_asset(qr_asset, PWA_QR.stat().st_size, token, host, qr_url):
-            raise SystemExit(f"二维码资产核验失败，先别推 main：{qr_url}")
-        print(f"  ✔ 网页版二维码  {qr_url}")
+        if PWA_QR.exists():
+            qr_asset = upload_asset(release, PWA_QR, token, "image/png", h)
+            qr_url = release_asset_url(tag, PWA_QR.name, h)
+            if not verify_asset(qr_asset, PWA_QR.stat().st_size, token, h, qr_url):
+                raise SystemExit(f"{host_label(h)} 二维码资产核验失败，先别推 main：{qr_url}")
+            print(f"  ✔ 网页版二维码  {qr_url}")
 
     # 4) 最后才推 main，让 version.json 生效
     if args.publish:
-        git("push", remote, "main")
-        print(f"  ✔ 已推送 main 到 {remote}，version.json 生效，老客户端会看到新版本")
+        push_main(hosts)
+        if len(hosts) > 1:
+            # 保留策略：安装包只留最近 3 套，离线数据包只留最近 3 份（best-effort，失败不阻塞发版）
+            try:
+                import prune_releases
+
+                prune_releases.prune_hosts(hosts, keep=3, keep_data=3, apply=True)
+            except Exception as exc:  # noqa: BLE001
+                print(f"  ⚠ 旧附件清理失败（不影响本次发布，可手动跑 tools/prune_releases.py）：{exc}")
     else:
+        remotes_hint = " ".join(remotes)
         print()
-        print(f"提交与 tag 已推送到 {remote}，附件已就位。确认无误后只剩最后一脚：")
-        print(
-            f"  git push {remote} main      # 推完 version.json 才生效，老客户端才会看到新版本"
-        )
+        print(f"提交与 tag 已推送到 {', '.join(remotes)}，附件已就位。确认无误后只剩最后一脚：")
+        if len(hosts) > 1:
+            print(f"  git push github main && git push origin main   # 推完 version.json 才生效")
+        else:
+            print(
+                f"  git push {remotes[0]} main      # 推完 version.json 才生效，老客户端才会看到新版本"
+            )
 
 
 if __name__ == "__main__":

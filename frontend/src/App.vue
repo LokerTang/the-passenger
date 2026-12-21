@@ -394,7 +394,7 @@ function onKey(e: KeyboardEvent) {
 // 版本由 vite.config.ts 从根目录 version.json 注入，避免写死不同步
 const APP_VERSION = __APP_VERSION__
 const APP_AUTHOR = '呆呆呆呆带鱼（Loker2077）'
-const APP_CONTACT = 'https://github.com/LokerTang/the-passenger'
+const APP_CONTACT = 'https://gitee.com/loker2077/the-passenger'
 const APP_EMAIL = '512458803@qq.com'
 
 onMounted(() => {

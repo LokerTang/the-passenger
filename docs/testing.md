@@ -42,7 +42,7 @@ backend/tests/
   integration/       起子进程、跑整条搜索链路
 frontend/test/
   data-overlay.ts    内置数据 vs IndexedDB 覆盖层
-  update-flow.ts     清单 → 下载 → 校验 → 落库 → 回退 + 清单按平台取源
+  update-flow.ts     清单多源（Gitee CORS/慢源不拖累）→ 主源失败/校验不过换镜像 → 落库 → 回退
   weather-key.ts     天气索引的省|市|县复合键（同名区县不串）
   back-stack.ts      Android 返回键处理器栈（先关浮层再退页，栈空才退出）
   query-cards.ts     本地日期/深链解析、卡片与省摘要、目标日期天气与晴好排序（纯逻辑）
@@ -81,6 +81,8 @@ tools/
 | `test_cache_purge.py` / `test_diagnostics.py` | 过期清理、LRU 封顶、清缓存与诊断导出 |
 | `test_contracts.py` | schema / 版本号 / gradle / 清单 / 首页城市 / 深色主题令牌 的跨文件一致性 |
 | `test_update_apply.py` | 更新脚本只替换 exe + `_internal`（真跑系统脚本验证个人文件不受影响）、结构不对拒绝动手 |
+| `test_update_fallback.py` | 桌面更新：清单多源回退、安装包主源 HTTP 失败/校验不过换镜像、全部失败不留残包 |
+| `test_release_hosts.py` | 双源发版：Gitee 主 URL + GitHub mirrors（向后兼容）、固定 CORS 清单地址、prune 保留最新 3 套且保护 `data-manifest` |
 | `test_script_settings.py` | 数据/构建脚本跟随 config.json 的数据目录，显式 offline=False 优先 |
 | `test_build_queue_sla.py` | 分层 SLA 挑城：逾期比例优先、平局热门优先、SLA 窗口内不刷、skip/缺失城 |
 | `test_release_hosts.py` | 发版默认 GitHub：默认 host、GitHub/Gitee 下载地址、token 读取优先级、version.json 链接 |

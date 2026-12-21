@@ -26,6 +26,11 @@ from app.core.errors import AppError
 log = logging.getLogger(__name__)
 
 DEFAULT_MANIFEST = "https://gitee.com/loker2077/the-passenger/raw/main/version.json"
+# 清单镜像：Gitee raw 优先（国内），失败再回退 CDN / GitHub raw
+DEFAULT_MANIFEST_MIRRORS = (
+    "https://cdn.jsdelivr.net/gh/LokerTang/the-passenger@main/version.json",
+    "https://raw.githubusercontent.com/LokerTang/the-passenger/main/version.json",
+)
 
 
 class UpdateError(AppError):
@@ -57,19 +62,33 @@ class UpdateService:
     def manifest_url(self) -> str:
         return self.settings.update_manifest_url or DEFAULT_MANIFEST
 
+    def manifest_urls(self) -> list[str]:
+        """清单候选：默认 Gitee 主 + CDN/GitHub 备；显式配置了自定义地址则只用它。"""
+        if self.settings.update_manifest_url:
+            return [self.settings.update_manifest_url]
+        return [DEFAULT_MANIFEST, *DEFAULT_MANIFEST_MIRRORS]
+
     async def check(self) -> dict:
         if self.settings.offline:
             return {"ok": False, "current": self.current, "message": "离线模式下不检查更新"}
         if not self.settings.auto_update:
             return {"ok": False, "current": self.current, "message": "已关闭更新提示"}
-        url = self.manifest_url()
-        try:
-            async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as cli:
-                resp = await cli.get(url, headers={"User-Agent": "ThePassenger-updater"})
-                resp.raise_for_status()
-                meta = resp.json()
-        except Exception as exc:  # noqa: BLE001 网络问题不该打扰用户
-            log.info("检查更新失败：%s", exc)
+        meta: dict | None = None
+        errors: list[str] = []
+        async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as cli:
+            for url in self.manifest_urls():
+                try:
+                    resp = await cli.get(url, headers={"User-Agent": "ThePassenger-updater"})
+                    resp.raise_for_status()
+                    data = resp.json()
+                    if not isinstance(data, dict) or not str(data.get("version", "")).strip():
+                        raise ValueError("清单缺少 version")
+                    meta = data
+                    break
+                except Exception as exc:  # noqa: BLE001 单个源失败就换下一个
+                    errors.append(f"{url}: {exc}")
+        if meta is None:
+            log.info("检查更新失败（所有清单源均不可用）：%s", "；".join(errors))
             return {"ok": False, "current": self.current, "message": "暂时无法检查更新"}
 
         latest = str(meta.get("version", "")).strip()
@@ -103,36 +122,54 @@ class UpdateService:
         name = pkg.get("name") or url.rsplit("/", 1)[-1] or "update.zip"
         target = self.dir / name
         tmp = target.with_suffix(".part")
-        try:
-            if not url:
-                raise UpdateError("清单里没有下载地址")
-            digest = hashlib.sha256()
-            total = int(pkg.get("size") or 0)
-            done = 0
-            with httpx.Client(timeout=30.0, follow_redirects=True) as cli:
-                with cli.stream("GET", url, headers={"User-Agent": "ThePassenger-updater"}) as resp:
-                    resp.raise_for_status()
-                    total = total or int(resp.headers.get("content-length") or 0)
-                    with open(tmp, "wb") as fh:
-                        for chunk in resp.iter_bytes(65536):
-                            fh.write(chunk)
-                            digest.update(chunk)
-                            done += len(chunk)
-                            if total:
-                                with self._lock:
-                                    self._state["progress"] = round(done / total, 3)
-            got = digest.hexdigest()
-            if sha256 and got != sha256:
-                raise UpdateError(f"校验不通过（期望 {sha256[:8]}…，实际 {got[:8]}…）")
-            tmp.replace(target)
+        # 主源 + 镜像：失败（网络/HTTP/校验不过）就换下一个，全部失败才报错
+        urls = [u for u in [url, *(pkg.get("mirrors") or [])] if isinstance(u, str) and u]
+        if not urls:
             with self._lock:
-                self._state.update(status="ready", progress=1.0, path=str(target))
-            log.info("更新包已下载：%s", target)
-        except Exception as exc:  # noqa: BLE001
+                self._state.update(status="failed", error="清单里没有下载地址")
+            return
+
+        errors: list[str] = []
+        for attempt, candidate in enumerate(urls):
             tmp.unlink(missing_ok=True)
-            log.warning("下载更新失败：%s", exc)
             with self._lock:
-                self._state.update(status="failed", error=str(exc)[:200])
+                self._state.update(status="downloading", progress=0.0, error="")
+            try:
+                digest = hashlib.sha256()
+                total = int(pkg.get("size") or 0)
+                done = 0
+                with httpx.Client(timeout=30.0, follow_redirects=True) as cli:
+                    with cli.stream(
+                        "GET", candidate, headers={"User-Agent": "ThePassenger-updater"}
+                    ) as resp:
+                        resp.raise_for_status()
+                        total = total or int(resp.headers.get("content-length") or 0)
+                        with open(tmp, "wb") as fh:
+                            for chunk in resp.iter_bytes(65536):
+                                fh.write(chunk)
+                                digest.update(chunk)
+                                done += len(chunk)
+                                if total:
+                                    with self._lock:
+                                        self._state["progress"] = round(done / total, 3)
+                got = digest.hexdigest()
+                if sha256 and got != sha256:
+                    raise UpdateError(
+                        f"校验不通过（期望 {sha256[:8]}…，实际 {got[:8]}…）"
+                    )
+                tmp.replace(target)
+                with self._lock:
+                    self._state.update(status="ready", progress=1.0, path=str(target))
+                log.info("更新包已下载：%s（%s）", target, "主源" if attempt == 0 else "镜像")
+                return
+            except Exception as exc:  # noqa: BLE001
+                tmp.unlink(missing_ok=True)
+                errors.append(f"{candidate}: {exc}")
+                log.warning("下载更新失败（源 %s）：%s", candidate, exc)
+
+        with self._lock:
+            self._state.update(status="failed", error="；".join(errors)[-300:])
+        log.warning("所有下载源均失败：%s", "；".join(errors))
 
     # ---------------------------------------------------------------- #
     def apply(self) -> dict:

@@ -119,21 +119,33 @@
 
 ### H. 分发与更新
 
-19. **网页 PWA 不能自助换数据包**（已修：多源清单）
-    - Gitee raw 清单无 CORS；改由「同域烘焙清单 + jsDelivr/GitHub raw 镜像（带 ACAO）」
-      并行读取，`data_version` 最大的那份胜出 —— 某个镜像滞后不会拖住更新。
+19. **网页 PWA 不能自助换数据包**（已修：多源清单 + 双源发布）
+    - Gitee raw 清单无 ACAO；新增 Gitee 固定 Release 附件 `data-manifest/manifest.json`
+      （foruda.gitee.com 带 `Access-Control-Allow-Origin: *`，每次发布覆盖），
+      与同域烘焙清单、jsDelivr、GitHub raw 并行读取，`data_version` 最大的胜出；
+      首个有效清单到达后只再等 0.7s，慢源（如 GitHub raw 挂起）不会拖住检查。
+    - 数据包本体与桌面安装包改为双源发布：`bundle_url` / `package.url` 写 Gitee（老客户端
+      自动走 Gitee），`bundle_mirrors` / `package.mirrors` 写 GitHub；下载失败或 sha256
+      不符自动换源（`dataUpdate.ts`、`update_service.py`）。
     - 网页 PWA 重新开放离线数据入口（`CAN_UPDATE_DATA = STATIC_MODE`），
       静默检查节流从 7 天收到 24 小时；数据发布不再必须伴随应用重新部署。
-    - 原生 APK 仍以 Gitee raw 为首选，CDN/GitHub 兜底。多源取最新由
-      `frontend/test/update-flow.ts`（同域清单滞后、CDN 更新的场景）守住；
-      黑盒体检 `tools/blackbox_check.mjs` 验证网页 PWA 首页出现离线数据入口。
+    - 由 `frontend/test/update-flow.ts`、`backend/tests/unit/test_update_fallback.py`、
+      `backend/tests/unit/test_release_hosts.py` 守住；黑盒体检验证网页 PWA 首页出现入口。
 
-20. **Android 返回键依赖 `@capacitor/app` 插件**
+20. **Gitee 附件配额与 100 MB 单附件上限**
+    - Gitee 仓库附件总配额 1 GiB、单附件约 100 MB；当前桌面 zip 约 99 MB，其中
+      `_internal/data/snapshot.db` 压缩后约 73 MB（占 73%），剩余余量很小。
+    - 发版脚本上传 Gitee 前 >95 MB 告警、>100 MB 拒绝；`prune_releases.py` 在两个平台
+      各保留最新 3 套安装包与最新 3 份数据包（自动在发版后执行，保护 `data-manifest`）。
+    - 若要继续加功能/数据，需缩减 snapshot（快照里 `secret` 字段约占 payload 的 60%，
+      解析器不使用；另有 42.6 MB 重复 payload），或换托管。
+
+21. **Android 返回键依赖 `@capacitor/app` 插件**
     - `backStack.ts` 纯逻辑有单测，但「物理返回键」只在原生壳里触发；升级
       Capacitor 或重装 android 依赖后要确认插件仍被 `cap sync` 注册
       （`android/capacitor.settings.gradle` / `capacitor.build.gradle`）。
 
-21. **自动更新只替换 `exe` + `_internal`**
+22. **自动更新只替换 `exe` + `_internal`**
     - 不要退回整目录改名：PyInstaller onedir 的安装目录可能混有用户个人文件。
       结构预检失败就不动手；脚本行为由 `test_update_apply.py` 真跑验证。
 
