@@ -8,11 +8,11 @@
 
 支持 Windows 桌面端、网页 PWA（手机加到主屏幕可离线打开）与 Android APK。
 
-![界面](docs/screenshot.png)
+![界面](docs/screenshot.png?v=0.4.3)
 
 <sub>深圳出发、3 小时以内：64 个站、45 个区县。默认按省份展示可达范围，视野自动聚焦并锁定；点「查看明细」（或按空格）看省内车站。</sub>
 
-![明细](docs/screenshot-detail.png)
+![明细](docs/screenshot-detail.png?v=0.4.3)
 
 <sub>明细态：可达省份淡色描边，红点是可直达车站，可在可达范围内自由拖动缩放。</sub>
 
