@@ -1,9 +1,8 @@
-"""发布移动端离线数据包：上传整包到 Gitee Release，并更新清单。
+"""发布移动端离线数据包：上传整包到 Release（默认 GitHub，`--host gitee` 走旧通道）并更新清单。
 
 为什么数据包不放 git 而放 Release：
   · 整包 3MB+，每次更新都进 git 历史会把仓库吹起来；
-  · Gitee Release 附件落地域 foruda.gitee.com 带 Access-Control-Allow-Origin: *，
-    下载走 CDN，比 raw 稳（raw 落地域反而没有 CORS 头）。
+  · 放 Release 附件随版本长期保留，不占 git 体积。
 
 为什么清单放 git raw：
   几百字节，路径固定，客户端只需要一个稳定入口；改一次提交一次，可追溯。
@@ -12,16 +11,17 @@
   python backend/scripts/export_static.py --bundle release/mobile-data.json
   python tools/publish_mobile_data.py --notes "新增 深圳/北京"
   python tools/publish_mobile_data.py --upload-only     # 附件已传好，只更新清单
+  python tools/publish_mobile_data.py --host gitee ...  # 旧 Gitee 通道
 
-上传需要 Gitee 令牌，从环境变量读：
-  export GITEE_TOKEN=xxxx
+上传需要 GitHub 令牌，从环境变量读（优先级 GITHUB_TOKEN，其次 GH_TOKEN）：
+  export GITHUB_TOKEN=github_pat_xxxx   # 或 ghp_xxx
+Gitee 通道仍读 GITEE_TOKEN。
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 import time
@@ -31,43 +31,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from make_release import (  # noqa: E402
-    REPO,
-    _api,
-    find_release,
+    DEFAULT_HOST,
+    ensure_release,
+    release_asset_url,
     sha256_of,
+    target_remote,
+    token_from_env,
+    token_help,
     upload_asset,
-    verify_download,
+    verify_asset,
 )
 
 MANIFEST_PATH = ROOT / "mobile-data" / "manifest.json"
-
-
-def ensure_data_release(tag: str, body: str, token: str) -> dict:
-    """数据包用独立 tag（data-YYYYMMDDHHMM），不和应用版本混在一起。"""
-    existing = find_release(tag, token)
-    if existing:
-        print(f"  Release {tag} 已存在（id {existing.get('id')}），复用")
-        return existing
-
-    payload = {
-        "tag_name": tag,
-        "name": f"离线数据 {tag}",
-        "body": body,
-        "prerelease": False,
-        "target_commitish": "main",
-    }
-    resp = _api(
-        "POST",
-        "/releases",
-        token,
-        content=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json; charset=utf-8"},
-    )
-    if resp.status_code not in (200, 201):
-        raise SystemExit(f"创建 Release 失败：HTTP {resp.status_code} {resp.text[:300]}")
-    data = resp.json()
-    print(f"  已创建 Release {tag}（id {data.get('id')}）")
-    return data
 
 
 def git(*args: str) -> None:
@@ -81,11 +56,17 @@ def main() -> int:
     ap.add_argument("--min-app-version", default="0.3.1", help="低于该版本的应用不接收这份数据")
     ap.add_argument("--upload-only", action="store_true", help="跳过附件上传，只重写清单并推送")
     ap.add_argument("--no-push", action="store_true", help="只写本地清单，不提交推送")
+    ap.add_argument(
+        "--host",
+        choices=("github", "gitee"),
+        default=DEFAULT_HOST,
+        help="Release 发布目标（默认 github；gitee 为旧通道）",
+    )
     args = ap.parse_args()
 
-    token = os.environ.get("GITEE_TOKEN", "").strip()
+    token = token_from_env(args.host)
     if not token:
-        raise SystemExit("缺少 GITEE_TOKEN 环境变量")
+        raise SystemExit(token_help(args.host))
 
     bundle = Path(args.bundle)
     if not bundle.is_absolute():
@@ -103,7 +84,7 @@ def main() -> int:
 
     digest, size = sha256_of(bundle)
     tag = f"data-{version}"
-    url = f"https://gitee.com/{REPO}/releases/download/{tag}/{bundle.name}"
+    url = release_asset_url(tag, bundle.name, args.host)
     print(f"整包 {bundle.name}  {size / 1048576:.2f} MB  sha256 {digest[:12]}…")
     print(f"版本 {version} / {meta.get('city_count')} 城 / {meta.get('points')} 点 / schema {schema}")
 
@@ -118,13 +99,12 @@ def main() -> int:
         )
         if args.notes:
             body += f"\n{args.notes}\n"
-        release = ensure_data_release(tag, body, token)
+        release = ensure_release(tag, f"离线数据 {tag}", body, token, args.host)
         # octet-stream：避免 Capacitor 按 content-type 把 JSON 自动 parse 成对象，
         # 客户端要靠原始字节校验 sha256
-        upload_asset(release, bundle, token, "application/octet-stream")
-
-        if not verify_download(url):
-            raise SystemExit(f"数据包下载地址验不通，先别推清单：{url}")
+        asset = upload_asset(release, bundle, token, "application/octet-stream", args.host)
+        if not verify_asset(asset, size, token, args.host, url):
+            raise SystemExit(f"数据包资产核验失败，先别推清单：{url}")
         print(f"  ✔ 附件可下载  {url}")
 
     manifest = {
@@ -156,8 +136,9 @@ def main() -> int:
     ).returncode
     if diff != 0:
         git("commit", "-m", f"data: 离线数据 {version}（{meta.get('city_count')} 城）")
-    git("push", "origin", "main")
-    print(f"  ✔ 清单已推送，客户端下次检查即可看到 {version}")
+    remote = target_remote(args.host)
+    git("push", remote, "main")
+    print(f"  ✔ 清单已推送到 {remote}，客户端下次检查即可看到 {version}")
     return 0
 
 

@@ -121,14 +121,17 @@ python backend/scripts/build_queue.py --by sla --budget 280 --dry-run  # 只说�
 ## 发版
 
 ```bash
-export GITEE_TOKEN=xxxx          # 去 gitee.com/profile/personal_access_tokens 建，勾 projects
+# Release 默认发到 GitHub（LokerTang/the-passenger）；旧 Gitee 通道用 --host gitee
+export GITHUB_TOKEN=xxxx         # GitHub 令牌；fine-grained 给 Contents 读写，或 classic 勾 repo
 
 python tools/make_release.py 0.4.2             # 只构建：出 zip + 更新 version.json
 python tools/make_release.py 0.4.2 --upload    # 构建 + 提交打 tag + 建 Release 传附件（不推 main）
 python tools/make_release.py 0.4.2 --publish   # 一条命令发完：上面全做 + 推送 main
+python tools/make_release.py 0.4.2 --host gitee --publish   # 旧 Gitee 通道（需 GITEE_TOKEN）
 ```
 
-产物是 `release/ThePassenger-v0.4.2-win64.zip`。`--publish` 的顺序是刻意这样排的：
+产物是 `release/ThePassenger-v0.4.2-win64.zip`，Release 页在
+`github.com/LokerTang/the-passenger/releases`。`--publish` 的顺序是刻意这样排的：
 
 1. 提交并推 **tag**（tag 不会触发客户端更新）
 2. 建 Release、上传 zip、验证下载地址返回 200
@@ -155,7 +158,8 @@ python tools/make_release.py 0.4.2 --publish   # 一条命令发完：上面全�
    `gradlew assembleDebug`（需 JDK 21 + Android SDK），复制为
    `release/ThePassenger-v0.4.2-android.apk`，随 `make_release.py --apk ...` 一起上传
 3. **离线数据包 + PWA**：`python tools/publish_mobile_data.py --bundle release/mobile-data.json --notes "..."`
-   上传并更新 `mobile-data/manifest.json`；`make_release.py` 会把 `frontend/dist` 换成桌面包，
+   上传到 GitHub Release（数据包独立 tag `data-<版本>`）并更新 `mobile-data/manifest.json`；
+   `make_release.py` 会把 `frontend/dist` 换成桌面包，
    所以之后必须再 `APP_VERSION=0.4.2 npm run build:mobile` 并重新部署 `frontend/dist`，
    最后跑 `node tools/pwa_check.mjs --url "..."` 验收（否则线上会变成桌面版或旧版本）
 

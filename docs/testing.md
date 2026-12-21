@@ -71,6 +71,7 @@ tools/
 | `test_update_apply.py` | 更新脚本只替换 exe + `_internal`（真跑系统脚本验证个人文件不受影响）、结构不对拒绝动手 |
 | `test_script_settings.py` | 数据/构建脚本跟随 config.json 的数据目录，显式 offline=False 优先 |
 | `test_build_queue_sla.py` | 分层 SLA 挑城：逾期比例优先、平局热门优先、SLA 窗口内不刷、skip/缺失城 |
+| `test_release_hosts.py` | 发版默认 GitHub：默认 host、GitHub/Gitee 下载地址、token 读取优先级、version.json 链接 |
 | `test_isochrone.py`、`test_weather.py`、`test_settings_and_offline.py`、`test_migrate.py`、`test_session_lifecycle.py`、`test_progress_heartbeat.py` | 其余纯逻辑 |
 
 **integration（后端）** —— 只有两条：起 uvicorn 的无头启动、离线跑完整 `search()`。

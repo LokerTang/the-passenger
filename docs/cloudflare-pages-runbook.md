@@ -134,7 +134,7 @@ npx wrangler pages project create the-passenger --production-branch=main
 ## 4. 每次发版之后（顺序很重要）
 
 ```bash
-# 1) 打桌面包 + APK、发 Gitee Release（它内部会跑 vite build，把 dist 换成桌面版）
+# 1) 打桌面包 + APK、发 GitHub Release（默认 `--host github`）（它内部会跑 vite build，把 dist 换成桌面版）
 python tools/make_release.py <版本> --apk release/ThePassenger-v<版本>-android.apk \
     --notes docs/release-notes-<版本>.md --publish
 
