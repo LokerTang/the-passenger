@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import urllib.error
 import time
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
@@ -114,7 +116,50 @@ def main() -> int:
     ]
     for label, n in rows:
         print(f"  {label:<16}{n:>6}")
+
+    # 城市维度计数：前端查询成功时打点，build_queue --by sla 用它按真实热度调 SLA
+    cities = _city_list()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        city_vals = dict(
+            zip(cities, pool.map(lambda c: read(args.ns, f"city-{c}"), cities))
+        )
+    ranked = sorted(
+        ((c, v) for c, v in city_vals.items() if v > 0), key=lambda kv: (-kv[1], kv[0])
+    )
+    print()
+    print("  城市查询热度（匿名计数，用于 SLA）")
+    if not ranked:
+        print("    暂无城市维度计数（新版本前端查询成功后才会写入）")
+    else:
+        top = ranked[:15]
+        peak = top[0][1]
+        for c, v in top:
+            filled = "█" * max(1, round(24 * v / peak))
+            print(f"    {c:<10}{v:>6}  {filled}")
+        if len(ranked) > len(top):
+            print(f"    其余 {len(ranked) - len(top)} 座城市略")
     return 0
+
+
+def _city_list() -> list[str]:
+    root = Path(__file__).resolve().parents[1]
+    index = root / "frontend" / "public" / "static-data" / "index.json"
+    if index.exists():
+        try:
+            cities = [
+                str(c.get("city"))
+                for c in json.loads(index.read_text(encoding="utf-8")).get("cities", [])
+                if c.get("city")
+            ]
+            if cities:
+                return cities
+        except (ValueError, OSError):
+            pass
+    sys.path.insert(0, str(root / "backend"))
+    sys.path.insert(0, str(root / "backend" / "scripts"))
+    from build_queue import QUEUE
+
+    return list(QUEUE)
 
 
 if __name__ == "__main__":

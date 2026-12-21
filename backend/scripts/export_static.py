@@ -43,7 +43,7 @@ from build_queue import QUEUE  # noqa: E402
 # 移动端只需要展示用的字段，砍掉 isochrones / 每趟车明细等体积大头
 POINT_KEYS = ("name", "place", "city", "province", "lng", "lat", "minutes", "price", "trains")
 STATION_KEYS = ("station", "code", "city", "county", "province", "minutes", "price",
-                "discount", "train_count", "first_dep", "last_dep")
+                "discount", "train_count", "first_dep", "last_dep", "precision")
 COUNTY_KEYS = ("county", "minutes", "price", "station_count")
 TRANSFER_KEYS = ("station", "city", "county", "province", "lng", "lat", "minutes", "wait",
                  "hub", "hub_station", "price", "estimated")
@@ -153,6 +153,12 @@ async def run(
     )
     repo = get_station_repo(settings.data_dir)
     cache = CacheRepo(settings.db_path)
+    # 每次导出前例行体检 station_hsr（只读 od_cache 推导，结果会立刻用于本轮选站）
+    health = cache.audit_station_hsr()
+    if health["flipped"] or health["removed"]:
+        print(
+            f"站标体检：翻正 {health['flipped']} 条 / 清理无证据负标记 {health['removed']} 条"
+        )
     client = TwelveClient(settings)
     svc = ReachService(settings, repo, cache, client)
 

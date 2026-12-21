@@ -23,9 +23,15 @@
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from pathlib import Path
 
@@ -92,6 +98,130 @@ SLA_DAYS: dict[str, int] = {
     "海口": 7, "乌鲁木齐": 7, "银川": 7, "西宁": 7, "拉萨": 7,
 }
 DEFAULT_SLA_DAYS = 4
+
+# ---- 真实查询热度（前端 analytics.ts trackCity 打点的匿名城市计数器） ----
+# 一个城市一个 Abacus 计数器：city-<urlencode(城市)>，不认人、不存设备 id。
+HEAT_NS = "the-passenger"
+HEAT_ENDPOINT = "https://abacus.jasoncameron.dev"
+HEAT_TTL_SECONDS = 6 * 3600
+HEAT_MIN_TOTAL = 30  # 样本太小时不拿它改 SLA，继续用手工分层表
+HEAT_READ_TIMEOUT = 2.5
+HEAT_META_KEY = "heat_json"
+HEAT_META_AT = "heat_at"
+
+
+def heat_key(city: str) -> str:
+    return f"city-{city}"
+
+
+def heat_url(city: str, ns: str = HEAT_NS) -> str:
+    return f"{HEAT_ENDPOINT}/get/{ns}/{urllib.parse.quote(heat_key(city), safe='')}"
+
+
+def _read_heat_one(city: str, ns: str, timeout: float) -> int | None:
+    try:
+        with urllib.request.urlopen(heat_url(city, ns), timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        return int(data.get("value") or 0)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return 0
+        return None
+    except Exception:  # noqa: BLE001 网络不通/超时：不能当成 0
+        return None
+
+
+def fetch_heat(cities: list[str], ns: str = HEAT_NS) -> dict[str, int] | None:
+    """并发读取各城查询计数；全部失败返回 None（调用方回退静态 SLA）。"""
+    if not cities:
+        return {}
+    vals: dict[str, int] = {}
+    ok = 0
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futs = {pool.submit(_read_heat_one, c, ns, HEAT_READ_TIMEOUT): c for c in cities}
+        for fut, city in futs.items():
+            v = fut.result()
+            if v is None:
+                continue
+            ok += 1
+            vals[city] = v
+    if not ok:
+        return None
+    return vals
+
+
+def load_heat(
+    cities: list[str],
+    cache: "CacheRepo | None" = None,
+    ns: str = HEAT_NS,
+    now: float | None = None,
+) -> dict[str, int] | None:
+    """带 6 小时 meta 缓存的热度读取；网络失败时回落到上次成功结果。"""
+    own = cache is None
+    if cache is None:
+        cache = CacheRepo(script_settings().db_path)
+    try:
+        raw = cache.get_meta(HEAT_META_KEY)
+        at_raw = cache.get_meta(HEAT_META_AT)
+        stamp = time.time() if now is None else now
+        cached: dict[str, int] | None = None
+        try:
+            parsed = json.loads(raw) if raw else None
+            if isinstance(parsed, dict):
+                cached = {str(k): int(v) for k, v in parsed.items()}
+        except (ValueError, TypeError):
+            cached = None
+        if cached is not None and at_raw:
+            try:
+                if stamp - float(at_raw) < HEAT_TTL_SECONDS:
+                    return cached
+            except ValueError:
+                pass
+        fresh = fetch_heat(cities, ns)
+        if fresh is None:
+            return cached
+        cache.set_meta(HEAT_META_KEY, json.dumps(fresh, ensure_ascii=False))
+        cache.set_meta(HEAT_META_AT, str(int(stamp)))
+        return fresh
+    finally:
+        if own:
+            cache.close()
+
+
+def sla_from_heat(heat: dict[str, int] | None) -> dict[str, int] | None:
+    """按真实查询热度给有热度的城市重排 SLA，样本不足返回 None（用手工表）。
+
+    Top 6 → 1 天；其次 12 座 → 2 天；再其次 10 座 → 4 天；其余有热度的 → 7 天。
+    没有任何热度记录的城市保留手工 SLA_DAYS 基线（避免冷门但重要的城市被直接饿死）。
+    """
+    if not heat:
+        return None
+    pos = [
+        (city, int(n))
+        for city, n in heat.items()
+        if isinstance(n, (int, float)) and n > 0
+    ]
+    if len(pos) < 2 or sum(n for _, n in pos) < HEAT_MIN_TOTAL:
+        return None
+
+    order = {city: i for i, city in enumerate(QUEUE)}
+
+    def rank_key(item: tuple[str, int]):
+        city, n = item
+        return (-n, order.get(city, 10_000), city)
+
+    pos.sort(key=rank_key)
+    out = dict(SLA_DAYS)
+    for rank, (city, _n) in enumerate(pos):
+        if rank < 6:
+            out[city] = 1
+        elif rank < 18:
+            out[city] = 2
+        elif rank < 28:
+            out[city] = 4
+        else:
+            out[city] = 7
+    return out
 
 
 def coverage() -> dict[str, int]:
@@ -202,7 +332,12 @@ def lag_days(value: int, today: date | None = None) -> int | None:
     return ((today or date.today()) - d).days
 
 
-def describe(city: str, counts: dict[str, int], by: str) -> str:
+def describe(
+    city: str,
+    counts: dict[str, int],
+    by: str,
+    sla_map: dict[str, int] | None = None,
+) -> str:
     """打印这一城的当前状态，各口径说法不一样。"""
     if by in ("freshness", "sla"):
         v = counts.get(city)
@@ -212,7 +347,7 @@ def describe(city: str, counts: dict[str, int], by: str) -> str:
         base = f"数据参考 {s[:4]}-{s[4:6]}-{s[6:]}"
         if by == "sla":
             age = lag_days(v)
-            sla = SLA_DAYS.get(city, DEFAULT_SLA_DAYS)
+            sla = (sla_map or SLA_DAYS).get(city, DEFAULT_SLA_DAYS)
             if age is not None:
                 base += f"（滞后 {age} 天 / SLA {sla} 天）"
         return base
@@ -225,6 +360,7 @@ def pick_sla(
     counts: dict[str, int],
     skip: set[str] | None = None,
     today: date | None = None,
+    sla_map: dict[str, int] | None = None,
 ) -> str | None:
     """按分层 SLA 挑下一座：逾期比例 = 落后天数 / SLA 天数 最大者。
 
@@ -241,7 +377,7 @@ def pick_sla(
         age = lag_days(counts[city], day)
         if age is None:
             continue
-        sla = SLA_DAYS.get(city, DEFAULT_SLA_DAYS)
+        sla = (sla_map or SLA_DAYS).get(city, DEFAULT_SLA_DAYS)
         if age < sla:
             continue
         candidates.append((-(age / sla), sla, -age, idx, city))
@@ -301,6 +437,11 @@ def main() -> int:
         "freshness=数据参考日期最旧（刷新车次；不看 done 标记），"
         "sla=分层 SLA 逾期比例（T0 每日/T1 2 天/T2 4–7 天；只挑已超期的）",
     )
+    ap.add_argument(
+        "--no-heat",
+        action="store_true",
+        help="不用真实查询热度调 SLA（默认 --by sla 会读匿名城市计数器，样本不足/不可达时自动回退手工表）",
+    )
     ap.add_argument("--forget", default="", help="逗号分隔，清掉这些城市的「已跑满」标记，让它们重新进队列")
     ap.add_argument(
         "--skip",
@@ -336,6 +477,25 @@ def main() -> int:
         # 日期当阈值没意义（全部视为「都需要刷」）；没过导出的城市（远西五城）
         # 不参与，否则它们的 0 会被 pick 当成「最旧」
         threshold = 99_999_999
+    # 真实热度 SLA：只有 --by sla 且读到足够样本时才覆盖手工表，否则原样使用
+    sla_map = SLA_DAYS
+    if by == "sla" and not args.no_heat:
+        heat = load_heat([c for c in QUEUE if c in counts])
+        derived = sla_from_heat(heat)
+        if derived:
+            hot = sorted(
+                ((c, n) for c, n in (heat or {}).items() if n > 0),
+                key=lambda kv: -kv[1],
+            )[:5]
+            total = sum(n for _, n in (heat or {}).items() if n > 0)
+            print(
+                f"SLA 按真实查询热度调整（样本 {total} 次；最热："
+                + "、".join(f"{c}{n}" for c, n in hot)
+                + "）"
+            )
+            sla_map = derived
+        else:
+            print("SLA 使用手工分层表（真实热度样本不足或计数服务不可达）")
     done = done_cities()
     manual_skip = {c.strip() for c in args.skip.replace("，", ",").split(",") if c.strip()}
     if by in ("freshness", "sla"):
@@ -347,7 +507,7 @@ def main() -> int:
 
     def next_city(blocked: set[str]) -> str | None:
         if by == "sla":
-            return pick_sla(counts, blocked)
+            return pick_sla(counts, blocked, sla_map=sla_map)
         return pick(counts, threshold, blocked)
 
     city = next_city(done | manual_skip)
@@ -361,7 +521,10 @@ def main() -> int:
     tried: list[str] = []
     blocked_this_round = set(manual_skip)
     while True:
-        print(f"下一座：{city}（{describe(city, counts, by)}）" + (f"（已试 {len(tried)} 座空城）" if tried else ""))
+        print(
+            f"下一座：{city}（{describe(city, counts, by, sla_map)}）"
+            + (f"（已试 {len(tried)} 座空城）" if tried else "")
+        )
 
         if args.dry_run:
             return 0

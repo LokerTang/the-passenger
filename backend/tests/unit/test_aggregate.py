@@ -163,3 +163,27 @@ def test_departures_are_counted_from_real_trains(tmp_path: Path):
     assert dep.get("贵阳北") == 2 and dep.get("贵阳") == 1
     assert sum(dep.values()) <= 3
     cache.close()
+
+
+def test_discount_marker_never_becomes_fake_rate(tmp_path: Path):
+    """yp_ex 只给「是否浮动票价」标记（解析器存 1.0 占位）；列表接口没有原价，
+    聚合层不能把它当成折扣率算出「10 折」之类假数字 —— discount 必须为 None。"""
+    repo, cache, service = make_service(tmp_path)
+    city = repo.resolve_city("贵阳")
+    origin = repo.get("KQW")
+    assert origin is not None
+    station = repo.get("ASE")
+    assert station is not None
+    train = Train(
+        code="G1", train_no="G1-01", from_code="KQW", to_code="ASE",
+        dep="08:00", arr="09:00", minutes=60,
+        seats={"二等座": {"price": 74.5, "discount": 1.0}},
+    )
+    found = {"ASE": {"station": station, "distance": 100.0, "trains": [train]}}
+    stats = {"queried": 1, "cache_hits": 0, "stale_hits": 0, "offline_miss": 0, "errors": 0, "empty": 0, "foreign": 0}
+    result = service._aggregate(city, 300, DATE, ["G"], found, stats, [origin])
+    stations = [s for g in result["groups"] for c in g["cities"] for co in c["counties"] for s in co["stations"]]
+    assert len(stations) == 1
+    assert stations[0]["discount"] is None, "未复核的浮动标记不能伪装成折扣率"
+    assert stations[0]["price"] == 74.5
+    cache.close()

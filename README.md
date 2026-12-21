@@ -84,7 +84,7 @@
 
 还有一条更重要的设计：**快照优先**。
 
-用户第一次查询如果要从零抓几百条线路，既慢又容易踩线。所以项目支持把攒好的数据导出成 `snapshot.db`（发布时压成 `snapshot.db.gz` 放 Release），桌面端**首次启动时后台联网下载并导入**（约 63 MB，不随安装包分发，安装包因此从 ~99 MB 降到 ~22 MB）；下载期间可照常在线查询，缺失的部分由后台慢速补全（`scripts/build_snapshot.py`，可断点续传）。
+用户第一次查询如果要从零抓几百条线路，既慢又容易踩线。所以项目支持把攒好的数据导出成 `snapshot.db`（发布时先裁剪未用字段再压成 `snapshot.db.gz` 放 Release，约 **4.9 MB**），桌面端**首次启动时后台联网下载并导入**（不随安装包分发，安装包因此从 ~99 MB 降到 ~22 MB）；下载期间可照常在线查询，缺失的部分由后台慢速补全（`scripts/build_snapshot.py`，可断点续传）。
 
 如果你要自己建快照，建议：
 
@@ -115,6 +115,14 @@ python backend/scripts/build_queue.py --by sla --budget 280            # 跑一�
 python backend/scripts/build_queue.py --by sla --budget 280 --dry-run  # 只说要跑哪座
 ```
 
+**按真实热度调 SLA**：`--by sla` 会读取前端匿名城市计数（`analytics.ts trackCity`，
+每城一个 Abacus 计数器，不认人、不存设备 id，DNT 生效），Top 6 收紧到 1 天、其后
+12 城 2 天、再后 10 城 4 天，其余有热度的 7 天；样本不足 30 次或计数服务不可达时
+自动回退上面的手工分层表；`--no-heat` 可强制不用热度。`tools/visit_stats.py`
+会多打印一张「城市查询热度」表。**低产方向剪枝**：已确认无直达（空响应，快照库
+实测约 29.9%）的 OD 方向按 14 天窗口复用，不再每 3 天重抓一遍；出现非空结果或
+过期后照常重抓（`empty_reuse_days` 可调，0 关闭）。
+
 口径与背后的供给账见 [`docs/数据采集与限速策略.md`](docs/数据采集与限速策略.md)，
 每轮结果记在 [`docs/数据覆盖-流水.md`](docs/数据覆盖-流水.md)。
 
@@ -125,14 +133,14 @@ python backend/scripts/build_queue.py --by sla --budget 280 --dry-run  # 只说�
 export GITEE_TOKEN=xxxx          # Gitee 令牌（勾 projects 权限）
 export GITHUB_TOKEN=xxxx         # GitHub 令牌；fine-grained 给 Contents 读写，或 classic 勾 repo
 
-python tools/make_release.py 0.4.4             # 只构建：出 zip + 更新 version.json
-python tools/make_release.py 0.4.4 --upload    # 构建 + 提交打 tag + 双平台建 Release 传附件（不推 main）
-python tools/make_release.py 0.4.4 --publish   # 一条命令发完：上面全做 + 双平台推 main
-python tools/make_release.py 0.4.4 --host gitee --publish   # 应急单发 Gitee
-python tools/make_release.py 0.4.4 --host github --publish  # 应急单发 GitHub
+python tools/make_release.py 0.5.0             # 只构建：出 zip + 更新 version.json
+python tools/make_release.py 0.5.0 --upload    # 构建 + 提交打 tag + 双平台建 Release 传附件（不推 main）
+python tools/make_release.py 0.5.0 --publish   # 一条命令发完：上面全做 + 双平台推 main
+python tools/make_release.py 0.5.0 --host gitee --publish   # 应急单发 Gitee
+python tools/make_release.py 0.5.0 --host github --publish  # 应急单发 GitHub
 ```
 
-产物是 `release/ThePassenger-v0.4.4-win64.zip`，Release 页主入口在
+产物是 `release/ThePassenger-v0.5.0-win64.zip`，Release 页主入口在
 `gitee.com/loker2077/the-passenger/releases`，镜像在 `github.com/LokerTang/the-passenger/releases`。
 `version.json` 的 `page` / `package.url` 永远写 **Gitee 主地址**（老客户端只读这两个字段，
 无需升级就走 Gitee），`page_mirrors` / `package.mirrors` 写 GitHub 备地址（新客户端下载失败时回退）。
@@ -163,32 +171,36 @@ python tools/make_release.py 0.4.4 --host github --publish  # 应急单发 GitHu
 
 > 快照文件百 MB 级（存的是原始响应，便于解析器升级后零网络重算），因此不进 Git 仓库。
 > 本地构建后放在 `backend/data/snapshot.db`；**安装包不再内置它**，发布流程用
-> `tools/publish_desktop_snapshot.py` 压成 `snapshot.db.gz` 上传到 Release，桌面端首次运行
-> 后台下载并导入（本地已有快照标记则跳过）。
+> `tools/publish_desktop_snapshot.py` 先导出 slim 副本（清掉解析器不用的字段，
+> 如 `secret` 占 payload ~60%，线路一条不丢）再压成 `snapshot.db.gz`（约 4.9 MB）
+> 上传到 Release，桌面端首次运行后台下载并导入（本地已有快照标记则跳过）。
 
 **完整发版还有三步**（顺序很关键）：
 
 1. **发版前体检**：`python tools/check.py --full --blackbox`（单测 + 集成 + 前端数据层 +
    静态包体检 + 真构建双包/无头浏览器 31 项黑盒，见 [`docs/黑盒测试.md`](docs/黑盒测试.md)）
-2. **Android APK**：`cd frontend && APP_VERSION=0.4.2 npm run sync:android`，再
+2. **Android APK**：`cd frontend && APP_VERSION=0.5.0 npm run sync:android`，再
    `gradlew assembleDebug`（需 JDK 21 + Android SDK），复制为
-   `release/ThePassenger-v0.4.2-android.apk`，随 `make_release.py --apk ...` 一起上传
+   `release/ThePassenger-v0.5.0-android.apk`，随 `make_release.py --apk ...` 一起上传
 3. **离线数据包 + PWA**：`python tools/publish_mobile_data.py --bundle release/mobile-data.json --notes "..."`
    双源上传到 Gitee 与 GitHub Release（数据包独立 tag `data-<版本>`，`bundle_url` 写 Gitee、
    `bundle_mirrors` 写 GitHub）并更新 `mobile-data/manifest.json`；同时覆盖上传 Gitee 固定
    `data-manifest` Release 里的 `manifest.json`（带 CORS，网页 PWA 读取最新清单用）；
    `make_release.py` 会把 `frontend/dist` 换成桌面包，
-   所以之后必须再 `APP_VERSION=0.4.4 npm run build:mobile` 并重新部署 `frontend/dist`，
+   所以之后必须再 `APP_VERSION=0.5.0 npm run build:mobile` 并重新部署 `frontend/dist`，
    最后跑 `node tools/pwa_check.mjs --url "..."` 验收（否则线上会变成桌面版或旧版本）
-4. **桌面首次运行快照**：`python tools/publish_desktop_snapshot.py --notes "..."` 把
-   `backend/data/snapshot.db` 压成 `snapshot.db.gz`（约 63 MB）双源上传（tag `snapshot-<版本>`，
-   `url` 写 Gitee、`mirrors` 写 GitHub），并把清单覆盖上传到两个平台的固定 `snapshot-manifest`
-   Release；桌面客户端首次启动读取该清单下载、校验 sha256 后解压导入本地缓存。安装包已不再
-   内置 `snapshot.db`，不发这一步时首次启动拿不到快照（在线查询仍可用，可稍后重试）
+4. **桌面首次运行快照**：`python tools/publish_desktop_snapshot.py --notes "..."` 先把
+   `backend/data/snapshot.db` 导出 slim 副本（自动裁剪未用字段）再压成 `snapshot.db.gz`
+   （约 4.9 MB）双源上传（tag `snapshot-<版本>`，`url` 写 Gitee、`mirrors` 写 GitHub），
+   并把清单覆盖上传到两个平台的固定 `snapshot-manifest` Release；桌面客户端首次启动读取
+   该清单下载、校验 sha256 后解压导入本地缓存。安装包已不再内置 `snapshot.db`，不发这一步时
+   首次启动拿不到快照（在线查询仍可用，可稍后重试）。CI 的 `data-layer` job 会读取
+   `desktop-snapshot/manifest.json` 下载同一份快照现导出静态包并跑数据层测试
 
-最近一版：**v0.4.3**（2026-12-21）—— Android 图标与启动闪屏修复（奶油底 + 品牌图标），
-离线数据刷新到 **29 城 / 7779 站**（数据版本 `202612210853`）。详见
-[发行说明 v0.4.3](docs/release-notes-0.4.3.md)，上一版见 [发行说明 v0.4.2](docs/release-notes-0.4.2.md)。
+最近一版：**v0.5.0**（2026-12-21）—— 网页 PWA 离线数据热更新 / 一次中转估算 / 天气驱动排序 /
+桌面首次启动快照改为 slim 联网下载（约 4.9 MB）/ 按真实热度调 SLA 与低产方向剪枝；离线数据
+刷新到 **29 城 / 7810 站**（数据版本 `202612211223`）。详见
+[发行说明 v0.5.0](docs/release-notes-0.5.0.md)，上一版见 [发行说明 v0.4.3](docs/release-notes-0.4.3.md)。
 
 ---
 
@@ -294,19 +306,19 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 
 ## 已知限制
 
-- **数据覆盖是逐渐攒出来的**：仓库不附带原始快照，需要本地跑 `build_snapshot.py` 抓取，生成的快照在调图周期内可跨日复用。当前工作区导出为 **29 城 / 7773 站**（数据版本 `202612211052`，1–5 档合计；已发布 v0.4.3 随包为 7779 站；OD 库覆盖 36 座出发城市 / 1.3 万条记录），进度见 [`docs/数据覆盖.md`](docs/数据覆盖.md)
+- **数据覆盖是逐渐攒出来的**：仓库不附带原始快照，需要本地跑 `build_snapshot.py` 抓取，生成的快照在调图周期内可跨日复用。v0.5.0 随包导出为 **29 城 / 7810 站**（数据版本 `202612211223`，1–5 档合计；OD 库覆盖 36 座出发城市 / 1.29 万条记录，其中 9717 对线路在线），进度见 [`docs/数据覆盖.md`](docs/数据覆盖.md)
 - 每个目的地城市只查 1 个代表站（优先选**已确认有高铁停靠**的站，其次才看站名像不像枢纽），少数只在小站停靠的车次可能漏掉
 - 遇到问题先看 [`docs/常见问题.md`](docs/常见问题.md)（图标变白板、闪退、查询慢都在里面）
-- 坐标：2387/3411 站已用真实站址；其余（多为 2021 年后新开站）仍用区县/城市中心近似，边界附近会有几十公里误差（不影响可达判定，粗筛留了 1.3 倍冗余）
+- 坐标：2387/3411 站已用真实站址；其余 1024 站（多为 2021 年后新开站）仍用区县/城市中心近似（466 站区县中心 + 558 站城市中心），边界附近会有几十公里误差（不影响可达判定，粗筛留了 1.3 倍冗余）。静态包新增 `precision` 字段标明 `station/county/city`；无公开权威站址源，暂无法自动补齐
 - 全国重名站极多（黄村、通州西、沙河、军粮城北…），按站名匹配真实坐标可能串到外省同名站。构建期做了两级校验：一是离区县/城市中心过远即拒绝，二是离**本省**任何中心超过 140km 即判定跨省串位。宁可回落到区县中心，也不让一个站跑到千里之外
 - 区县归属靠名称匹配，极少数新建站或同名站会落到市级
-- 折扣只做「有无」标记，具体折扣率来自 12306 的浮动票价机制，未逐一复核
+- 折扣：12306 列表接口只给 `yp_ex` 浮动票价「有无」标记、不返回原价，无法计算折扣率 —— 因此界面不展示折扣、`discount` 恒为 `null`（`test_aggregate.py::test_discount_marker_never_becomes_fake_rate` 锁定不臆造假折扣）；需要折扣率得另查明细
 - 首次查询未缓存的城市会慢：v16 起任何档位首查都按 5 小时档扫描（深圳约 189 组、武汉最多 267 组，0.33 次/秒 + 间歇休息约 10–25 分钟），之后同城换档与重复查询直接命中缓存；换来的是切档 0 请求、五档口径一致。等待期间首条线路完成即回传渐进点，地图与桌面列表随抓取同步补全
 - **一次中转是估算**：只用本地已缓存的别城 OD 拼「A → 枢纽 → C」，两段均限 G/D/C、同站换乘留 20 分钟/同城异站 60 分钟、总时长不超过当前档位，且只替代该档没有直达的城市（每档最多 30 个）。未校验接续购票、站台与当日余票；缓存里没有的枢纽线路不会为它发请求
 - **天气**：Open-Meteo 实时 + 16 天每日预报；30 分钟缓存，上游失败时回落到 24 小时内的旧缓存并标 `stale`。桌面端「晴好优先」按查询日期当天的目的地天气排序（不隐藏任何地方），移动端按当前天气排序；预报窗口外不臆造天气
 - 离线数据档位缓存键为 `v17|城市|入口站|分钟|日期|车种`（入口站由上次选站记在 meta，读缓存不额外联网）；`reference_date` 为空表示全部是当天新抓数据。Android APK 与网页 PWA 都支持页内「离线数据」更新：清单多源取最新（原生 Gitee raw / Gitee CORS 清单 / jsDelivr / GitHub raw；网页同域清单 + Gitee CORS 清单 + CDN/GitHub 兜底），首个有效结果到达后只补看 0.7 秒不无限等慢源；数据包主源 Gitee、备源 GitHub，下载失败或 sha256 不符自动换源；静默检查每日最多一次；网页端资源本身仍随部署更新
-- **Gitee 附件限制**：免费仓库附件总配额 1 GiB、单附件 100 MB。桌面安装包已拆掉 `snapshot.db`（zip 约 22 MB）；快照以 `snapshot.db.gz` 约 63 MB 单独发布，仍在单附件上限内。发布脚本在 >95 MB 时告警、>100 MB 时拒绝上传；历史附件按保留策略自动清理（每个平台各留最新 3 套安装包 / 3 份数据包 / 3 份桌面快照）
-- **桌面首次启动需要联网下载快照**：首次启动（或本地库里还没有快照标记）会在后台从 Gitee 主源 / GitHub 镜像下载约 63 MB 的 `snapshot.db.gz`，sha256 校验后解压导入；下载期间直接可用在线查询，不阻塞界面；失败时界面显示卡片可重试，下次启动也会自动重试。已有本地数据的老用户升级不受影响
+- **Gitee 附件限制**：免费仓库附件总配额 1 GiB、单附件 100 MB。桌面安装包已拆掉 `snapshot.db`（zip 约 22 MB）；快照 slim 后 `snapshot.db.gz` 约 4.9 MB，余量充足。发布脚本在 >95 MB 时告警、>100 MB 时拒绝上传；历史附件按保留策略自动清理（每个平台各留最新 3 套安装包 / 3 份数据包 / 3 份桌面快照）
+- **桌面首次启动需要联网下载快照**：首次启动（或本地库里还没有快照标记）会在后台从 Gitee 主源 / GitHub 镜像下载约 4.9 MB 的 `snapshot.db.gz`，sha256 校验后解压导入；下载期间直接可用在线查询，不阻塞界面；失败时界面显示卡片可重试，下次启动也会自动重试。已有本地数据的老用户升级不受影响
 - 「离线模式」是**不抓新数据**，不是断网保证：它只读本地缓存，未命中的线路直接跳过。想验证完全离线的行为，用开发说明里的 `TP_OFFLINE=1`
 
 ## Roadmap
@@ -344,19 +356,20 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 - [x] CI 补后端单元/集成、前端纯逻辑单测与桌面/移动两套构建；前端 App.vue 拆 composables 与纯模块
 - [x] 发布双源：Gitee 主 / GitHub 备（向后兼容清单 + 桌面/移动客户端回退与多源超时优化）；两平台各保留最新 3 套附件
 - [x] 桌面快照与安装包拆分：安装包 ~99→~22 MB；首次运行后台下载 `snapshot.db.gz`（双源清单 + sha256 + 解压导入 + 失败重试）
+- [x] 快照瘦身：导出时裁剪解析器未用字段（`secret` 等，保持 59 段结构）、gzip 从 ~63 MB 降到 ~4.9 MB（原始 ~119→27.9 MB，9717 对线路一条不丢）
+- [x] 按真实查询热度调 SLA（匿名城市计数器，样本不足/不可达回退手工表）；低产方向剪枝（空响应延长复用 14 天，不再每轮重抓）
+- [x] 数据层遗留：`station_hsr` 构建/导出时自动体检翻正；折扣率复核确认列表接口无原价、锁定不展示假折扣；坐标精度 `precision` 随包导出
+- [x] CI 增加 `data-layer` job：读已发布快照 sha256 校验 → 真实导出静态包 → `test:data` + `audit_static.py`
 
 待办：
 
-- [ ] 缩减 snapshot.db 体积（剔除未用的大字段/重复 payload；当前 gzip 后约 63 MB）以缩短首次启动下载耗时并留足 Gitee 100 MB 单附件余量
-
+- [ ] 剩余约 1024 站真实站址补齐（无公开权威站址源；已用 `precision` 标注近似来源，补录 `station_geo.json` 后可重跑构建）
 - [ ] 往返组合与过夜可行性（首末班已展示，反向查询 + 当天往返判定）
-- [ ] 按真实查询热度调整 SLA 排序；低产 OD 方向剪枝（需先统计空结果占比，先补匿名城市维度计数）
 - [ ] 双城串联行程（两天一夜串相邻小城，依赖往返与中转能力）
 - [ ] 周末盲盒随机推荐 + 分享链接直达同一次查询
 - [ ] 行程小抄 / 分享卡升级（去程推荐车次、返程、票价、天气）
-- [ ] 数据层遗留：剩余约 1024 站真实站址补齐、折扣率复核、`station_hsr` 定期体检自动翻正
 - [ ] 数据扩城到 50–100 城（按实际热度定顺序）
-- [ ] 微信小程序轻量清单版 / iOS 壳（见 `docs/微信小程序-可行性.md`、`docs/ios-开发计划.md`，按验证结果再定）
+- [ ] iOS 壳（见 `docs/ios-开发计划.md`，按验证结果再定）
 
 ## License
 

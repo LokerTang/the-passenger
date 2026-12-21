@@ -32,6 +32,8 @@ export interface StationItem {
   price: number | null
   discount: number | null
   train_count: number
+  /** 坐标精度：station=真实站址，county=区县中心近似，city=城市中心近似（缺省按旧包处理） */
+  precision?: string
   trains: TrainItem[]
 }
 

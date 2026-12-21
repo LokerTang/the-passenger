@@ -109,3 +109,58 @@ def test_import_missing_snapshot_is_noop(tmp_path: Path):
     local = CacheRepo(tmp_path / "local.db")
     assert local.import_snapshot(tmp_path / "nope.db") == 0
     local.close()
+
+
+def test_slim_blanks_unused_fields_but_parses_identically(tmp_path: Path):
+    """slim 快照要清掉解析器不用的字段（0 号 secret 占 payload 六成），
+    保持 59 段结构，且解析结果逐字段一致 —— 不能为了小丢车次信息。"""
+    import json
+
+    from app.crawler.parser import parse_result
+    from helpers import load_sample
+
+    sample = load_sample()["result"]
+    first = sample[0].split("|")
+    assert len(first) == 59 and first[0], "夹具应带 59 字段且 0 号 secret 非空"
+    assert len(first[0]) > 10, "夹具的 secret 应足够长，才能验证确实被清掉"
+
+    src = CacheRepo(tmp_path / "src.db")
+    src.put_od("IOQ", "IZQ", "2026-12-07", sample)
+    snap_path = src.export_snapshot(tmp_path / "snap.db", slim=True)
+    src.close()
+
+    snap = CacheRepo(snap_path)
+    got = snap.get_od("IOQ", "IZQ", "2026-12-07")
+    assert got is not None
+    slimmed = got[0]
+    assert all(len(s.split("|")) == 59 for s in slimmed), "字段数必须保持 59（解析器自检）"
+    assert all(s.split("|")[0] == "" for s in slimmed), "0 号 secret 必须被清空"
+    stored = snap._conn.execute("SELECT payload FROM od_cache").fetchone()[0]
+    assert first[0] not in stored, "secret 原值不能再出现在快照文件里"
+    assert len(stored) < len(json.dumps(sample, ensure_ascii=False))
+
+    def fingerprint(raw: list[str]):
+        return [
+            (t.code, t.train_no, t.from_code, t.to_code, t.dep, t.arr, t.minutes,
+             [(k, v.get("price"), v.get("discount"), v.get("left")) for k, v in sorted(t.seats.items())])
+            for t in parse_result(raw)
+        ]
+
+    assert fingerprint(slimmed) == fingerprint(sample), "裁剪后解析结果必须逐项一致"
+    snap.close()
+
+
+def test_slim_does_not_touch_malformed_payloads(tmp_path: Path):
+    """坏 JSON / 非列表原样保留，导入时不崩。"""
+    src = CacheRepo(tmp_path / "src.db")
+    src.put_od("IOQ", "IZQ", "2026-12-07", ["not|a|valid|json"])
+    with src._lock, src._conn:
+        src._conn.execute(
+            "UPDATE od_cache SET payload='{bad json' WHERE from_code='IOQ'"
+        )
+    snap_path = src.export_snapshot(tmp_path / "snap.db", slim=True)
+    src.close()
+    snap = CacheRepo(snap_path)
+    assert snap.get_od("IOQ", "IZQ", "2026-12-07") is None
+    assert snap.od_count() == 1
+    snap.close()

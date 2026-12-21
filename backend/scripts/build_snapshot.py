@@ -150,6 +150,13 @@ async def run(args) -> int:
         sent_total = client.sent
         target = settings.data_dir / "snapshot.db"
         if sent_total:
+            # 定期体检：有缓存证据却被标成「无高铁」的站自动翻正，无证据负标记删除
+            health = cache.audit_station_hsr()
+            if health["flipped"] or health["removed"]:
+                print(
+                    f"\n站标体检：翻正 {health['flipped']} 条 / 清理无证据负标记 "
+                    f"{health['removed']} 条（保留 {health['kept']} 条）"
+                )
             cache.export_snapshot(target)
             cache.set_meta("last_build_finished_at", str(time.time()))
             print(f"\n快照已导出：{target}（{target.stat().st_size / 1024 / 1024:.1f} MB）")

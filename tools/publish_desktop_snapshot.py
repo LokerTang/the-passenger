@@ -34,6 +34,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "backend"))
+
+from app.repos.cache_repo import CacheRepo  # noqa: E402
 
 from make_release import (  # noqa: E402
     DEFAULT_HOST_ARG,
@@ -82,6 +85,7 @@ def build_snapshot_manifest(
     hosts: tuple[str, ...] | list[str],
     min_app_version: str,
     notes: str = "",
+    raw_size: int | None = None,
 ) -> dict:
     """构造 desktop-snapshot/manifest.json：url 用主源（Gitee），其余进 mirrors。"""
     targets = list(hosts) or [PRIMARY_HOST]
@@ -93,7 +97,7 @@ def build_snapshot_manifest(
         "url": release_asset_url(tag, ASSET_NAME, primary),
         "sha256": digest,
         "size": size,
-        "raw_size": db_path.stat().st_size if db_path.exists() else 0,
+        "raw_size": raw_size if raw_size is not None else (db_path.stat().st_size if db_path.exists() else 0),
         "min_app_version": min_app_version,
         "notes": notes,
     }
@@ -135,6 +139,11 @@ def main(argv: list[str] | None = None) -> int:
         help="发布目标：both（默认，Gitee 主 + GitHub 备）/ gitee / github",
     )
     ap.add_argument("--no-push", action="store_true", help="只上传附件与固定清单，不提交推送仓库")
+    ap.add_argument(
+        "--no-slim",
+        action="store_true",
+        help="不裁字段直接压原库（仅调试；发布默认先导出 slim 副本再压）",
+    )
     args = ap.parse_args(argv)
 
     db_path = Path(args.db)
@@ -158,16 +167,30 @@ def main(argv: list[str] | None = None) -> int:
 
     with tempfile.TemporaryDirectory(prefix="tp-snapshot-") as tmp:
         gz_path = Path(tmp) / ASSET_NAME
-        print(f"压缩 {db_path.name}（{db_path.stat().st_size / 1048576:.1f} MB）…")
-        gzip_file(db_path, gz_path)
+        source = db_path
+        if not args.no_slim:
+            # 发布版一律先导出 slim 副本：剔除解析器不用的字段（secret 等占 payload
+            # 约 60%），线路一条不丢；实测 gzip 从 ~63MB 降到几 MB。源库保持不动。
+            slim_db = Path(tmp) / "snapshot.db"
+            print(f"导出瘦身快照 {db_path.name}（{db_path.stat().st_size / 1048576:.1f} MB）…")
+            src = CacheRepo(db_path)
+            try:
+                src.export_snapshot(slim_db, slim=True)
+            finally:
+                src.close()
+            source = slim_db
+            print(f"  slim 副本 {slim_db.stat().st_size / 1048576:.1f} MB")
+        print(f"压缩 {source.name}（{source.stat().st_size / 1048576:.1f} MB）…")
+        gzip_file(source, gz_path)
         digest, size = sha256_of(gz_path)
-        print(f"✔ {ASSET_NAME}  {size / 1048576:.1f} MB  sha256 {digest[:12]}…")
+        print(f"✔ {ASSET_NAME}  {size / 1048576:.2f} MB  sha256 {digest[:12]}…")
+        source_slim_bytes = source.stat().st_size
 
         body = (
             f"### 桌面离线快照 {version}\n\n"
             f"- 生成时间：{generated_at}\n"
-            f"- 原始大小：{db_path.stat().st_size / 1048576:.1f} MB\n"
-            f"- 压缩大小：{size / 1048576:.1f} MB\n"
+            f"- 原始大小：{source.stat().st_size / 1048576:.1f} MB\n"
+            f"- 压缩大小：{size / 1048576:.2f} MB\n"
             f"- sha256：`{digest}`\n\n"
             "这是桌面版首次启动时后台下载的离线查询快照（`snapshot.db.gz`），不是应用安装包。\n"
         )
@@ -188,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
         db_path=db_path,
         digest=digest,
         size=size,
+        raw_size=source_slim_bytes,
         version=version,
         generated_at=generated_at,
         tag=tag,

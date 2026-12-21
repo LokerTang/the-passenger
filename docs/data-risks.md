@@ -46,9 +46,13 @@
 
 ### B. 证据与学习
 
-4. **`station_hsr` 只有布尔，没有证据强度、也不区分出发城市**
-   - 一条误标要靠升规则版本才会清。`tools/fix_station_hsr.py` 可以按 od_cache 反查纠正，但需要手动跑。
-   - 建议：定期（每次大抓取后）跑一次体检，把「有缓存但被标无高铁」的站自动翻正。
+4. **`station_hsr` 只有布尔，没有证据强度、也不区分出发城市**（已补自动体检）
+   - `app/services/station_health.py::fix_station_hsr` 按 od_cache 反查：该站自身确有
+     G/D/C → 翻正为 1；只由空响应得出、无非空证据 → 删除；有非空证据且确实没高铁 → 保留。
+   - `build_snapshot.py`（导出前）与 `export_static.py`（导出前）自动调用
+     `CacheRepo.audit_station_hsr()`；`tools/fix_station_hsr.py` 仍可手动单跑。
+   - 由 `unit/test_station_health.py` 覆盖三种结论与无 row_factory 的直连场景。
+   - 遗留：仍是布尔、不区分出发城市；单站误标若未被缓存证据命中，仍要靠升规则版本清洗。
 
 5. **「整城无高铁」的判定仍依赖当次抓取覆盖到的目的地集合**
    - 若某次只查了少数几条线路且都没高铁，理论上仍可能误标。现在的门槛是
@@ -91,8 +95,13 @@
     - 建议：加一条「抽样一致性巡检」—— 用两个同城站查同一目的地，比较差集；
       差集明显变大就说明假设失效。
 
-12. **1024 个站没有真实站址**（回落到城市/区县中心）
+12. **1024 个站没有真实站址**（回落到城市/区县中心；仍未补齐）
     - 影响：地图叠点、按距离的粗筛略偏。属于数据源限制，不是逻辑错误。
+    - 现状：3411 站中 2387 站为真实站址；1024 站近似（466 区县中心 + 558 城市中心）。
+      `stations.csv` 的 `geo_precision`（`station/county/city`）已随静态包导出为
+      `precision` 字段，前端类型可识别；`test_station_repo.py::test_station_coords_stay_near_own_region`
+      守住不串位。补录需外部权威站址源写进 `station_geo.json` 后重跑
+      `build_station_dataset.py`（构建期仍有 120/300km 锚点 + 140km 省界双重校验）。
 
 13. **「超速」点**（广州→罗浮山 11 分钟）
     - 实际是从增城/练塘这类郊区站发车，按城市中心算距离才离谱。若要更直观，
@@ -116,6 +125,10 @@
 18. **价格取「全部车次的最低价」，明细只列最快几趟 + 最便宜一趟**
     - 已由 `unit/test_aggregate.py::test_cheapest_train_is_always_listed` 锁住，
       保证卡片价格和明细对得上。
+    - 折扣复核结论：12306 列表接口的 `yp_ex` 只给浮动票价「有无」标记（解析器存 1.0
+      占位），不返回原价，无法计算折扣率。聚合层只接受 `<1` 的数值，当前 `discount`
+      恒为 `None`，不展示折扣；`test_discount_marker_never_becomes_fake_rate` 锁定
+      「不臆造 10 折」，界面残留的折数徽章不会亮起。需要真实折扣率得另查明细接口。
 
 ### H. 分发与更新
 
@@ -132,15 +145,17 @@
     - 由 `frontend/test/update-flow.ts`、`backend/tests/unit/test_update_fallback.py`、
       `backend/tests/unit/test_release_hosts.py` 守住；黑盒体检验证网页 PWA 首页出现入口。
 
-20. **Gitee 附件配额与 100 MB 单附件上限**
+20. **Gitee 附件配额与 100 MB 单附件上限**（已通过快照瘦身缓解）
     - Gitee 仓库附件总配额 1 GiB、单附件约 100 MB。桌面安装包已拆掉 `snapshot.db`
-      （zip 从约 99 MB 降到约 22 MB）；快照改为 `snapshot.db.gz`（当前约 63 MB）单独发布，
-      首次启动后台下载（`SnapshotService`，清单多源 + sha256 + 解压导入 + 失败可重试）。
+      （zip 约 22 MB）；快照发布时自动导出 slim 副本再压 `snapshot.db.gz`：
+      `export_snapshot(slim=True)` 把解析器不用的字段（0 号 `secret` 等 40 个字段）
+      置空但保持 59 段结构，原始 119.5→27.9 MB、gzip 63→**4.9 MB**，9717 对线路一条不丢
+      （`test_snapshot_slim.py::test_slim_blanks_unused_fields_but_parses_identically`）。
     - 发版脚本上传 Gitee 前 >95 MB 告警、>100 MB 拒绝；`prune_releases.py` 在两个平台
       各保留最新 3 套安装包、最新 3 份数据包与最新 3 份桌面快照（自动在发版后执行，
       保护 `data-manifest` 与 `snapshot-manifest`）。
-    - 若快照继续膨胀（gzip 逼近 100 MB）仍需缩减：快照里 `secret` 字段约占 payload 的 60%，
-      解析器不使用；另有 42.6 MB 重复 payload。
+    - 剩余空间风险很小；若未来车次量级大增，可再考虑去重 payload（快照里约 42.6 MB
+      重复历史已由「每对线路只留最新一天」裁掉大部分，当前库为 9717 对）。
 
 21. **Android 返回键依赖 `@capacitor/app` 插件**
     - `backStack.ts` 纯逻辑有单测，但「物理返回键」只在原生壳里触发；升级
@@ -150,6 +165,24 @@
 22. **自动更新只替换 `exe` + `_internal`**
     - 不要退回整目录改名：PyInstaller onedir 的安装目录可能混有用户个人文件。
       结构预检失败就不动手；脚本行为由 `test_update_apply.py` 真跑验证。
+
+23. **低产方向剪枝：空响应延长复用到 14 天**
+    - `ReachService._get_od` 先按 `cache_reuse_days`（桌面 7 / 构建 3）找；找不到再按
+      `empty_reuse_days`（默认 14）找，只有**空响应**才当缓存命中，窗口内若有非空
+      历史仍走联网；过期后照常重抓。目的：快照库实测 29.9% 线路为空响应（如海口
+      东线、阿拉善、海西），不再每 3 天把同一批空方向重抓一遍。
+    - 风险：若某方向 14 天内新开直达车，最多晚 14 天才看到；设
+      `empty_reuse_days=0` 可关闭。由 `unit/test_low_yield.py` 覆盖四种情况，
+      `report_coverage.py` 输出空响应占比与低产方向榜单。
+
+24. **真实热度 SLA 依赖第三方匿名计数器（Abacus）**
+    - 前端查询成功后 `trackCity()` 打点 `city-<urlencode(简称)>`（不认人、不存设备 id，
+      DNT 生效）；`build_queue --by sla` 读 `city-<city>`，与 `visit_stats.py` 同 key。
+    - 计数服务不可达/被拦截或样本总量不足 30 次时 `sla_from_heat` 返回 None，自动回退
+      手工 `SLA_DAYS`；`--no-heat` 可强制静态表；结果在 meta 缓存 6 小时（失败回退上次）。
+    - 注意：动态结果 `query.origin` 为「深圳市」，前端统一 strip 尾部「市」；
+      若以后新增自治州等非「市」后缀城市，需同步 `trackCity` 与 QUEUE 口径。
+      由 `unit/test_heat_sla.py`（编码/排名/样本门槛/缓存与断网回落）守住。
 
 ## 三、发现数据可疑时的排查顺序
 

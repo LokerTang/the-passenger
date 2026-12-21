@@ -31,8 +31,11 @@ def main() -> None:
     con = sqlite3.connect(settings.db_path)
     con.row_factory = sqlite3.Row
 
-    rows = con.execute("SELECT from_code, to_code, travel_date, fetched_at FROM od_cache").fetchall()
-    by_city: dict[str, dict] = defaultdict(lambda: {"routes": 0, "stations": set(), "dates": set(), "latest": 0})
+    rows = con.execute(
+        "SELECT from_code, to_code, travel_date, fetched_at, LENGTH(payload) <= 2 AS is_empty FROM od_cache"
+    ).fetchall()
+    by_city: dict[str, dict] = defaultdict(lambda: {"routes": 0, "stations": set(), "dates": set(), "latest": 0, "empty": 0})
+    empty_by_dest: dict[str, list[int]] = defaultdict(lambda: [0, 0])
 
     for r in rows:
         st = repo.get(r["from_code"])
@@ -43,6 +46,22 @@ def main() -> None:
         bucket["stations"].add(r["to_code"])
         bucket["dates"].add(r["travel_date"])
         bucket["latest"] = max(bucket["latest"], r["fetched_at"])
+        if r["is_empty"]:
+            bucket["empty"] += 1
+            dst = repo.get(r["to_code"])
+            if dst is not None:
+                key = dst.city_norm
+                empty_by_dest[key][0] += 1
+                empty_by_dest[key][1] += 1
+            else:
+                empty_by_dest[str(r["to_code"])][0] += 1
+                empty_by_dest[str(r["to_code"])][1] += 1
+        else:
+            dst = repo.get(r["to_code"])
+            if dst is not None:
+                empty_by_dest[dst.city_norm][1] += 1
+            else:
+                empty_by_dest[str(r["to_code"])][1] += 1
 
     # 另一列「导出点数」：真正出现在手机端的数据量。
     # OD 行数只是抓了多少条线路，不等于用户能看到多少东西 —— 青岛从 109 行补到
@@ -72,6 +91,12 @@ def main() -> None:
             f"- 静态包点数：**{sum(static_points.values())}**（{len(static_points)} 城；"
             "这是手机端真正能看到的站数，线路数不等于它）"
         )
+    empty_total = sum(b["empty"] for b in by_city.values())
+    if rows:
+        lines.append(
+            f"- 空响应线路：**{empty_total}** 条（{empty_total / len(rows):.1%}）——"
+            " 低产方向剪枝会把它们按更长复用窗口跳过，不再每轮重抓"
+        )
     lines.append("")
     lines.append("| 出发城市 | 线路数 | 覆盖到达站 | 导出点数 | 数据日期 | 最后更新 |")
     lines.append("|---|---|---|---|---|---|")
@@ -82,6 +107,16 @@ def main() -> None:
         pts = static_points.get(city.replace("市", "").replace("自治州", ""), None)
         pts_text = str(pts) if pts is not None else "—"
         lines.append(f"| {city} | {b['routes']} | {len(b['stations'])} | {pts_text} | {span} | {updated} |")
+
+    low_yield = sorted(
+        ((c, n, t) for c, (n, t) in empty_by_dest.items() if t >= 3 and n / t >= 0.8),
+        key=lambda x: (-x[1] / x[2], -x[2]),
+    )[:8]
+    if low_yield:
+        lines.append("")
+        lines.append("低产方向（空响应占比 ≥80%，样本 ≥3；剪枝延长复用期，不再每轮重抓）：")
+        for c, n, t in low_yield:
+            lines.append(f"- {c}：{n}/{t} 条为空（{n / t:.0%}）")
 
     text = "\n".join(lines)
     print(text)

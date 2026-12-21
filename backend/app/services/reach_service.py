@@ -578,6 +578,15 @@ class ReachService:
             payload, source_date = nearby
             return payload, source_date, True
 
+        # 低产方向剪枝：确认无直达（空响应）的方向在更长的窗口内直接复用，不重复发请求。
+        # 只用空响应，且窗口内若存在非空历史（get_od_nearby 非空优先返回）就仍走联网。
+        empty_days = self.settings.empty_reuse_days
+        if empty_days > self.settings.cache_reuse_days:
+            stale_empty = self.cache.get_od_nearby(from_code, to_code, travel_date, empty_days)
+            if stale_empty and not stale_empty[0]:
+                payload, source_date = stale_empty
+                return payload, source_date, True
+
         if self.settings.offline:
             raise OfflineMiss(f"{from_code}->{to_code} 离线未命中")
 

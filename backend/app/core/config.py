@@ -60,6 +60,11 @@ class Settings(BaseSettings):
     # 可能是上个月的时刻表（实测导出 reference_date 停在 12-07、而当天是 12-14）。
     # 收到 7 天：既保住「不天天重抓」的省请求，又不至于把调图/临客/停运藏起来。
     cache_reuse_days: int = Field(default=7, ge=0, le=120)
+    # 低产方向剪枝：查过但确认「没有直达车」的空响应，复用窗口放长到这么多天，
+    # 不用每 3–7 天把同一批空方向重抓一遍（快照库实测 29.9% 线路是空响应）。
+    # 只在 cache_reuse_days 找不到任何数据后作为第二层兜底；窗口内若出现更近的
+    # 非空结果仍优先使用，过期后照常重抓验证。0 = 不延长。
+    empty_reuse_days: int = Field(default=14, ge=0, le=120)
     # 本地库清理：超过 retain_days 的抓取记录会被清掉；库体积超过 max_cache_mb
     # 时按"最久未用"继续裁剪，避免长期使用后无限膨胀（曾到 76MB 仍不清）。
     cache_retain_days: int = Field(default=21, ge=1, le=365)

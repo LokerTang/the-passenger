@@ -16,7 +16,7 @@ import {
 } from '../api'
 import { loadStaticResult, type StaticIndex } from '../staticdata'
 import { saveLastQuery } from '../storage'
-import { trackSearch } from '../analytics'
+import { trackCity, trackSearch } from '../analytics'
 import { cardsFromLivePoints, type PlaceCard } from '../cards'
 import { localDay } from '../queryParams'
 
@@ -156,6 +156,7 @@ export function useReachQuery(opts: ReachQueryOptions) {
       if (evt.result) {
         result.value = evt.result
         trackSearch()
+        trackCity(evt.result?.query?.origin || origin.value.trim())
         rememberQuery()
         // 宿主：顺序与旧逻辑一致 —— 先天气预取，再按统计给提示
         const s = evt.result.stats
@@ -203,6 +204,7 @@ export function useReachQuery(opts: ReachQueryOptions) {
         const r = await loadStaticResult(hit, hours.value)
         result.value = r
         trackSearch()
+        trackCity(hit.city)
         busy.value = false
         rememberQuery()
         opts.onResult(r)

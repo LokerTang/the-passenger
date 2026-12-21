@@ -15,12 +15,15 @@ python tools/check.py --full --db "$LOCALAPPDATA/ThePassenger/passenger.db"
 
 退出码 0 = 全绿，1 = 有失败，可以直接接 CI 或 git hook。
 
-**CI（GitHub Actions）** 分两个 job：
+**CI（GitHub Actions）** 分三个 job：
 - `backend`：`compileall` + 后端单元测试 + 集成测试（契约、缓存口径、中转估算、天气降级都在其中）
 - `frontend`：`npm ci` + `npm run test:unit`（纯逻辑，不依赖静态数据产物）+ 桌面/移动两套生产构建
-
-静态数据包（`frontend/public/static-data`）与 `release/mobile-data.json` 不入库，
-所以依赖它们的数据层测试（`npm run test:data`、`tools/audit_static.py`）仍在本地 / 发版体检里跑。
+- `data-layer`：`tools/ci_data_env.py` 按仓库 `desktop-snapshot/manifest.json` 下载快照
+  （Gitee 主源失败回退 GitHub mirrors，sha256/大小校验、gzip 解压）→ 真跑
+  `export_static.py --bundle` → `npm run test:data` → `audit_static.py` 数据体检 →
+  静态数据相关契约抽查。静态数据包仍不入库，CI 用已发布快照现生成；本地等价命令
+  是先 `python tools/ci_data_env.py && python backend/scripts/export_static.py --bundle release/mobile-data.json`
+  再跑 `npm run test:data`。
 
 ## 提交前自动拦一道
 
@@ -77,7 +80,11 @@ tools/
 | `test_derive_tiers.py` | **v16 档位派生**：只扫 5h、五档分别入缓存、价格/车次数按档重算、单调性、换档 0 请求、partial 按请求档位过滤 |
 | `test_od_cache_semantics.py` | 精确日期优先、复用窗口、空响应不遮蔽、坏数据容错 |
 | `test_aggregate.py` | 三层计数自洽、最便宜车次必列、逐档单调 |
-| `test_snapshot_slim.py` / `test_snapshot_import.py` | 瘦身不丢线路、导入不覆盖本地 |
+| `test_snapshot_slim.py` / `test_snapshot_import.py` | 瘦身不丢线路、未用字段置空但解析结果逐项一致（59 段结构）、坏 payload 原样保留、导入不覆盖本地 |
+| `test_station_health.py` | `station_hsr` 自动体检：误标翻正 / 无证据删除 / 有证据保留，兼容直连 sqlite |
+| `test_heat_sla.py` | 真实热度 SLA：计数器 URL 编码、Top 6/12/10 分层、样本门槛、6h 缓存与断网回落 |
+| `test_low_yield.py` | 低产方向剪枝：空响应延长复用、超窗口重抓、非空历史不误用、可关闭 |
+| `test_ci_data_env.py` | CI 数据准备：清单主备源排序、sha256/大小校验、gzip 解压、回退镜像 |
 | `test_cache_purge.py` / `test_diagnostics.py` | 过期清理、LRU 封顶、清缓存与诊断导出 |
 | `test_contracts.py` | schema / 版本号 / gradle / 清单 / 首页城市 / 深色主题令牌 的跨文件一致性 |
 | `test_update_apply.py` | 更新脚本只替换 exe + `_internal`（真跑系统脚本验证个人文件不受影响）、结构不对拒绝动手 |
@@ -86,6 +93,7 @@ tools/
 | `test_release_hosts.py` | 双源发版：Gitee 主 URL + GitHub mirrors（向后兼容）、固定 CORS 清单地址、prune 保留最新 3 套且保护 `data-manifest` |
 | `test_script_settings.py` | 数据/构建脚本跟随 config.json 的数据目录，显式 offline=False 优先 |
 | `test_build_queue_sla.py` | 分层 SLA 挑城：逾期比例优先、平局热门优先、SLA 窗口内不刷、skip/缺失城 |
+| `test_ci_data_env.py` | CI 快照下载/校验/解压契约（见上） |
 | `test_release_hosts.py` | 发版默认 GitHub：默认 host、GitHub/Gitee 下载地址、token 读取优先级、version.json 链接 |
 | `test_isochrone.py`、`test_weather.py`、`test_settings_and_offline.py`、`test_migrate.py`、`test_session_lifecycle.py`、`test_progress_heartbeat.py` | 其余纯逻辑 |
 

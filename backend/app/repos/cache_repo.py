@@ -22,6 +22,40 @@ log = logging.getLogger(__name__)
 PROBE_VER = 3  # 探测口径版本：3 = 全城发车量；2 = 多枢纽求和；1/0 = 旧的 0/1 布尔
 SCHEMA_VERSION = 1
 
+# 快照瘦身保留的字段下标：对齐 crawler/parser.py 的 SCHEMA，剔除占 payload 约 60%
+# 的 0 号字段 secret（响应签名，解析器不用）。字段总数保持不变（仍是 59 段），
+# 这样旧客户端/解析器的 55–70 字段自检不会被破坏。
+SLIM_KEEP_FIELDS = frozenset(
+    {2, 3, 6, 7, 8, 9, 10, 11, 23, 26, 28, 29, 30, 31, 32, 34, 35, 39}
+)
+
+
+def slim_payload_text(payload_text: str) -> str:
+    """把车次原始串里解析器不用的字段置空，保持 59 字段管道结构。"""
+    try:
+        items = json.loads(payload_text)
+    except (TypeError, json.JSONDecodeError):
+        return payload_text
+    if not isinstance(items, list) or not items:
+        return payload_text
+    out: list = []
+    changed = False
+    for item in items:
+        if not isinstance(item, str):
+            out.append(item)
+            continue
+        parts = item.split("|")
+        if len(parts) < 2:
+            out.append(item)
+            continue
+        kept = "|".join(parts[i] if i in SLIM_KEEP_FIELDS else "" for i in range(len(parts)))
+        if kept != item:
+            changed = True
+        out.append(kept)
+    if not changed:
+        return payload_text
+    return json.dumps(out, ensure_ascii=False, separators=(",", ":"))
+
 
 class CacheRepo:
     def __init__(self, db_path: Path):
@@ -424,11 +458,14 @@ class CacheRepo:
     def export_snapshot(self, target: Path, slim: bool = True) -> Path:
         """把缓存导出成一个可随包分发的快照库（冷启动数据）。
 
-        slim 做了两件事，都是为了让发布包能塞进 Gitee 单附件 100MB 的上限：
+        slim 做了三件事，都是为了让发布包能塞进 Gitee 单附件 100MB 的上限：
           * 删掉 reach_cache —— 它是聚合产物，首次查询会从 od_cache 本地重算，
             实测占 41MB（194MB → 150MB）；
           * 同一对线路只保留最新一天 —— 时刻表按日期重复抓过多次，
-            老日期只是冗余，实测再省 14MB（150MB → 135MB）。
+            老日期只是冗余，实测再省 14MB（150MB → 135MB）；
+          * 车次串里解析器不用的字段置空（0 号 secret 约占 payload 60%），
+            保持 59 字段结构不变、线路一条不丢；快照库从 ~119MB 降到 ~27MB，
+            gzip 后约 5MB（首次启动下载从 ~63MB 降到几 MB）。
         覆盖的线路数不变（每对至少留一条），只是不再保留历史日期。
         """
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -449,11 +486,32 @@ class CacheRepo:
                     "WHERE x.from_code=o.from_code AND x.to_code=o.to_code))"
                 )
                 dest.commit()
+                # 字段裁剪：与原库解耦（先 backup 再改副本，源库不动）
+                rows = dest.execute("SELECT rowid, payload FROM od_cache").fetchall()
+                updates = []
+                for rid, payload in rows:
+                    slimmed = slim_payload_text(payload)
+                    if slimmed != payload:
+                        updates.append((slimmed, rid))
+                if updates:
+                    dest.executemany("UPDATE od_cache SET payload=? WHERE rowid=?", updates)
+                    dest.commit()
                 dest.isolation_level = None
                 dest.execute("VACUUM")
             finally:
                 dest.close()
         return target
+
+    def audit_station_hsr(self, apply: bool = True) -> dict:
+        """按 od_cache 反查并纠正 station_hsr 误标（定期体检，构建/导出时自动跑）。
+
+        规则见 app/services/station_health.py：该站自身确在 G/D/C 里出现 → 翻正；
+        只由空响应/查无结果得出的负标记 → 删除；有非空证据但确实无高铁 → 保留。
+        """
+        from app.services.station_health import fix_station_hsr
+
+        with self._lock:
+            return fix_station_hsr(self._conn, apply=apply)
 
     def import_snapshot(self, source: Path) -> int:
         """把随包快照并入本地库；已存在的 OD 保留本地版本。

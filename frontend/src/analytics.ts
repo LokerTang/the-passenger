@@ -107,3 +107,15 @@ export function trackSearch(): void {
 export function trackTheme(mode: string): void {
   hit(`theme-${mode}`)
 }
+
+/**
+ * 查询成功时按出发城市记一笔（匿名计数：一个城市一个计数器，不认人、不存设备 id）。
+ * 用途：后台覆盖调度 `build_queue.py --by sla` 读取它，按真实查询热度调整 SLA 分层。
+ * 编码与 tools/visit_stats.py / build_queue.py 的 quote 口径一致。
+ */
+export function trackCity(city: string): void {
+  // 统一成简称口径（桌面结果 query.origin 是「深圳市」，静态包清单是「深圳」）
+  const name = (city || '').trim().replace(/市$/, '')
+  if (!name) return
+  hit(`city-${encodeURIComponent(name)}`)
+}
