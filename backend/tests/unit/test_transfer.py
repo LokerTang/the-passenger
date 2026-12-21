@@ -40,7 +40,6 @@ SZ = _st("SZQ", "深圳北", "深圳市", "深圳", "龙华区")
 GZ = _st("IZQ", "广州南", "广州市", "广州", "番禺区")
 GZ_ST = _st("GZQ", "广州站", "广州市", "广州", "越秀区")
 GL = _st("GLZ", "桂林北", "桂林市", "桂林", "叠彩区")
-K_TRAIN = _tr("K1", "IZQ", "GLZ", "09:10", "14:00", 290)
 
 
 def _found():
@@ -107,7 +106,7 @@ def test_cross_station_needs_longer_buffer():
 
 
 def test_only_hsr_and_selected_types():
-    # 同一条线路有 G/D/C 外的车，应被过滤；只选 G 时 D 也不能用
+    # 同一线路有未选中的车种（K）应被过滤；只选 G 时 D 也不能用
     trains = [
         _tr("K1", "IZQ", "GLZ", "08:50", "12:00", 190),
         _tr("D1", "IZQ", "GLZ", "08:50", "11:00", 130),
@@ -116,7 +115,7 @@ def test_only_hsr_and_selected_types():
         direct_found=_found(), get_routes=_routes(trains=trains), types=["G"],
         max_minutes=300, origin_city_norm="深圳",
     ) == []
-    # 两段都必须符合车种选择：G+D 时 D1 可用，K1 永远被排除
+    # 两段都必须符合车种选择：G+D 时 D1 可用，未选中的 K1 被排除
     plans = plan_transfers(
         direct_found=_found(), get_routes=_routes(trains=trains), types=["G", "D"],
         max_minutes=300, origin_city_norm="深圳",
@@ -127,6 +126,29 @@ def test_only_hsr_and_selected_types():
         direct_found=_found(), get_routes=_routes(trains=trains), types=["D"],
         max_minutes=300, origin_city_norm="深圳",
     ) == []
+
+
+def test_new_high_speed_types_can_transfer():
+    """2026 版 T/K（300/250 km/h）属于高速，选中时必须能作为中转两段。"""
+    trains = [
+        _tr("T1", "IZQ", "GLZ", "08:55", "11:10", 135),
+        _tr("K1", "IZQ", "GLZ", "08:50", "12:00", 190),
+        _tr("V1", "IZQ", "GLZ", "08:50", "12:00", 190),
+    ]
+    plans = plan_transfers(
+        direct_found=_found(), get_routes=_routes(trains=trains), types=["G", "T"],
+        max_minutes=300, origin_city_norm="深圳",
+    )
+    assert len(plans) == 1 and plans[0]["legs"][1]["code"] == "T1"
+    # 只选 K 时第一段 G1 不合法
+    assert plan_transfers(
+        direct_found=_found(), get_routes=_routes(trains=_routes_trains()), types=["K"],
+        max_minutes=300, origin_city_norm="深圳",
+    ) == []
+
+
+def _routes_trains():
+    return [_tr("G2", "IZQ", "GLZ", "09:10", "11:10", 120, 150.0)]
 
 
 def test_excludes_same_city_and_origin():

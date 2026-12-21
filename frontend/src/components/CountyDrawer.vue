@@ -107,7 +107,7 @@ function fmtMinutes(m: number) {
       </div>
 
       <div style="font-size: 11px; color: var(--muted); line-height: 1.8; margin-top: 14px">
-        仅列出售票中最快的若干趟直达车次，含 G/D/C。余票随时间变化，请以 12306 为准。
+        仅列出售票中最快的若干趟直达车次，含高速动车组（G/T/K/X）与动集、城际。余票随时间变化，请以 12306 为准。
       </div>
     </div>
   </div>

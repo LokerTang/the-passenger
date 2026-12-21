@@ -13,6 +13,7 @@
  */
 
 import { KEY_INDEX, KEY_STATE, cityKey, kvGet } from './dataStore'
+import { DEFAULT_TRAIN_TYPES } from './trainTypes'
 
 export interface StaticCityEntry {
   city: string
@@ -138,7 +139,7 @@ export async function loadStaticResult(
       origin_stations: [],
       max_minutes: minutes,
       date: '',
-      train_types: ['G', 'D', 'C'],
+      train_types: [...DEFAULT_TRAIN_TYPES],
       fetched_at: '',
       reference_date: d.reference_date || null,
     },

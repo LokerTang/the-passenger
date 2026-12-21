@@ -56,7 +56,7 @@ def test_replayed_cache_does_not_teach_non_hsr(tmp_path: Path, monkeypatch: pyte
     city = repo.resolve_city("贵阳")
     pairs = _pair(service, "KQW", "ASE")
 
-    slow = [SimpleNamespace(is_hsr=False, from_code="KQW", to_code="ASE", code="K123", minutes=200)]
+    slow = [SimpleNamespace(is_hsr=False, from_code="KQW", to_code="ASE", code="V123", minutes=200)]
     monkeypatch.setattr(rs, "parse_result", lambda _raw: slow)
     _run_fetch(service, city, pairs, raw=[{"x": 1}], from_cache=True, monkeypatch=monkeypatch)
 
@@ -70,7 +70,7 @@ def test_fresh_slow_only_response_marks_non_hsr(tmp_path: Path, monkeypatch: pyt
     city = repo.resolve_city("贵阳")
     pairs = _pair(service, "KQW", "ASE")
 
-    slow = [SimpleNamespace(is_hsr=False, from_code="KQW", to_code="ASE", code="K123", minutes=200)]
+    slow = [SimpleNamespace(is_hsr=False, from_code="KQW", to_code="ASE", code="V123", minutes=200)]
     monkeypatch.setattr(rs, "parse_result", lambda _raw: slow)
     _run_fetch(service, city, pairs, raw=[{"x": 1}], from_cache=False, monkeypatch=monkeypatch)
 
@@ -97,7 +97,7 @@ def test_city_with_one_hsr_station_marks_nothing(tmp_path: Path, monkeypatch: py
     def fake_parse(raw):
         if isinstance(raw, list) and raw and isinstance(raw[0], dict):
             return hsr_to_asw
-        return [SimpleNamespace(is_hsr=False, from_code="KQW", to_code="ASE", code="K123", minutes=200)]
+        return [SimpleNamespace(is_hsr=False, from_code="KQW", to_code="ASE", code="V123", minutes=200)]
 
     monkeypatch.setattr(service, "_get_od", fake_get_od)
     monkeypatch.setattr(rs, "parse_result", fake_parse)

@@ -24,6 +24,7 @@ const cases = [
   },
   { entry: 'test/weather-key.ts', out: '.tmp-weather.mjs', define: {}, unit: true },
   { entry: 'test/heat-key.ts', out: '.tmp-heat.mjs', define: {}, unit: true },
+  { entry: 'test/train-types.ts', out: '.tmp-train-types.mjs', define: {}, unit: true },
   { entry: 'test/back-stack.ts', out: '.tmp-back.mjs', define: {}, unit: true },
   { entry: 'test/query-cards.ts', out: '.tmp-cards.mjs', define: {}, unit: true },
   { entry: 'test/weather-direct.ts', out: '.tmp-wxdirect.mjs', define: {}, unit: true },

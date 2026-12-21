@@ -18,7 +18,7 @@ from typing import Awaitable, Callable
 from app.core.config import Settings
 from app.core.errors import BadRequest, BudgetExhausted, UpstreamBlocked
 from app.crawler.client import TwelveClient
-from app.crawler.parser import Train, parse_result
+from app.crawler.parser import DEFAULT_TRAIN_TYPES, HSR_PREFIX, Train, parse_result
 from app.geo.isochrone import compute_isochrones
 from app.services.transfer import plan_transfers, transfer_for_tier
 from app.repos.cache_repo import CacheRepo
@@ -39,9 +39,9 @@ PROBE_STATION_LIMIT = 4
 # 车种的规范顺序。缓存键里拼的是这几个字母，必须与传入顺序无关：
 # 前端传 ["D","G"] 和 ["G","D"] 语义完全一样，却会拼出两个键，
 # 一次查询白抓一遍、还多占一份缓存。按固定顺序归一后同一个请求只有一个键。
-# 顺序特意保持 G→D→C（而不是字母序），这样默认请求的键仍是 "GDC"，
-# 不会因为这次归一而让存量缓存全部失效。
-TRAIN_ORDER = {"G": 0, "D": 1, "C": 2}
+# 顺序按 2026 版《列车车次编排规定》速度从高到低：X→G→T→K→D→C（S 市郊明确不纳入）。
+# 默认请求的键后缀为 "XGTKDC"。
+TRAIN_ORDER = {t: i for i, t in enumerate(HSR_PREFIX)}
 # 入口站最多试几个：死站会让整座城市静默归零，宁可多花几次探测
 ANCHOR_TRIES = 3
 MAX_TRAINS_PER_STATION = 6
@@ -88,11 +88,11 @@ class ReachService:
         started = time.perf_counter()
         travel_date = self.normalize_date(date)
         types = sorted(
-            {t.upper() for t in (train_types or ["G", "D", "C"]) if t.upper() in TRAIN_ORDER},
+            {t.upper() for t in (train_types or DEFAULT_TRAIN_TYPES) if t.upper() in TRAIN_ORDER},
             key=lambda t: TRAIN_ORDER[t],
         )
         if not types:
-            raise BadRequest("车种只能是 G/D/C 的组合")
+            raise BadRequest("车种只能是 X/G/T/K/D/C 的组合")
         if max_minutes < 30 or max_minutes > self.settings.max_minutes_limit:
             raise BadRequest(f"时长阈值需在 30–{self.settings.max_minutes_limit} 分钟之间")
 
@@ -120,6 +120,8 @@ class ReachService:
         #      派生结果与逐档独立抓取等价（只是半径更完整，不会更少），但缓存键
         #      前缀必须升：旧 v15 的单档键是用旧口径算的，混用会拿到缺档结果。
         #      桌面端实时查询与离线导出走同一条路径，口径保持一致。
+        # v18: 2026 版车次编排改革（12-28 第二批）：车种扩为 X/G/T/K/D/C，
+        #      默认口径变了，旧结果只有旧编号 G/D/C 必须整体重算
         # v17: 缓存键加入入口站编码（v16 键不含入口站：换入口站后 2 小时内
         #      会命中旧入口算出的结果）。入口站编码不现算 —— 现算就得先联网探测，
         #      命缓存的请求反而要等网络。用 meta 里记下的「上次入口站」拼键，
@@ -137,7 +139,7 @@ class ReachService:
             ]
             if usable:
                 origin_hint = max(usable, key=lambda x: x[1])[0]
-        cache_key = f"v17|{city.name}|{origin_hint or '-'}|{max_minutes}|{travel_date}|{type_suffix}"
+        cache_key = f"v18|{city.name}|{origin_hint or '-'}|{max_minutes}|{travel_date}|{type_suffix}"
         if not force_refresh:
             hit = self.cache.get_reach(cache_key, self.settings.cache_ttl_minutes * 60)
             if hit:
@@ -229,7 +231,7 @@ class ReachService:
         #    （v16 一次写五档，原本只挡了 blocked，预算用尽会让整座城缩水）。
         if not stats.get("blocked") and not stats.get("budget_exhausted"):
             for tier, payload in payloads.items():
-                tier_key = f"v17|{city.name}|{origin_code}|{tier}|{travel_date}|{type_suffix}"
+                tier_key = f"v18|{city.name}|{origin_code}|{tier}|{travel_date}|{type_suffix}"
                 self.cache.put_reach(tier_key, payload)
         await emit({"phase": "done", "done": total, "total": total, "message": "完成"})
         return payloads[max_minutes]
@@ -350,7 +352,7 @@ class ReachService:
         换句话说，用次站查也是全城的结果，比"能查到多少"根本没意义。
 
         所以只查一次（用名字最像枢纽的站当锚点），然后按返回结果里的 from_code
-        统计每个站真正发了多少趟 G/D/C，谁多选谁。同一份响应内部比较，
+        统计每个站真正发了多少趟高字头（X/G/T/K/D/C），谁多选谁。同一份响应内部比较，
         不受翻页截断影响，也不需要为每个站单独探测。
 
         探测结果按"该站全城发车趟数"缓存；口径变更时靠 probe_ver 让旧记录失效。
@@ -448,7 +450,7 @@ class ReachService:
           2. 但代表站必须是真有高铁的站 —— 拿「佛山站」（普速）去查，整座城市
              的高铁都会被漏掉。
 
-        所以代表站的优先级是：**已确认真有 G/D/C 停靠** > 站名像枢纽 > 距离最近。
+        所以代表站的优先级是：**已确认真有高字头（X/G/T/K/D/C）停靠** > 站名像枢纽 > 距离最近。
         第一优先用的是我们自己攒下来的 station_hsr，比靠站名猜准得多。
         """
         cands = self.repo.candidates(
@@ -736,7 +738,7 @@ class ReachService:
                     # 供后面的负标记使用（离线回放、空响应一律不算）
                     if parsed and not from_cache:
                         fetched_cities.add(dest.city_norm)
-                    # 先记下"这批数据里哪些站确实有 G/D/C 停靠"——
+                    # 先记下"这批数据里哪些站确实有高字头（X/G/T/K/D/C）停靠"——
                     # 判定有无高铁必须看原始数据，不能看时长过滤之后的结果。
                     # 否则深圳→龙岩（4 小时）在 3 小时查询里会被判成"无高铁"，
                     # 代表站一路退化到漳平这种小站。

@@ -45,6 +45,7 @@ backend/tests/
   integration/       起子进程、跑整条搜索链路
 frontend/test/
   data-overlay.ts    内置数据 vs IndexedDB 覆盖层
+  train-types.ts     车种标签：G/T/K 高速合并一组（含 X 预留）、D 动集、C 城际；S 不纳入
   update-flow.ts     清单多源（Gitee CORS/慢源不拖累）→ 主源失败/校验不过换镜像 → 落库 → 回退
   weather-key.ts     天气索引的省|市|县复合键（同名区县不串）
   back-stack.ts      Android 返回键处理器栈（先关浮层再退页，栈空才退出）
@@ -66,17 +67,17 @@ tools/
 
 | 文件 | 守的东西 |
 |---|---|
-| `test_parser.py` / `test_parse_multicity.py` | 字段下标、时刻零填充、同城扩展解析 |
+| `test_parser.py` / `test_parse_multicity.py` / `test_train_numbering.py` | 字段下标、时刻零填充、同城扩展解析；2026 版车种口径（X/G/T/K/D/C、T/K 高速、S 永久排除、默认车种与 v18 键后缀） |
 | `test_station_repo.py` | 城市解析、候选半径（宁松勿紧）、站址不串位 |
 | `test_origin_pick.py` / `test_origin_station.py` / `test_origin_offline.py` / `test_anchor_guard.py` | 入口站：缓存优先、离线同源、死站跳过、邻市站拒绝 |
 | `test_dest_rep.py` / `test_budget_and_pairs.py` | 目的地代表站：缓存优先、粘性、剪枝条件、自治州前缀、抓取预算 |
-| `test_transfer.py` | 一次中转估算：换乘留白（同站 20/异站 60 分）、跨零点、车种过滤、总价与分档裁剪 |
+| `test_transfer.py` | 一次中转估算：换乘留白（同站 20/异站 60 分）、跨零点、车种过滤（含 2026 版 T/K 高速可选、未选车种排除）、总价与分档裁剪 |
 | `test_cache_hygiene.py` | 超限裁剪真缩体积、维护操作独立连接不改主连接、od_rows_from 优先非空与近日期 |
 | `test_weather.py` | WMO 映射、daily 预报解析、缓存命中、上游失败回落旧值标 stale |
 | `test_probe_cache_version.py` / `test_cross_day_cache.py` | 探测口径版本、跨日复用 |
 | `test_non_hsr_learning.py` | 负标记的证据要求（空响应/回放/失败/同城已有高铁） |
 | `test_fetch_guards.py` | 异地车次、超半径、未知编码、车种时长过滤、限流/预算 |
-| `test_result_cache_key.py` | 结果缓存键维度、车种归一、TTL、force_refresh、限流不写缓存 |
+| `test_result_cache_key.py` | 结果缓存键维度（v18）、车种归一、TTL、force_refresh、限流不写缓存 |
 | `test_derive_tiers.py` | **v16 档位派生**：只扫 5h、五档分别入缓存、价格/车次数按档重算、单调性、换档 0 请求、partial 按请求档位过滤 |
 | `test_od_cache_semantics.py` | 精确日期优先、复用窗口、空响应不遮蔽、坏数据容错 |
 | `test_aggregate.py` | 三层计数自洽、最便宜车次必列、逐档单调 |
@@ -100,7 +101,7 @@ tools/
 **integration（后端）** —— 只有两条：起 uvicorn 的无头启动、离线跑完整 `search()`。
 
 **前端** —— 数据层：覆盖层读写/回退、更新链路（含 sha256 不匹配、陌生 schema 拒收、
-清单 404、清单按平台取源）、天气复合键、热度城市键（Abacus 键规则/前后端一致）、返回键处理器栈。
+清单 404、清单按平台取源）、天气复合键、热度城市键（Abacus 键规则/前后端一致）、车种标签分组（G/T/K/X 合并、至少留一组、S 不纳入）、返回键处理器栈。
 
 ## 写新测试的规矩
 

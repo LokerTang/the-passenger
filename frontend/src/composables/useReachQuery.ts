@@ -19,12 +19,14 @@ import { saveLastQuery } from '../storage'
 import { trackCity, trackSearch } from '../analytics'
 import { cardsFromLivePoints, type PlaceCard } from '../cards'
 import { localDay } from '../queryParams'
+import {
+  DEFAULT_TRAIN_TYPES,
+  TYPE_OPTIONS,
+  isTypeActive,
+  toggleTypeSelection,
+} from '../trainTypes'
 
-export const TYPE_OPTIONS = [
-  { key: 'G', label: 'G 高铁' },
-  { key: 'D', label: 'D 动车' },
-  { key: 'C', label: 'C 城际' },
-]
+export { TYPE_OPTIONS }
 
 export interface ReachQueryOptions {
   staticMode: boolean
@@ -48,7 +50,7 @@ export function useReachQuery(opts: ReachQueryOptions) {
   const dateStr = ref(localDay(1))
   const dateMin = localDay(0)
   const dateMax = localDay(14)
-  const types = ref<string[]>(['G', 'D', 'C'])
+  const types = ref<string[]>([...DEFAULT_TRAIN_TYPES])
 
   const busy = ref(false)
   const progress = ref({ done: 0, total: 0, message: '' })
@@ -116,13 +118,13 @@ export function useReachQuery(opts: ReachQueryOptions) {
   }
 
   function toggleType(key: string): void {
-    const i = types.value.indexOf(key)
-    if (i >= 0) {
-      if (types.value.length === 1) return
-      types.value.splice(i, 1)
-    } else {
-      types.value.push(key)
-    }
+    const opt = TYPE_OPTIONS.find((o) => o.key === key)
+    if (!opt) return
+    types.value = toggleTypeSelection(types.value, opt)
+  }
+
+  function typeOn(key: string): boolean {
+    return isTypeActive(types.value, key)
   }
 
   function handleEvent(evt: ProgressEvent): void {
@@ -260,6 +262,7 @@ export function useReachQuery(opts: ReachQueryOptions) {
     onOriginInput,
     pickCity,
     toggleType,
+    typeOn,
     runSearch,
     rememberQuery,
     dispose,

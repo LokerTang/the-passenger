@@ -1,7 +1,7 @@
 """体检并纠正 station_hsr 的错误标记（构建/导出时已自动体检，这里供手动单跑）。
 
 规则见 backend/app/services/station_health.py：
-  1. 该站自身在 od_cache 里确有 G/D/C 车次 → has_hsr 改为 1；
+  1. 该站自身在 od_cache 里确有 X/G/T/K/D/C 车次 → has_hsr 改为 1；
   2. 只由空响应得出、没有任何非空响应依据的负标记 → 删除（回到未知）；
   3. 有非空证据且确实没高铁 → 保留。
 

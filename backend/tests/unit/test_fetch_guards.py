@@ -7,7 +7,7 @@
   1. 车次的实际出发站必须属于查询城市（防止城市扩展规则变了之后混进异地车次）；
   2. 超出半径的到达站不收（响应按城市扩展，可能远超粗筛范围）；
   3. 站库里没有的到达站直接跳过，不能崩；
-  4. 车种与时长必须真的过滤（G/D/C + 0 < 分钟 <= 阈值）；
+  4. 车种与时长必须真的过滤（X/G/T/K/D/C + 0 < 分钟 <= 阈值）；
   5. 被限流/预算耗尽时立刻收工，且不写任何「无高铁」结论。
 """
 
@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.errors import BudgetExhausted, UpstreamBlocked
-from app.crawler.parser import Train
+from app.crawler.parser import DEFAULT_TRAIN_TYPES, Train
 from app.services import reach_service as rs
 
 from helpers import make_service, noop_emit, station_pairs
@@ -31,7 +31,7 @@ def _train(code: str, frm: str, to: str, minutes: int) -> Train:
                  arr="", minutes=minutes, seats={"二等座": {"price": 30.0, "discount": None}})
 
 
-def _run(service, city, pairs, trains, monkeypatch, max_minutes: int = 180, types=("G", "D", "C")):
+def _run(service, city, pairs, trains, monkeypatch, max_minutes: int = 180, types=DEFAULT_TRAIN_TYPES):
     async def fake_get_od(from_code: str, to_code: str, travel_date: str):
         return ({"trains": trains}, None, False)
 
@@ -95,14 +95,17 @@ def test_type_and_duration_filter(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
     trains = [
         _train("G1", "KQW", "ASE", 60),
-        _train("K1", "KQW", "ASE", 55),  # 普速，不在 G/D/C
+        _train("T1", "KQW", "ASE", 58),  # 2026 版 T = 300 km/h 高速，应保留
+        _train("K1", "KQW", "ASE", 55),  # 2026 版 K = 200–250 km/h，应保留
+        _train("V1", "KQW", "ASE", 55),  # 普速 V，不在高速字头
+        _train("S1", "KQW", "ASE", 55),  # 市郊 S，明确不纳入
         _train("D1", "KQW", "ASE", 200),  # 超过 180 分钟
         _train("C1", "KQW", "ASE", 0),  # 时刻缺失，分钟为 0
     ]
     found, _stats = _run(service, city, pairs, trains, monkeypatch)
 
     kept = [t.code for t in found["ASE"]["trains"]]
-    assert kept == ["G1"], f"只应保留 G/D/C 且时长合法的车次，实际 {kept}"
+    assert kept == ["G1", "T1", "K1"], f"只应保留高速字头且时长合法的车次，实际 {kept}"
     cache.close()
 
 

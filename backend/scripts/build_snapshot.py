@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.core.script_settings import script_settings  # noqa: E402
 from app.core.logging import setup_logging  # noqa: E402
 from app.crawler.client import TwelveClient  # noqa: E402
+from app.crawler.parser import DEFAULT_TRAIN_TYPES  # noqa: E402
 from app.repos.cache_repo import CacheRepo  # noqa: E402
 from app.repos.station_repo import get_station_repo  # noqa: E402
 from app.services.reach_service import ReachService  # noqa: E402
@@ -45,7 +46,7 @@ async def build_one(service: ReachService, client: TwelveClient, city: str, minu
             print(f"    [{phase}] {evt.get('message', '')}", flush=True)
 
     t0 = time.time()
-    result = await service.search(city, minutes, None, ["G", "D", "C"], True, emit)
+    result = await service.search(city, minutes, None, list(DEFAULT_TRAIN_TYPES), True, emit)
     result["_elapsed"] = round(time.time() - t0, 1)
     return result
 

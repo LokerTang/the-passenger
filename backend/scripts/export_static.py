@@ -37,6 +37,7 @@ from app.core.script_settings import script_settings  # noqa: E402
 from app.repos.cache_repo import CacheRepo  # noqa: E402
 from app.repos.station_repo import get_station_repo  # noqa: E402
 from app.crawler.client import TwelveClient  # noqa: E402
+from app.crawler.parser import DEFAULT_TRAIN_TYPES  # noqa: E402
 from app.services.reach_service import ReachService  # noqa: E402
 from build_queue import QUEUE  # noqa: E402
 
@@ -180,7 +181,7 @@ async def run(
         center = None
         for h in hours:
             try:
-                res = await svc.search(city, h * 60, None, ["G", "D", "C"], False, noop)
+                res = await svc.search(city, h * 60, None, list(DEFAULT_TRAIN_TYPES), False, noop)
             except Exception as exc:  # noqa: BLE001
                 print(f"  {city} {h}h 失败：{exc}")
                 continue

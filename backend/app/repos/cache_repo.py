@@ -452,7 +452,7 @@ class CacheRepo:
         return {r["code"] for r in rows}
 
     def known_hsr(self) -> set[str]:
-        """已经确认有 G/D/C 停靠的车站 —— 用来挑每座城市的代表站。"""
+        """已经确认有高字头（X/G/T/K/D/C）停靠的车站 —— 用来挑每座城市的代表站。"""
         with self._lock:
             rows = self._conn.execute("SELECT code FROM station_hsr WHERE has_hsr=1").fetchall()
         return {r["code"] for r in rows}
@@ -505,7 +505,7 @@ class CacheRepo:
         return None if not row else bool(row["has_hsr"])
 
     def get_probe_count(self, code: str, travel_date: str, max_days: int = 0) -> int | None:
-        """同上，但返回"探测航线上有几趟 G/D/C"，用于比较哪座站才是真枢纽。
+        """同上，但返回"探测航线上有几趟高字头"，用于比较哪座站才是真枢纽。
 
         列名沿用 has_hsr，存的值从 0/1 改成趟数。
 
@@ -589,7 +589,7 @@ class CacheRepo:
     def audit_station_hsr(self, apply: bool = True) -> dict:
         """按 od_cache 反查并纠正 station_hsr 误标（定期体检，构建/导出时自动跑）。
 
-        规则见 app/services/station_health.py：该站自身确在 G/D/C 里出现 → 翻正；
+        规则见 app/services/station_health.py：该站自身确在 X/G/T/K/D/C 里出现 → 翻正；
         只由空响应/查无结果得出的负标记 → 删除；有非空证据但确实无高铁 → 保留。
         """
         from app.services.station_health import fix_station_hsr

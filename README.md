@@ -72,8 +72,9 @@
 - **低产方向剪枝（阶梯 TTL + 复验配额）**：快照库里约三成 OD 方向确认没有直达车（空响应）。它们不再每轮重抓，而是按确认次数阶梯复用：首次确认 4 天、二次 7 天、三次及以上 14 天；超过 7 天未确认的旧空方向，每轮最多抽 3 条（按上次抓取时间最旧优先）绕过复用重新联网，专门用来及时发现新开直达车。任何窗口内只要出现过非空车次，永远优先于空响应；过期照常重抓，`empty_reuse_days=0` 可整体关闭。
 - **可逆的快照瘦身（不靠手抄防呆 + 母本分离）**：分发快照只保留解析器 `SCHEMA` 实际引用的字段（0 号 `secret` 等置空，59 段结构不变），原始 119.5 → 27.9 MB、gzip 63 → **4.9 MB**，9717 对线路一条不丢；保留字段集合直接从 `parser.SCHEMA` 派生，解析器以后新增字段会自动纳入，不会出现「解析器要了但瘦身丢了」。清单写入 `slim / slim_version / kept_fields` 供排障与升级判断；真正的全量母本留在抓取库，用 `tools/backup_full_snapshot.py` 冷备到 `backups/`（不入库、不发 Gitee，可自行同步到私有存储）。
 - **三段式漏斗 + 一次抓取五档派生**：地理粗筛宁松勿紧 → 并发抓取按城查而非按站查（请求量降到按站查的 1/20）→ 时长精筛聚合；只扫 5 小时档，1–4 小时档从同一批车次按分钟截断派生并分档缓存，换档 0 请求、五档口径一致。缓存键带城市、入口站、档位、日期与车种，入口站记在 meta 里，命缓存不额外联网。
-- **一次中转估算（零额外请求）**：只用本地已缓存的别城 OD 拼 `A → 枢纽 → C`，两段限 G/D/C、同站换乘留 20 分钟（同城异站 60 分钟）、总时长不超过当前档位，只替代该档没有直达的城市（每档最多 30 个），零额外抓取量；结果明确标「估算」。
-- **站标自愈体检**：`station_hsr` 负标记在构建快照 / 导出静态包前自动按 `od_cache` 反查 —— 有 G/D/C 正面证据的误标直接翻正，只由空响应推断且无证据的负标记删除回「未知」，有证据的保留；无法翻正风险，最坏只是回到未标记状态。
+- **一次中转估算（零额外请求）**：只用本地已缓存的别城 OD 拼 `A → 枢纽 → C`，两段限高速字头 X/G/T/K/D/C、同站换乘留 20 分钟（同城异站 60 分钟）、总时长不超过当前档位，只替代该档没有直达的城市（每档最多 30 个），零额外抓取量；结果明确标「估算」。
+- **站标自愈体检**：`station_hsr` 负标记在构建快照 / 导出静态包前自动按 `od_cache` 反查 —— 有高速字头（X/G/T/K/D/C）正面证据的误标直接翻正，只由空响应推断且无证据的负标记删除回「未知」，有证据的保留；无法翻正风险，最坏只是回到未标记状态。
+- **2026 版车次编排适配（v0.6.1）**：按 2026 版《列车车次编排规定》（第二批 2026-12-28 生效）把高速口径扩为 **X（>350 预留）/ G（350）/ T（300）/ K（200–250）/ D（动集）/ C（城际）** —— 注意 T/K 不再是普速，普速改为 Z/N/V；S（市郊通勤）明确**不纳入且以后也不加**。前端把 X/G/T/K 合并为一个「G/T/K 高速」标签，另留「D 动集」「C 城际」；结果缓存键升 `v18`（默认后缀 `XGTKDC`），中转估算、站标体检、静态导出与快照构建自动沿用同一口径。
 
 ---
 
@@ -144,14 +145,14 @@ python backend/scripts/build_queue.py --by sla --budget 280 --dry-run  # 只说�
 export GITEE_TOKEN=xxxx          # Gitee 令牌（勾 projects 权限）
 export GITHUB_TOKEN=xxxx         # GitHub 令牌；fine-grained 给 Contents 读写，或 classic 勾 repo
 
-python tools/make_release.py 0.6.0             # 只构建：出 zip + 更新 version.json
-python tools/make_release.py 0.6.0 --upload    # 构建 + 提交打 tag + 双平台建 Release 传附件（不推 main）
-python tools/make_release.py 0.6.0 --publish   # 一条命令发完：上面全做 + 双平台推 main
-python tools/make_release.py 0.6.0 --host gitee --publish   # 应急单发 Gitee
-python tools/make_release.py 0.6.0 --host github --publish  # 应急单发 GitHub
+python tools/make_release.py 0.6.1             # 只构建：出 zip + 更新 version.json
+python tools/make_release.py 0.6.1 --upload    # 构建 + 提交打 tag + 双平台建 Release 传附件（不推 main）
+python tools/make_release.py 0.6.1 --publish   # 一条命令发完：上面全做 + 双平台推 main
+python tools/make_release.py 0.6.1 --host gitee --publish   # 应急单发 Gitee
+python tools/make_release.py 0.6.1 --host github --publish  # 应急单发 GitHub
 ```
 
-产物是 `release/ThePassenger-v0.6.0-win64.zip`，Release 页主入口在
+产物是 `release/ThePassenger-v0.6.1-win64.zip`，Release 页主入口在
 `gitee.com/loker2077/the-passenger/releases`，镜像在 `github.com/LokerTang/the-passenger/releases`。
 `version.json` 的 `page` / `package.url` 永远写 **Gitee 主地址**（老客户端只读这两个字段，
 无需升级就走 Gitee），`page_mirrors` / `package.mirrors` 写 GitHub 备地址（新客户端下载失败时回退）。
@@ -190,15 +191,15 @@ python tools/make_release.py 0.6.0 --host github --publish  # 应急单发 GitHu
 
 1. **发版前体检**：`python tools/check.py --full --blackbox`（单测 + 集成 + 前端数据层 +
    静态包体检 + 真构建双包/无头浏览器 31 项黑盒，见 [`docs/黑盒测试.md`](docs/黑盒测试.md)）
-2. **Android APK**：`cd frontend && APP_VERSION=0.6.0 npm run sync:android`，再
+2. **Android APK**：`cd frontend && APP_VERSION=0.6.1 npm run sync:android`，再
    `gradlew assembleDebug`（需 JDK 21 + Android SDK），复制为
-   `release/ThePassenger-v0.6.0-android.apk`，随 `make_release.py --apk ...` 一起上传
+   `release/ThePassenger-v0.6.1-android.apk`，随 `make_release.py --apk ...` 一起上传
 3. **离线数据包 + PWA**：`python tools/publish_mobile_data.py --bundle release/mobile-data.json --notes "..."`
    双源上传到 Gitee 与 GitHub Release（数据包独立 tag `data-<版本>`，`bundle_url` 写 Gitee、
    `bundle_mirrors` 写 GitHub）并更新 `mobile-data/manifest.json`；同时覆盖上传 Gitee 固定
    `data-manifest` Release 里的 `manifest.json`（带 CORS，网页 PWA 读取最新清单用）；
    `make_release.py` 会把 `frontend/dist` 换成桌面包，
-   所以之后必须再 `APP_VERSION=0.6.0 npm run build:mobile` 并重新部署 `frontend/dist`，
+   所以之后必须再 `APP_VERSION=0.6.1 npm run build:mobile` 并重新部署 `frontend/dist`，
    最后跑 `node tools/pwa_check.mjs --url "..."` 验收（否则线上会变成桌面版或旧版本）
 4. **桌面首次运行快照**：发版前按需 `python tools/backup_full_snapshot.py` 把抓取库
    冷备为未裁字段的全量母本（`backups/`，不入库不发布）；`python tools/publish_desktop_snapshot.py --notes "..."` 先把
@@ -209,12 +210,11 @@ python tools/make_release.py 0.6.0 --host github --publish  # 应急单发 GitHu
    首次启动拿不到快照（在线查询仍可用，可稍后重试）。CI 的 `data-layer` job 会读取
    `desktop-snapshot/manifest.json` 下载同一份快照现导出静态包并跑数据层测试
 
-最近一版：**v0.6.0**（2026-12-21）—— 算法升级：热度 SLA 改为增量差分 + 7 天 EWMA
-（修复 v0.5.0 热度键 400 失效、加复验/重试/完整样本约束）；低产方向剪枝改为 4/7/14 天
-阶梯 TTL + 每轮最旧优先复验配额；快照瘦身保留字段从解析器 SCHEMA 派生并加冷备母本工具
-与清单元信息；补齐 CI 的 `pypinyin` 依赖与快照 sha256/size 必填校验。离线数据刷新到
-**29 城 / 7814 站**（数据版本 `202612211409`）。详见
-[发行说明 v0.6.0](docs/release-notes-0.6.0.md)，上一版见 [发行说明 v0.5.0](docs/release-notes-0.5.0.md)。
+最近一版：**v0.6.1**（2026-12-21）—— 适配 2026 版《列车车次编排规定》：车种口径扩为
+X/G/T/K/D/C（T/K 不再是普速；S 市郊明确不纳入），前端合并「G/T/K 高速」标签，结果缓存键升
+`v18`；新版字头已从预售期实测出现在 12306 返回里。离线数据仍为 **29 城 / 7814 站**
+（数据版本 `202612211409`，12-28 前抓取的旧编号车次，调图后由定时抓取/在线查询自然刷新）。详见
+[发行说明 v0.6.1](docs/release-notes-0.6.1.md)，上一版见 [发行说明 v0.6.0](docs/release-notes-0.6.0.md)。
 
 ---
 
@@ -320,7 +320,7 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 
 ## 已知限制
 
-- **数据覆盖是逐渐攒出来的**：仓库不附带原始快照，需要本地跑 `build_snapshot.py` 抓取，生成的快照在调图周期内可跨日复用。v0.6.0 随包导出为 **29 城 / 7814 站**（数据版本 `202612211409`，1–5 档合计；OD 库覆盖 36 座出发城市 / 1.3 万条记录，桌面快照含 9808 对线路），进度见 [`docs/数据覆盖.md`](docs/数据覆盖.md)
+- **数据覆盖是逐渐攒出来的**：仓库不附带原始快照，需要本地跑 `build_snapshot.py` 抓取，生成的快照在调图周期内可跨日复用。v0.6.1 随包导出为 **29 城 / 7814 站**（数据版本 `202612211409`，1–5 档合计；OD 库覆盖 36 座出发城市 / 1.3 万条记录，桌面快照含 9808 对线路），进度见 [`docs/数据覆盖.md`](docs/数据覆盖.md)
 - 每个目的地城市只查 1 个代表站（优先选**已确认有高铁停靠**的站，其次才看站名像不像枢纽），少数只在小站停靠的车次可能漏掉
 - 遇到问题先看 [`docs/常见问题.md`](docs/常见问题.md)（图标变白板、闪退、查询慢都在里面）
 - 坐标：2387/3411 站已用真实站址；其余 1024 站（多为 2021 年后新开站）仍用区县/城市中心近似（466 站区县中心 + 558 站城市中心），边界附近会有几十公里误差（不影响可达判定，粗筛留了 1.3 倍冗余）。静态包新增 `precision` 字段标明 `station/county/city`；无公开权威站址源，暂无法自动补齐
@@ -328,9 +328,9 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 - 区县归属靠名称匹配，极少数新建站或同名站会落到市级
 - 折扣：12306 列表接口只给 `yp_ex` 浮动票价「有无」标记、不返回原价，无法计算折扣率 —— 因此界面不展示折扣、`discount` 恒为 `null`（`test_aggregate.py::test_discount_marker_never_becomes_fake_rate` 锁定不臆造假折扣）；需要折扣率得另查明细
 - 首次查询未缓存的城市会慢：v16 起任何档位首查都按 5 小时档扫描（深圳约 189 组、武汉最多 267 组，0.33 次/秒 + 间歇休息约 10–25 分钟），之后同城换档与重复查询直接命中缓存；换来的是切档 0 请求、五档口径一致。等待期间首条线路完成即回传渐进点，地图与桌面列表随抓取同步补全
-- **一次中转是估算**：只用本地已缓存的别城 OD 拼「A → 枢纽 → C」，两段均限 G/D/C、同站换乘留 20 分钟/同城异站 60 分钟、总时长不超过当前档位，且只替代该档没有直达的城市（每档最多 30 个）。未校验接续购票、站台与当日余票；缓存里没有的枢纽线路不会为它发请求
+- **一次中转是估算**：只用本地已缓存的别城 OD 拼「A → 枢纽 → C」，两段均限高速字头 X/G/T/K/D/C（不含 S 市郊）、同站换乘留 20 分钟/同城异站 60 分钟、总时长不超过当前档位，且只替代该档没有直达的城市（每档最多 30 个）。未校验接续购票、站台与当日余票；缓存里没有的枢纽线路不会为它发请求
 - **天气**：Open-Meteo 实时 + 16 天每日预报；30 分钟缓存，上游失败时回落到 24 小时内的旧缓存并标 `stale`。桌面端「晴好优先」按查询日期当天的目的地天气排序（不隐藏任何地方），移动端按当前天气排序；预报窗口外不臆造天气
-- 离线数据档位缓存键为 `v17|城市|入口站|分钟|日期|车种`（入口站由上次选站记在 meta，读缓存不额外联网）；`reference_date` 为空表示全部是当天新抓数据。Android APK 与网页 PWA 都支持页内「离线数据」更新：清单多源取最新（原生 Gitee raw / Gitee CORS 清单 / jsDelivr / GitHub raw；网页同域清单 + Gitee CORS 清单 + CDN/GitHub 兜底），首个有效结果到达后只补看 0.7 秒不无限等慢源；数据包主源 Gitee、备源 GitHub，下载失败或 sha256 不符自动换源；静默检查每日最多一次；网页端资源本身仍随部署更新
+- 离线数据档位缓存键为 `v18|城市|入口站|分钟|日期|车种`（车种为 `X/G/T/K/D/C` 的子集，按速度从高到低拼接；入口站由上次选站记在 meta，读缓存不额外联网）；`reference_date` 为空表示全部是当天新抓数据。Android APK 与网页 PWA 都支持页内「离线数据」更新：清单多源取最新（原生 Gitee raw / Gitee CORS 清单 / jsDelivr / GitHub raw；网页同域清单 + Gitee CORS 清单 + CDN/GitHub 兜底），首个有效结果到达后只补看 0.7 秒不无限等慢源；数据包主源 Gitee、备源 GitHub，下载失败或 sha256 不符自动换源；静默检查每日最多一次；网页端资源本身仍随部署更新
 - **Gitee 附件限制**：免费仓库附件总配额 1 GiB、单附件 100 MB。桌面安装包已拆掉 `snapshot.db`（zip 约 22 MB）；快照 slim 后 `snapshot.db.gz` 约 4.9 MB，余量充足。发布脚本在 >95 MB 时告警、>100 MB 时拒绝上传；历史附件按保留策略自动清理（每个平台各留最新 3 套安装包 / 3 份数据包 / 3 份桌面快照）
 - **桌面首次启动需要联网下载快照**：首次启动（或本地库里还没有快照标记）会在后台从 Gitee 主源 / GitHub 镜像下载约 4.9 MB 的 `snapshot.db.gz`，sha256 校验后解压导入；下载期间直接可用在线查询，不阻塞界面；失败时界面显示卡片可重试，下次启动也会自动重试。已有本地数据的老用户升级不受影响
 - 「离线模式」是**不抓新数据**，不是断网保证：它只读本地缓存，未命中的线路直接跳过。想验证完全离线的行为，用开发说明里的 `TP_OFFLINE=1`
@@ -374,6 +374,7 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 - [x] 按真实查询热度调 SLA（累计计数增量 + 7 天 EWMA 衰减，重试/完整样本才覆盖，样本不足回退手工表）；低产方向剪枝升级为阶梯复用（4/7/14 天）+ 每轮最旧优先复验配额（默认 3 条）
 - [x] 数据层遗留：`station_hsr` 构建/导出时自动体检翻正；折扣率复核确认列表接口无原价、锁定不展示假折扣；坐标精度 `precision` 随包导出
 - [x] CI 增加 `data-layer` job：读已发布快照 sha256 校验 → 真实导出静态包 → `test:data` + `audit_static.py`
+- [x] 适配 2026 版《列车车次编排规定》：车种扩为 X/G/T/K/D/C（T/K 成为高速、S 市郊永久不纳入）；前端合并「G/T/K 高速」标签；缓存键 v18（默认 `XGTKDC`）
 
 待办：
 

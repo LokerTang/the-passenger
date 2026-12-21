@@ -27,8 +27,8 @@ def _seed(cache: CacheRepo) -> None:
     cache.put_od("MIS", "DST", "2026-12-07", [_raw_row("G1", "MIS", "DST")])
     # BAD：只由空响应得出负标记 → 应删除
     cache.put_od("BAD", "DST", "2026-12-07", [])
-    # SPEED：有非空响应但只有普速 K，且该站不在高铁到达站里 → 有证据，保留
-    cache.put_od("SPEED", "DST", "2026-12-07", [_raw_row("K2", "SPEED", "DST")])
+    # SPEED：有非空响应但只有普速 V（2026 版编号，原 K 字头），且该站不在高字头到达站里 → 有证据，保留
+    cache.put_od("SPEED", "DST", "2026-12-07", [_raw_row("V2", "SPEED", "DST")])
     cache.mark_hsr(["MIS", "BAD", "SPEED"], False)
 
 

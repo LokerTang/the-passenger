@@ -103,7 +103,6 @@ const {
   dateStr,
   dateMin,
   dateMax,
-  types,
   busy,
   progress,
   progressPct,
@@ -118,6 +117,7 @@ const {
   onOriginInput,
   pickCity,
   toggleType,
+  typeOn,
   runSearch,
   dispose: disposeQuery,
 } = query
@@ -671,7 +671,7 @@ onBeforeUnmount(() => {
               v-for="t in TYPE_OPTIONS"
               :key="t.key"
               class="chip"
-              :class="{ on: types.includes(t.key) }"
+              :class="{ on: typeOn(t.key) }"
               @click="toggleType(t.key)"
             >
               {{ t.label }}

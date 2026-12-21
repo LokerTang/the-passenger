@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.core.errors import NotFound
+from app.crawler.parser import DEFAULT_TRAIN_TYPES
 from app.services.task_hub import TaskHub, sse_frame
 
 router = APIRouter(prefix="/api", tags=["reach"])
@@ -19,7 +20,7 @@ class ReachRequest(BaseModel):
     origin: str = Field(min_length=1, max_length=20, description="出发城市，如 深圳")
     max_minutes: int = Field(default=180, ge=30, le=720)
     date: str | None = Field(default=None, description="YYYY-MM-DD，留空为明天")
-    train_types: list[str] = Field(default_factory=lambda: ["G", "D", "C"])
+    train_types: list[str] = Field(default_factory=lambda: list(DEFAULT_TRAIN_TYPES))
     force_refresh: bool = False
 
 
