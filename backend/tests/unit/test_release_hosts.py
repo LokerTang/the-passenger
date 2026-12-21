@@ -76,3 +76,11 @@ def test_write_manifest_points_to_selected_host(tmp_path, monkeypatch):
     gitee = mr.write_manifest("0.4.4", zip_path, "abc", 1, host="gitee")
     assert gitee["page"] == "https://gitee.com/loker2077/the-passenger/releases/tag/v0.4.4"
     assert gitee["package"]["url"].startswith("https://gitee.com/loker2077/the-passenger/")
+
+
+def test_release_notes_use_qr_instead_of_pwa_link():
+    """GitHub Release 正文不放网页版 PWA 地址链接，只贴二维码（自动作为附件上传）。"""
+    notes = (ROOT / "docs" / "release-notes-0.4.3.md").read_text(encoding="utf-8")
+    assert "rail-weekend-trip.app.workbuddy.host" not in notes
+    assert "qr-link.png" in notes
+    assert mr.PWA_QR.exists(), "docs/qr-link.png 必须在，发版时会自动作为 release 附件上传"

@@ -13,6 +13,8 @@
   export GITHUB_TOKEN=github_pat_xxxx    # fine-grained 需给本仓库 Contents: Read and write
   或 export GITHUB_TOKEN=ghp_xxxx        # classic 需 repo 权限
 Gitee 通道仍读 GITEE_TOKEN。
+GitHub Release 正文不放网页版 PWA 地址链接，改用二维码（自动上传 docs/qr-link.png，
+正文里贴 release 附件地址 .../releases/download/v<版本>/qr-link.png）。
 
 产物：
   release/ThePassenger-v0.4.x-win64.zip
@@ -45,6 +47,8 @@ GH_REPO = "LokerTang/the-passenger"
 GH_API = "https://api.github.com"
 GH_UPLOADS = "https://uploads.github.com"
 DEFAULT_HOST = "github"
+# GitHub Release 正文不放网页版 PWA 地址链接，改为贴二维码；上传时自动作为附件带上
+PWA_QR = ROOT / "docs" / "qr-link.png"
 
 
 # ------------------------------------------------------------------ #
@@ -603,6 +607,13 @@ def main(argv: list[str] | None = None) -> None:
         if not verify_asset(apk_asset, apk_size, token, host, apk_url):
             raise SystemExit(f"APK 资产核验失败，先别推 main：{apk_url}")
         print(f"  ✔ APK 下载地址  {apk_url}")
+
+    if host == "github" and PWA_QR.exists():
+        qr_asset = upload_asset(release, PWA_QR, token, "image/png", host)
+        qr_url = release_asset_url(tag, PWA_QR.name, host)
+        if not verify_asset(qr_asset, PWA_QR.stat().st_size, token, host, qr_url):
+            raise SystemExit(f"二维码资产核验失败，先别推 main：{qr_url}")
+        print(f"  ✔ 网页版二维码  {qr_url}")
 
     # 4) 最后才推 main，让 version.json 生效
     if args.publish:

@@ -25,5 +25,6 @@
 
 - Android：`ThePassenger-v0.4.3-android.apk`（`versionCode 430`，debug 签名，安装需允许「未知来源」）
 - Windows：`ThePassenger-v0.4.3-win64.zip`，解压覆盖后运行 `ThePassenger.exe`
-- 网页版 PWA：https://rail-weekend-trip.app.workbuddy.host/?sharecode=6JPC4PQOCU
-  （链接要带 `?sharecode=`，只发域名会 403；iOS 在微信里「在浏览器中打开」后用 Safari 添加到主屏幕）
+- 网页版 PWA：微信扫描下方二维码打开（微信里点右上角「在浏览器中打开」，再用 Safari「添加到主屏幕」）
+
+<img src="qr-link.png" width="240" alt="网页版 PWA 二维码" />
