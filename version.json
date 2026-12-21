@@ -2,17 +2,17 @@
   "version": "0.6.1",
   "released_at": "2026-12-21",
   "notes": [],
-  "page": "https://gitee.com/loker2077/the-passenger/releases/tag/v0.6.0",
+  "page": "https://gitee.com/loker2077/the-passenger/releases/tag/v0.6.1",
   "package": {
-    "name": "ThePassenger-v0.6.0-win64.zip",
-    "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.6.0/ThePassenger-v0.6.0-win64.zip",
-    "size": 22941245,
-    "sha256": "5402a936ce2fdd20769d7397510c15251359e5b612d3abc78865bba50624ec5b",
+    "name": "ThePassenger-v0.6.1-win64.zip",
+    "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.6.1/ThePassenger-v0.6.1-win64.zip",
+    "size": 22942741,
+    "sha256": "c5d06ec6d6e5d22bf8c37be1a4ab91de357cbcb228aba65e9b3e31979105b460",
     "mirrors": [
-      "https://github.com/LokerTang/the-passenger/releases/download/v0.6.0/ThePassenger-v0.6.0-win64.zip"
+      "https://github.com/LokerTang/the-passenger/releases/download/v0.6.1/ThePassenger-v0.6.1-win64.zip"
     ]
   },
   "page_mirrors": [
-    "https://github.com/LokerTang/the-passenger/releases/tag/v0.6.0"
+    "https://github.com/LokerTang/the-passenger/releases/tag/v0.6.1"
   ]
 }
