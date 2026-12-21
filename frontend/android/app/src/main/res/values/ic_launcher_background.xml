@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- 与桌面端/PWA 图标底色一致（前值是模板白底，会露出 Capacitor 默认图标） -->
+    <color name="ic_launcher_background">#F6F1E7</color>
 </resources>
