@@ -1,17 +1,17 @@
 {
   "schema": 1,
-  "data_version": "202612211420",
-  "generated_at": "2026-12-21 14:20",
-  "url": "https://gitee.com/loker2077/the-passenger/releases/download/snapshot-202612211420/snapshot.db.gz",
-  "sha256": "77d577ed6383d4ae215016f9007935534b275d3a2b11ba502a1f020d853f31dc",
-  "size": 5116026,
-  "raw_size": 29319168,
+  "data_version": "202612221654",
+  "generated_at": "2026-12-22 16:54",
+  "url": "https://gitee.com/loker2077/the-passenger/releases/download/snapshot-202612221654/snapshot.db.gz",
+  "sha256": "d13c51ba16caac62fa16ddcd5aadd9b54bd9b244d0008c49a2a75bca07e66b11",
+  "size": 3641341,
+  "raw_size": 20750336,
   "slim": true,
   "slim_version": 1,
   "kept_fields": 18,
-  "min_app_version": "0.6.0",
-  "notes": "v0.6.0 瘦身快照：保留字段由解析器 SCHEMA 派生，9808 对线路；清单带 slim 元信息，全量母本本地冷备",
+  "min_app_version": "0.6.2",
+  "notes": "v0.6.2 桌面离线快照：与离线数据 29 城 / 7829 点同批（含最新抓取；12-28 调图前旧编号车次）",
   "mirrors": [
-    "https://github.com/LokerTang/the-passenger/releases/download/snapshot-202612211420/snapshot.db.gz"
+    "https://github.com/LokerTang/the-passenger/releases/download/snapshot-202612221654/snapshot.db.gz"
   ]
 }
