@@ -8,6 +8,7 @@ import gzip
 import hashlib
 import json
 import threading
+import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -200,3 +201,88 @@ def test_default_snapshot_manifest_prefers_gitee_fixed_asset():
     assert "snapshot-manifest/manifest.json" in first
     assert any("github.com" in u for u in ss.DEFAULT_SNAPSHOT_MANIFESTS)
     assert any("jsdelivr.net" in u for u in ss.DEFAULT_SNAPSHOT_MANIFESTS)
+
+
+def _publish_second(tmp_path: Path, www: Path, base: str, version: str = "202612211300") -> None:
+    src = CacheRepo(tmp_path / "seed2.db")
+    src.put_od("CCC", "DDD", "2026-12-22", ["new-row"])
+    snap = tmp_path / "seed2-snap.db"
+    src.export_snapshot(snap, slim=False)
+    src.close()
+    gz = www / "snapshot2.db.gz"
+    sha, size = _gz(snap, gz)
+    mpath = www / "manifest.json"
+    manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    manifest.update(
+        data_version=version,
+        url=f"{base}/snapshot2.db.gz",
+        sha256=sha,
+        size=size,
+        raw_size=snap.stat().st_size,
+    )
+    mpath.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def test_new_snapshot_version_updates_existing_cache(tmp_path: Path, srv):
+    """已导入过旧快照的桌面端，发布新版本后能后台增量更新（旧数据保留）。"""
+    www, base = srv
+    settings, _ = _setup(tmp_path, www, base)
+    svc, cache = _service(tmp_path, settings)
+    svc._run()
+    assert cache.get_meta("snapshot_version") == "202612211200"
+    assert cache.get_od("CCC", "DDD", "2026-12-22") is None
+
+    _publish_second(tmp_path, www, base)
+    cache.set_meta("snapshot_checked_at", "1")  # 模拟 12 小时已过
+    time.sleep(1.1)  # import_snapshot 的标记精确到秒：两次导入不能落在同一秒
+    assert svc.start() is True
+    svc._thread.join(timeout=5)
+    st = svc.status()
+    assert st["state"] == "ready" and st["mode"] == "update", st
+    assert cache.get_meta("snapshot_version") == "202612211300"
+    assert cache.get_od("CCC", "DDD", "2026-12-22") is not None
+    assert cache.get_od("AAA", "BBB", "2026-12-21") is not None, "旧快照已有的数据不能被清掉"
+    cache.close()
+
+
+def test_same_snapshot_version_skips_download_after_ttl(tmp_path: Path, srv, monkeypatch):
+    """版本没变时即使过了检查 TTL 也只在清单层比对、不重复下载 5 MB。"""
+    www, base = srv
+    settings, _ = _setup(tmp_path, www, base)
+    svc, cache = _service(tmp_path, settings)
+    svc._run()
+    called: list[int] = []
+
+    def boom(*_a, **_k):
+        called.append(1)
+        raise AssertionError("同版本不应重新下载")
+
+    monkeypatch.setattr(svc, "_download_one", boom)
+    cache.set_meta("snapshot_checked_at", "1")
+    svc._run()
+    assert called == []
+    assert svc.status()["state"] == "ready"
+    cache.close()
+
+
+def test_failed_update_keeps_existing_snapshot_and_hides_error(tmp_path: Path, srv):
+    """更新失败不能把已有快照变成 failed 卡片：继续用旧数据，12 小时后再试。"""
+    www, base = srv
+    settings, _ = _setup(tmp_path, www, base)
+    svc, cache = _service(tmp_path, settings)
+    svc._run()
+    mpath = www / "manifest.json"
+    m = json.loads(mpath.read_text(encoding="utf-8"))
+    m["data_version"] = "202612211300"
+    m["sha256"] = "0" * 64
+    mpath.write_text(json.dumps(m), encoding="utf-8")
+    cache.set_meta("snapshot_checked_at", "1")
+
+    svc._run()
+    st = svc.status()
+    assert st["state"] == "ready" and st["error"] == "", st
+    assert st["has_snapshot"] is True
+    assert cache.get_od("AAA", "BBB", "2026-12-21") is not None
+    assert cache.get_meta("snapshot_version") == "202612211200"
+    assert cache.get_meta("snapshot_checked_at") != "1", "失败后也应记检查时间，避免每次启动都重试"
+    cache.close()

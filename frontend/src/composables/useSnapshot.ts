@@ -26,9 +26,15 @@ export function useSnapshot(opts: SnapshotOptions = {}) {
   const snapshotProgressPct = computed(() =>
     Math.max(0, Math.min(100, Math.round((snapshotStatus.value?.progress || 0) * 100))),
   )
+  const snapshotUpdating = computed(() => snapshotStatus.value?.mode === 'update')
   const snapshotTitle = computed(() => {
     const s = snapshotStatus.value?.state
     if (s === 'failed') return '离线数据下载失败'
+    if (snapshotUpdating.value) {
+      if (s === 'checking') return '正在检查离线数据更新…'
+      if (s === 'importing') return '正在导入新版离线数据…'
+      return '正在下载新版离线数据'
+    }
     if (s === 'checking') return '首次启动 · 正在获取离线数据清单…'
     if (s === 'importing') return '首次启动 · 正在解压并导入离线数据…'
     return '首次启动 · 正在下载离线数据'
@@ -37,7 +43,7 @@ export function useSnapshot(opts: SnapshotOptions = {}) {
     const st = snapshotStatus.value
     if (!st) return ''
     if (st.state === 'failed') return st.error || '暂时无法获取离线数据'
-    if (st.state === 'downloading') return `已下载 ${snapshotProgressPct.value}%（约 63 MB）`
+    if (st.state === 'downloading') return `已下载 ${snapshotProgressPct.value}%（约 5 MB）`
     if (st.state === 'importing') return '最后一步：写入本地查询缓存…'
     return '正在连接 Gitee / GitHub 镜像'
   })
@@ -107,6 +113,7 @@ export function useSnapshot(opts: SnapshotOptions = {}) {
     snapshotProgressPct,
     snapshotTitle,
     snapshotDetail,
+    snapshotUpdating,
     snapshotBusy,
     refreshSnapshot,
     retrySnapshotDownload,

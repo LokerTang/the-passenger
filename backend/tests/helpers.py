@@ -37,7 +37,13 @@ def make_settings(**overrides: Any) -> Settings:
 
     速率调高只为让假客户端跑得快；测试永远不会真的发请求（离线或打桩）。
     """
-    base: dict[str, Any] = dict(rate_per_sec=10.0, max_concurrency=1, data_dir=DATA)
+    base: dict[str, Any] = dict(
+        rate_per_sec=10.0,
+        max_concurrency=1,
+        data_dir=DATA,
+        # 单元测试沿用严格口径：旧缓存一律重抓；stale fallback 有专门单测覆盖
+        stale_fallback_days=0,
+    )
     base.update(overrides)
     return Settings(**base)
 

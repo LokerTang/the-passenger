@@ -19,6 +19,7 @@ import hashlib
 import json
 import logging
 import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -41,6 +42,12 @@ MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024  # 压缩包（gzip）上限
 MAX_RAW_BYTES = 600 * 1024 * 1024  # 解压后 SQLite 上限
 CHUNK = 1 << 16
 UA = "ThePassenger-snapshot/1"
+# 已导入快照的本地版本与最近一次「检查清单」时间（meta 键）。
+# 每次启动只做一次轻量清单检查（12 小时内不重复查）：有新版就在后台增量导入，
+# 让桌面端也能收到后续发布的数据包（以前只有首次启动会下载，之后永远停在旧数据）。
+SNAPSHOT_VERSION_META = "snapshot_version"
+SNAPSHOT_CHECKED_META = "snapshot_checked_at"
+SNAPSHOT_CHECK_TTL_SECONDS = 12 * 3600
 
 
 class SnapshotError(RuntimeError):
@@ -57,6 +64,7 @@ class SnapshotService:
         self._thread: threading.Thread | None = None
         self._state: dict = {
             "state": "idle",
+            "mode": "first_run",
             "progress": 0.0,
             "error": "",
             "data_version": "",
@@ -90,15 +98,40 @@ class SnapshotService:
         out["needed"] = not has
         return out
 
+    def _check_due(self) -> bool:
+        """距上次检查超过 12 小时（或记录损坏/缺失）才再查一次清单。"""
+        try:
+            raw = self.cache.get_meta(SNAPSHOT_CHECKED_META)
+            if not raw:
+                return True
+            return time.time() - float(raw) >= SNAPSHOT_CHECK_TTL_SECONDS
+        except (TypeError, ValueError):
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _mark_checked(self) -> None:
+        try:
+            self.cache.set_meta(SNAPSHOT_CHECKED_META, str(int(time.time())))
+        except Exception:  # noqa: BLE001
+            pass
+
     def start(self, force: bool = False) -> bool:
-        """启动后台下载；已有快照且非 force 时直接返回 False。"""
-        if not force and self.has_local_snapshot():
+        """启动后台准备/更新。
+
+        - 首次（本地无快照）：下载并导入，失败时展示重试卡片。
+        - 已有快照：每 12 小时轻量检查一次清单；版本变化就后台下载新版并增量导入，
+          同版本或网络失败都保持旧数据可用（不弹失败卡片）。
+        """
+        has = self.has_local_snapshot()
+        if not force and has and not self._check_due():
             return False
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return True
             self._state.update(
                 state="checking",
+                mode="update" if has and not force else "first_run",
                 progress=0.0,
                 error="",
                 data_version="",
@@ -130,12 +163,19 @@ class SnapshotService:
             self._state.update(kw)
 
     def _run(self) -> None:
+        has = self.has_local_snapshot()
         try:
-            self._provision()
+            self._provision(has_local=has)
         except Exception as exc:  # noqa: BLE001
             self._cleanup_files()
-            self._set(state="failed", progress=0.0, error=str(exc)[:300])
-            log.warning("离线快照准备失败：%s", exc)
+            if has:
+                # 更新失败：保留旧快照与可用状态，12 小时内不再重复打扰
+                self._mark_checked()
+                self._set(state="ready", progress=1.0, error="")
+                log.warning("离线快照更新失败（继续使用本地旧快照）：%s", exc)
+            else:
+                self._set(state="failed", progress=0.0, error=str(exc)[:300])
+                log.warning("离线快照准备失败：%s", exc)
 
     def _cleanup_files(self) -> None:
         for name in ("snapshot.db.gz.part", "snapshot.download.gz", "snapshot.import.db"):
@@ -222,7 +262,7 @@ class SnapshotService:
             raise SnapshotError(f"快照解压失败：{exc}") from exc
         return raw_done
 
-    def _provision(self) -> None:
+    def _provision(self, has_local: bool = False) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
         self._cleanup_files()
         self._set(state="checking", progress=0.0, error="", data_version="", source="", imported=0)
@@ -232,6 +272,13 @@ class SnapshotService:
         sha256 = str(meta.get("sha256") or "").lower()
         size_hint = int(meta.get("size") or 0)
         self._set(data_version=version)
+
+        # 已导入的版本与清单相同：什么都不下，只记检查时间
+        if has_local and self.cache.get_meta(SNAPSHOT_VERSION_META) == version:
+            self._mark_checked()
+            self._set(state="ready", progress=1.0, error="")
+            log.info("离线快照已是最新（数据版本 %s）", version)
+            return
 
         urls: list[str] = []
         for u in [meta.get("url"), *(meta.get("mirrors") or [])]:
@@ -278,5 +325,8 @@ class SnapshotService:
                 except OSError:
                     pass
 
+        # 记录版本与检查时间：下次启动同版本直接跳过，换版本才增量更新
+        self.cache.set_meta(SNAPSHOT_VERSION_META, version)
+        self._mark_checked()
         self._set(state="ready", progress=1.0, imported=int(moved), error="")
         log.info("离线快照已导入：%d 条 OD 记录（数据版本 %s）", moved, version)

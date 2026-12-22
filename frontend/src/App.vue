@@ -722,7 +722,7 @@ onBeforeUnmount(() => {
               <div class="progress-fill" :style="{ width: snapshotProgressPct + '%' }"></div>
             </div>
             <div class="snapshot-desc">{{ snapshotDetail }}</div>
-            <div class="snapshot-desc">下载期间可以直接查询，完成后此卡片自动消失。</div>
+            <div class="snapshot-desc">准备完成后即可离线查询，通常只需几秒。</div>
           </template>
         </div>
 

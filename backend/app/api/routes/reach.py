@@ -4,16 +4,52 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.core.errors import NotFound
+from app.core.errors import AppError, NotFound
 from app.crawler.parser import DEFAULT_TRAIN_TYPES
 from app.services.task_hub import TaskHub, sse_frame
 
 router = APIRouter(prefix="/api", tags=["reach"])
+
+# 首次启动快照还在下载/导入时，查询先等它就绪（最多这么多秒），
+# 否则空库状态下会走整城探测+抓取（实测 2~4 分钟且容易触发 12306 风控）。
+SNAPSHOT_WAIT_SECONDS = 25.0
+_SNAPSHOT_ACTIVE = ("checking", "downloading", "importing")
+
+
+class SnapshotPreparing(AppError):
+    code = "snapshot_preparing"
+    http_status = 503
+    user_message = "首次启动正在准备离线数据，请稍等几秒后再查询"
+
+
+async def wait_for_snapshot_ready(request: Request, timeout: float = SNAPSHOT_WAIT_SECONDS) -> None:
+    """本地还没有快照且正在后台准备时，等它导入完成；等待超时给出友好提示。"""
+    svc = getattr(request.app.state, "snapshot_service", None)
+    if svc is None:
+        return
+    try:
+        st = svc.status()
+    except Exception:  # noqa: BLE001
+        return
+    if st.get("has_snapshot") or st.get("state") not in _SNAPSHOT_ACTIVE:
+        return
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        try:
+            st = svc.status()
+        except Exception:  # noqa: BLE001
+            return
+        if st.get("has_snapshot") or st.get("state") not in _SNAPSHOT_ACTIVE:
+            return
+        if time.monotonic() >= deadline:
+            raise SnapshotPreparing()
+        await asyncio.sleep(0.25)
 
 
 class ReachRequest(BaseModel):
@@ -36,6 +72,7 @@ def _service(request: Request):
 async def create_reach(req: ReachRequest, request: Request) -> dict:
     hub = _hub(request)
     service = _service(request)
+    await wait_for_snapshot_ready(request)
 
     state = hub.create(
         lambda task: service.search(
@@ -105,6 +142,7 @@ async def stream_reach(task_id: str, request: Request) -> StreamingResponse:
 async def reach_sync(req: ReachRequest, request: Request) -> dict:
     """同步查询（供脚本 / 冷启动构建使用，不走任务队列）。"""
     service = _service(request)
+    await wait_for_snapshot_ready(request)
 
     async def _noop(_event: dict) -> None:
         return None

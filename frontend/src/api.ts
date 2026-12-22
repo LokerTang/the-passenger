@@ -171,6 +171,8 @@ export function fetchStats() {
 
 export interface SnapshotStatus {
   state: 'idle' | 'checking' | 'downloading' | 'importing' | 'ready' | 'failed'
+  /** first_run = 首次准备；update = 已有快照时后台检查/更新 */
+  mode?: 'first_run' | 'update'
   progress: number
   error: string
   data_version?: string

@@ -73,6 +73,11 @@ class Settings(BaseSettings):
     # empty_probe_budget 条（按上次抓取最旧优先）重新联网，用来发现新开直达车。
     empty_probe_days: int = Field(default=7, ge=0, le=120)
     empty_probe_budget: int = Field(default=3, ge=0, le=50)
+    # 交互查询的旧缓存兜底（仅桌面/在线查询；快照构建与导出显式设为 0，仍会重抓）：
+    # 7 天内找不到缓存时，同一对线路只要在这么多天内查过就复用最新一条（标记参考日期），
+    # 而不是为了 20~200 对旧线路现场整城联网 —— 实测新装桌面查深圳「明天」会触发
+    # 46 对现场抓取、约 2~4 分钟并容易撞 12306 风控；远期日期（元旦等）更会 200+ 全冷抓。
+    stale_fallback_days: int = Field(default=45, ge=0, le=365)
     # 本地库清理：超过 retain_days 的抓取记录会被清掉；库体积超过 max_cache_mb
     # 时按"最久未用"继续裁剪，避免长期使用后无限膨胀（曾到 76MB 仍不清）。
     cache_retain_days: int = Field(default=21, ge=1, le=365)

@@ -643,6 +643,16 @@ class ReachService:
                 if gap_days <= ttl:
                     return payload, source_date, True
 
+        # 交互查询兜底：过期但仍在 stale_fallback_days 内的旧时刻表先复用，标参考日期。
+        # 不改变正常 7 天窗口的优先级；快照构建/导出把该值设 0（真未命中才重抓），
+        # 避免新装桌面查「明天/元旦」时为几十上百对旧线路现场全城抓取（慢且易被封）。
+        stale_days = self.settings.stale_fallback_days
+        if stale_days > self.settings.cache_reuse_days:
+            old = self.cache.get_od_nearby(from_code, to_code, travel_date, stale_days)
+            if old:
+                payload, source_date = old
+                return payload, source_date, True
+
         if self.settings.offline:
             raise OfflineMiss(f"{from_code}->{to_code} 离线未命中")
 

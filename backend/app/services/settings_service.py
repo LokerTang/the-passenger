@@ -92,6 +92,7 @@ class SettingsService:
             "empty_reuse_second_days",
             "empty_probe_days",
             "empty_probe_budget",
+            "stale_fallback_days",
             "cache_retain_days",
             "cache_max_mb",
             "offline",

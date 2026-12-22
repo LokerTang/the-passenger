@@ -62,6 +62,9 @@ async def run(args) -> int:
         # 用 3 天内的车次才算「新鲜」。桌面端是实时查询，用户自己会点刷新，
         # 所以那边沿用 config 的 7 天，不必跟着收紧。
         cache_reuse_days=args.reuse_days,
+        # 构建必须靠「旧缓存算未命中」把线路刷新到新日期，不能被交互查询的
+        # stale_fallback 兜底（默认 45 天）挡住，否则永远抓不到新数据
+        stale_fallback_days=0,
         # 抓取脚本必须联网：config.json 的「离线模式」只约束桌面查询，不能把构建卡死
         offline=False,
     )

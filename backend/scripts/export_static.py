@@ -151,6 +151,7 @@ async def run(
         # 29 城掉到 21 城，用户能去的地方凭空少一半。刷新新鲜度是 build_snapshot
         # 的事（那边 --reuse-days 3 才会真正重抓），与这里无关。
         cache_reuse_days=30,
+        stale_fallback_days=0,  # 导出保持原有 30 天口径，不引入交互查询的 45 天兜底
         offline=True,  # 只读缓存，绝不联网
     )
     repo = get_station_repo(settings.data_dir)
