@@ -1,18 +1,18 @@
 {
-  "version": "0.6.2",
-  "released_at": "2026-12-22",
+  "version": "0.6.3",
+  "released_at": "2026-12-23",
   "notes": [],
-  "page": "https://gitee.com/loker2077/the-passenger/releases/tag/v0.6.2",
+  "page": "https://gitee.com/loker2077/the-passenger/releases/tag/v0.6.3",
   "package": {
-    "name": "ThePassenger-v0.6.2-win64.zip",
-    "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.6.2/ThePassenger-v0.6.2-win64.zip",
+    "name": "ThePassenger-v0.6.3-win64.zip",
+    "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.6.3/ThePassenger-v0.6.3-win64.zip",
     "size": 22946857,
     "sha256": "39278302995b93e486aaf6e3100ef958b083bdd327feba6b362fabbdc549c9ff",
     "mirrors": [
-      "https://github.com/LokerTang/the-passenger/releases/download/v0.6.2/ThePassenger-v0.6.2-win64.zip"
+      "https://github.com/LokerTang/the-passenger/releases/download/v0.6.3/ThePassenger-v0.6.3-win64.zip"
     ]
   },
   "page_mirrors": [
-    "https://github.com/LokerTang/the-passenger/releases/tag/v0.6.2"
+    "https://github.com/LokerTang/the-passenger/releases/tag/v0.6.3"
   ]
 }

@@ -313,3 +313,22 @@ def test_release_body_qr_relative_becomes_host_absolute_url():
     assert 'src="https://gitee.com/loker2077/the-passenger/releases/download/v0.5.0/qr-link.png"' in gitee
     assert 'src="qr-link.png"' not in gh and 'src="qr-link.png"' not in gitee
     assert mr.render_release_body("没有二维码", "v0.5.0", "github") == "没有二维码"
+
+
+def test_prune_never_deletes_full_backup_assets_or_releases():
+    """全量母本/备份（GitHub 保留的全量数据）不计入保留份数也永不清理。"""
+    releases = [
+        _rel("snapshot-full-202612010000", 1, [(31, "snapshot-full.db.gz", 400)]),
+        _rel("data-full-202612020000", 2, [(32, "passenger-full.db.gz", 400)]),
+        _rel("data-202612010000", 1, [(33, "mobile-data.json", 3), (38, "full-backup.tar.gz", 50)]),
+        _rel("data-202612020000", 2, [(34, "mobile-data.json", 3)]),
+        _rel("data-202612030000", 3, [(35, "mobile-data.json", 3)]),
+        _rel("data-202612040000", 4, [(36, "mobile-data.json", 3)]),
+        _rel("data-202612050000", 5, [(37, "mobile-data.json", 3)]),
+    ]
+    plan = pr.plan_prune("github", releases, keep=3, keep_data=3)
+    deleted_ids = {p["asset_id"] for p in plan}
+    assert 31 not in deleted_ids and 32 not in deleted_ids, "全量备份 Release 不动"
+    assert 33 in deleted_ids and 34 in deleted_ids, "普通旧数据包照常清理（只留最近 3 份）"
+    assert all(i not in deleted_ids for i in (35, 36, 37)), "最近 3 份数据包保留"
+    assert 38 not in deleted_ids, "同 Release 里的全量附件也豁免"

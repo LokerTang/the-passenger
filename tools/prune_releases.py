@@ -8,6 +8,8 @@
   · 桌面快照 Release（tag 以 `snapshot-` 开头且不是固定清单 `snapshot-manifest`）：
     只保留最新 `--keep-snapshot` 份（默认 3）的 snapshot.db.gz，更早的删除；
   · 固定清单 Release `data-manifest` / `snapshot-manifest` 与其他未知 tag 一律不动；
+  · **全量母本/备份永不清理**：tag 或附件名含 `full` / `backup` / `全量` 的（例如
+    `snapshot-full-*` 里的全量 `passenger.db` 备份）不计入保留份数、也不会被删；
   · **Release 说明、tag、源码归档都保留**：老版本页面还在、说明还在，只是下载按钮没了；
   · 当前 `version.json` / `mobile-data/manifest.json` 指向的最新附件永远在保留窗口内。
 
@@ -36,6 +38,16 @@ KEEP_DEFAULT = 3
 KEEP_DATA_DEFAULT = 3
 KEEP_SNAPSHOT_DEFAULT = 3
 PROTECTED_TAGS = {mr.DATA_MANIFEST_TAG, mr.SNAPSHOT_MANIFEST_TAG}
+# 全量母本 / 长期备份（例如 GitHub 空间里的全量库）不参与「只留最新 3 份」的清理
+FULL_KEEP_MARKERS = ("full", "backup", "全量")
+
+
+def _keep_forever(tag: str, name: str = "") -> bool:
+    """固定清单、全量母本与备份附件永不清理。"""
+    if tag in PROTECTED_TAGS:
+        return True
+    hay = f"{tag} {name}".lower()
+    return any(marker in hay for marker in FULL_KEEP_MARKERS)
 
 
 # ------------------------------------------------------------------ #
@@ -64,7 +76,7 @@ def plan_prune(
     for rel in ordered:
         tag = str(rel.get("tag_name") or "")
         assets = rel.get("assets") or []
-        if not assets or tag in PROTECTED_TAGS:
+        if not assets or _keep_forever(tag):
             continue
         if tag.startswith("v"):
             if app_kept < keep:
@@ -81,7 +93,8 @@ def plan_prune(
         else:
             continue
         for asset in assets:
-            if not asset.get("id"):
+            name = str(asset.get("name") or "")
+            if not asset.get("id") or _keep_forever(tag, name):
                 continue
             out.append(
                 {

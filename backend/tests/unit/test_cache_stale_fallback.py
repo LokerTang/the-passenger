@@ -73,3 +73,29 @@ def test_production_default_enables_fallback_but_scripts_disable_it():
     build = (root / "backend" / "scripts" / "build_snapshot.py").read_text(encoding="utf-8")
     export = (root / "backend" / "scripts" / "export_static.py").read_text(encoding="utf-8")
     assert "stale_fallback_days=0" in build and "stale_fallback_days=0" in export
+
+
+def test_empty_stale_reply_does_not_pin_reference_date(tmp_path: Path):
+    """空响应借用的旧日期不能拉低整城 reference_date（否则 SLA 永远卡在旧日期）。"""
+    from helpers import noop_emit, station_pairs
+
+    repo, cache, service = make_service(
+        tmp_path,
+        offline=False,
+        cache_reuse_days=3,
+        stale_fallback_days=0,
+    )
+    # 12-24 查不到，但 12-21 存了一条空响应（3 天内可复用），借的是旧日期
+    cache.put_od("KQW", "ASE", "2026-12-21", [])
+    calls: list[tuple[str, str, str]] = []
+    _fake_fetch(service, calls)
+    city = repo.resolve_city("厦门")
+    pairs = station_pairs(service, "KQW", "ASE")
+    _found, stats = asyncio.run(
+        service._fetch_all(
+            city, pairs, "2026-12-24", ["G", "D", "C"], 300, len(pairs), noop_emit
+        )
+    )
+    assert stats["cache_hits"] >= 1
+    assert not stats.get("reference_date"), "空响应的旧日期不该成为整城参考日期"
+    cache.close()

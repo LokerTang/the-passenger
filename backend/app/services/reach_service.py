@@ -749,11 +749,16 @@ class ReachService:
                     stats["queried"] += 1
                     if from_cache:
                         stats["cache_hits"] += 1
+                    parsed = parse_result(raw)
                     if source_date:
                         stats["stale_hits"] += 1
-                        stale_dates[source_date] = stale_dates.get(source_date, 0) + 1
+                        # 只有非空响应才把借用日期计入 reference_date：空响应（无直达车）
+                        # 被低产剪枝按更长窗口复用时，不会影响用户看到的任何车次，
+                        # 不能让几条旧日期的空响应把整座城的参考日期永久钉在旧日期上
+                        # （厦门就是被 5 条空响应借 12-17 钉住，SLA 每轮都选它却只发 2 请求）。
+                        if parsed:
+                            stale_dates[source_date] = stale_dates.get(source_date, 0) + 1
 
-                    parsed = parse_result(raw)
                     # 只有联网取回、且确实含车次的响应才算「新鲜证据」，
                     # 供后面的负标记使用（离线回放、空响应一律不算）
                     if parsed and not from_cache:

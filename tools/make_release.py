@@ -759,14 +759,14 @@ def main(argv: list[str] | None = None) -> None:
     # 4) 最后才推 main，让 version.json 生效
     if args.publish:
         push_main(hosts)
-        if len(hosts) > 1:
-            # 保留策略：安装包只留最近 3 套，离线数据包只留最近 3 份（best-effort，失败不阻塞发版）
-            try:
-                import prune_releases
+        # 保留策略：安装包只留最近 3 套，离线数据包只留最近 3 份（best-effort，失败不阻塞发版）
+        # 全量母本/备份（full/backup）由 prune_releases 豁免，单平台也执行清理。
+        try:
+            import prune_releases
 
-                prune_releases.prune_hosts(hosts, keep=3, keep_data=3, apply=True)
-            except Exception as exc:  # noqa: BLE001
-                print(f"  ⚠ 旧附件清理失败（不影响本次发布，可手动跑 tools/prune_releases.py）：{exc}")
+            prune_releases.prune_hosts(hosts, keep=3, keep_data=3, apply=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  ⚠ 旧附件清理失败（不影响本次发布，可手动跑 tools/prune_releases.py）：{exc}")
     else:
         remotes_hint = " ".join(remotes)
         print()

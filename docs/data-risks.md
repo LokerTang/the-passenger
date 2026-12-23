@@ -153,7 +153,9 @@
       （`test_snapshot_slim.py::test_slim_blanks_unused_fields_but_parses_identically`）。
     - 发版脚本上传 Gitee 前 >95 MB 告警、>100 MB 拒绝；`prune_releases.py` 在两个平台
       各保留最新 3 套安装包、最新 3 份数据包与最新 3 份桌面快照（自动在发版后执行，
-      保护 `data-manifest` 与 `snapshot-manifest`）。
+      单平台也清；保护 `data-manifest` 与 `snapshot-manifest`）。**全量母本/备份永不清理**：
+      tag 或附件名含 `full` / `backup` / `全量` 的 Release/附件不计入保留份数、也不会被删
+      （GitHub 空间里保留的全量数据不受数据包保留策略影响）。
     - 剩余空间风险很小；若未来车次量级大增，可再考虑去重 payload（快照里约 42.6 MB
       重复历史已由「每对线路只留最新一天」裁掉大部分，当前库为 9717 对）。
     - 可逆性 / 防呆（v0.6.0）：`SLIM_KEEP_FIELDS` 改为从 `parser.SCHEMA` 派生（排除

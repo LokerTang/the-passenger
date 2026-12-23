@@ -39,7 +39,13 @@ function assert(cond: any, msg: string): void {
 }
 
 const builtin = await loadStaticIndex()
-assert(builtin.cities.length === 29, `内置清单 29 城（实际 ${builtin.cities.length}）`)
+// 城市数随数据扩展（29 → 31 已纳入邵阳/常州），不写死；守住首页快捷六城都在清单里
+const requiredCities = ['深圳', '广州', '北京', '上海', '杭州', '成都']
+const missingCities = requiredCities.filter((c) => !builtin.cities.some((x) => x.city === c))
+assert(
+  missingCities.length === 0,
+  `内置清单含首页快捷六城（实际 ${builtin.cities.length} 城，缺 ${missingCities.join('/') || '无'}）`,
+)
 const szEntry = builtin.cities.find((c) => c.city === '深圳')
 assert(!!szEntry, '内置清单里有深圳')
 

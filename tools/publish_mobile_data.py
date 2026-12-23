@@ -227,13 +227,14 @@ def main() -> int:
         # 网页 PWA 用带 CORS 的固定地址读最新清单
         publish_cors_manifest(tokens["gitee"])
 
-    if len(hosts) > 1:
-        try:
-            import prune_releases
+    # 发布新数据包后始终按保留策略清理（单平台也清），旧数据包只留最近 3 份；
+    # 全量母本/备份（tag 或文件名含 full/backup）由 prune_releases 豁免，永远不动。
+    try:
+        import prune_releases
 
-            prune_releases.prune_hosts(hosts, keep=3, keep_data=3, apply=True)
-        except Exception as exc:  # noqa: BLE001
-            print(f"  ⚠ 旧数据包清理失败（不影响本次发布，可手动跑 tools/prune_releases.py）：{exc}")
+        prune_releases.prune_hosts(hosts, keep=3, keep_data=3, apply=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  ⚠ 旧数据包清理失败（不影响本次发布，可手动跑 tools/prune_releases.py）：{exc}")
     return 0
 
 

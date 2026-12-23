@@ -80,25 +80,40 @@ QUEUE = [
     "银川",
     "西宁",
     "拉萨",
+    # 亲友所在地（用户指定固定锁 T0）：原先只有库内记录、不在导出队列，加入后才会被
+    # 调度并随静态包导出；SLA 固定为 T0（见 T0_PINNED）。
+    "邵阳",
+    "常州",
 ]
 
 # 分层 SLA（天）：数据参考日期最多允许落后多少天。
 # 为什么分层：每天把 29 城 5h 档全部刷到最新要 ~6087 次请求，而每小时 1 轮
 # 历史供给只有 ~2600 次/天，平均落后会线性累积。热门/首页城市必须每天新鲜，
 # 长尾允许旧几天；调度按「落后天数 / SLA 天数」挑最超期的一座，而不是挑绝对最旧。
+# 四档刷新间隔（天）：T0/T1/T2/T3 = 3/5/7/8。
+# 2026-12-23 由 1/2/4/7 放宽：日供给追不上全城每日新鲜，紧档位只会让调度
+# 长期偏向头部城市；放宽后仍按月节奏覆盖，同时给亲友城市单独锁 T0。
+SLA_TIER_DAYS: tuple[int, int, int, int] = (3, 5, 7, 8)
+SLA_T0, SLA_T1, SLA_T2, SLA_T3 = SLA_TIER_DAYS
+# 固定锁 T0（不受真实热度排名影响，永远按最短间隔 3 天刷）：
+# 用户亲友所在地 —— 深圳、济南、邵阳、常州、西安。
+T0_PINNED: tuple[str, ...] = ("深圳", "济南", "邵阳", "常州", "西安")
 SLA_DAYS: dict[str, int] = {
-    # T0 高频：首页默认、快捷入口与一线枢纽 —— 每天刷
-    "深圳": 1, "北京": 1, "上海": 1, "广州": 1, "杭州": 1, "成都": 1,
-    # T1 省会 / 热门旅游：每 2 天
-    "武汉": 2, "南京": 2, "西安": 2, "重庆": 2, "长沙": 2, "郑州": 2, "天津": 2,
-    "青岛": 2, "厦门": 2, "福州": 2, "合肥": 2, "济南": 2, "南宁": 2, "昆明": 2,
-    "贵阳": 2, "南昌": 2, "石家庄": 2, "太原": 2, "沈阳": 2,
-    # T2 长尾：每 4 天
-    "兰州": 4, "哈尔滨": 4, "长春": 4, "呼和浩特": 4,
-    # 远西：导出时本来就被跳过，给了也排在最后；显式列全避免默认值突然变悲观
-    "海口": 7, "乌鲁木齐": 7, "银川": 7, "西宁": 7, "拉萨": 7,
+    # T0 高频（3 天）：首页默认、快捷入口、一线枢纽，以及固定锁 T0 的亲友城市
+    "深圳": SLA_T0, "北京": SLA_T0, "上海": SLA_T0, "广州": SLA_T0,
+    "杭州": SLA_T0, "成都": SLA_T0,
+    "济南": SLA_T0, "西安": SLA_T0, "邵阳": SLA_T0, "常州": SLA_T0,
+    # T1 省会 / 热门旅游（5 天）
+    "武汉": SLA_T1, "南京": SLA_T1, "重庆": SLA_T1, "长沙": SLA_T1, "郑州": SLA_T1,
+    "天津": SLA_T1, "青岛": SLA_T1, "厦门": SLA_T1, "福州": SLA_T1, "合肥": SLA_T1,
+    "南宁": SLA_T1, "昆明": SLA_T1, "贵阳": SLA_T1, "南昌": SLA_T1, "石家庄": SLA_T1,
+    "太原": SLA_T1, "沈阳": SLA_T1,
+    # T2 长尾（7 天）
+    "兰州": SLA_T2, "哈尔滨": SLA_T2, "长春": SLA_T2, "呼和浩特": SLA_T2,
+    # T3 远西（8 天）：导出时本来就被跳过，给了也排在最后；显式列全避免默认值突然变悲观
+    "海口": SLA_T3, "乌鲁木齐": SLA_T3, "银川": SLA_T3, "西宁": SLA_T3, "拉萨": SLA_T3,
 }
-DEFAULT_SLA_DAYS = 4
+DEFAULT_SLA_DAYS = SLA_T2
 
 # ---- 真实查询热度（前端 analytics.ts trackCity 打点的匿名城市计数器） ----
 # 一个城市一个 Abacus 计数器：city-<城市简称 UTF-8 十六进制>，不认人、不存设备 id。
@@ -268,11 +283,19 @@ def load_heat(
             cache.close()
 
 
+def _lock_t0(sla: dict[str, int]) -> dict[str, int]:
+    """把亲友城市固定锁在 T0：无论热度排名如何，都不许降档。"""
+    for city in T0_PINNED:
+        sla[city] = SLA_T0
+    return sla
+
+
 def sla_from_heat(heat: dict[str, float] | None) -> dict[str, int] | None:
     """按真实查询热度给有热度的城市重排 SLA，样本不足返回 None（用手工表）。
 
-    Top 6 → 1 天；其次 12 座 → 2 天；再其次 10 座 → 4 天；其余有热度的 → 7 天。
-    没有任何热度记录的城市保留手工 SLA_DAYS 基线（避免冷门但重要的城市被直接饿死）。
+    Top 6 → T0（3 天）；其次 12 座 → T1（5 天）；再其次 10 座 → T2（7 天）；
+    其余有热度的 → T3（8 天）。没有任何热度记录的城市保留手工 SLA_DAYS 基线
+    （避免冷门但重要的城市被直接饿死）；亲友城市最后由 `_lock_t0` 强制锁回 T0。
     """
     if not heat:
         return None
@@ -294,14 +317,14 @@ def sla_from_heat(heat: dict[str, float] | None) -> dict[str, int] | None:
     out = dict(SLA_DAYS)
     for rank, (city, _n) in enumerate(pos):
         if rank < 6:
-            out[city] = 1
+            out[city] = SLA_T0
         elif rank < 18:
-            out[city] = 2
+            out[city] = SLA_T1
         elif rank < 28:
-            out[city] = 4
+            out[city] = SLA_T2
         else:
-            out[city] = 7
-    return out
+            out[city] = SLA_T3
+    return _lock_t0(out)
 
 
 def coverage() -> dict[str, int]:
@@ -355,6 +378,47 @@ def clear_done(city: str) -> int:
     cache = CacheRepo(script_settings().db_path)
     try:
         return cache.clear_city_done(city)
+    finally:
+        cache.close()
+
+
+SLA_ATTEMPT_KEY = "sla_last_attempt_json"
+
+
+def load_sla_attempts() -> dict[str, float]:
+    """各城最近一次被 SLA 调度实际尝试的时间戳，用于同分轮换。"""
+    cache = CacheRepo(script_settings().db_path)
+    try:
+        raw = cache.get_meta(SLA_ATTEMPT_KEY)
+    finally:
+        cache.close()
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, float] = {}
+    for city, ts in data.items():
+        try:
+            out[str(city)] = float(ts)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def mark_sla_attempt(city: str, ts: float | None = None) -> None:
+    """记下这座城市刚被尝试过，使其在同逾期比例的城市里排到后面。"""
+    now = time.time() if ts is None else ts
+    attempts = load_sla_attempts()
+    attempts[city] = now
+    # 只保留 30 天内的记录，避免无限增长
+    attempts = {c: t for c, t in attempts.items() if now - t <= 30 * 86400}
+    cache = CacheRepo(script_settings().db_path)
+    try:
+        cache.set_meta(SLA_ATTEMPT_KEY, json.dumps(attempts, ensure_ascii=False))
     finally:
         cache.close()
 
@@ -441,16 +505,21 @@ def pick_sla(
     skip: set[str] | None = None,
     today: date | None = None,
     sla_map: dict[str, int] | None = None,
+    last_attempted: dict[str, float] | None = None,
 ) -> str | None:
     """按分层 SLA 挑下一座：逾期比例 = 落后天数 / SLA 天数 最大者。
 
     - 只有 `落后天数 >= SLA` 才算待刷；全部达标返回 None（这一轮不用跑）。
-    - 同比例时 SLA 短的优先（更热门），其次更旧、再按 QUEUE 顺序，保证结果确定。
+    - 同比例时 SLA 短的优先（更热门），其次更旧；再按「最近一次尝试时间」
+      最久远的优先（没试过 = 0 最先），最后按 QUEUE 顺序，保证结果确定。
+      加尝试时间是为了防止某座城参考日期卡住不前进（或只发 2 个请求的微刷新）
+      时每轮都重复选它：轮过一次就排到同分城市的后面。
     - `counts` 里没有的城（未导出/远西）不参与，`skip` 里的城直接跳过。
     """
     skip = skip or set()
+    attempted = last_attempted or {}
     day = today or date.today()
-    candidates: list[tuple[float, int, int, int, str]] = []
+    candidates: list[tuple[float, int, float, int, int, str]] = []
     for idx, city in enumerate(QUEUE):
         if city in skip or city not in counts:
             continue
@@ -460,11 +529,13 @@ def pick_sla(
         sla = (sla_map or SLA_DAYS).get(city, DEFAULT_SLA_DAYS)
         if age < sla:
             continue
-        candidates.append((-(age / sla), sla, -age, idx, city))
+        candidates.append(
+            (-(age / sla), sla, float(attempted.get(city, 0.0)), -age, idx, city)
+        )
     if not candidates:
         return None
     candidates.sort()
-    return candidates[0][4]
+    return candidates[0][5]
 
 
 def pick(counts: dict[str, int], threshold: int, skip: set[str] | None = None) -> str | None:
@@ -515,7 +586,8 @@ def main() -> int:
         default="rows",
         help="按什么挑城市：rows=OD 行数（旧行为），points=导出点数（用户看到的覆盖），"
         "freshness=数据参考日期最旧（刷新车次；不看 done 标记），"
-        "sla=分层 SLA 逾期比例（T0 每日/T1 2 天/T2 4–7 天；只挑已超期的）",
+        "sla=分层 SLA 逾期比例（T0 3 天/T1 5 天/T2 7 天/T3 8 天；"
+        "只挑已超期的；深圳/济南/邵阳/常州/西安固定锁 T0）",
     )
     ap.add_argument(
         "--no-heat",
@@ -530,6 +602,7 @@ def main() -> int:
         "3 小时可达线路天然只有个位数，导出时本来就会被跳过（<10 站），不值得排在枢纽前面；"
         "先把卡在 120 条档的省会补深",
     )
+    ap.add_argument("--force", action="store_true", help="转发给 build_snapshot：忽略冷却闸，立刻开跑（不推荐）")
     args = ap.parse_args()
 
     if args.forget:
@@ -586,9 +659,11 @@ def main() -> int:
     if manual_skip:
         print(f"本轮跳过：{'、'.join(sorted(manual_skip))}")
 
+    attempts = load_sla_attempts() if by == "sla" else {}
+
     def next_city(blocked: set[str]) -> str | None:
         if by == "sla":
-            return pick_sla(counts, blocked, sla_map=sla_map)
+            return pick_sla(counts, blocked, sla_map=sla_map, last_attempted=attempts)
         return pick(counts, threshold, blocked)
 
     city = next_city(done | manual_skip)
@@ -620,7 +695,15 @@ def main() -> int:
             "--budget",
             str(args.budget),
         ]
+        if args.force:
+            cmd.append("--force")
         proc = subprocess.run(cmd, cwd=str(BACKEND.parent))
+        if proc.returncode not in (3, 4):
+            # 只有真的跑过才记尝试（3=冷却拒绝、4=并发退让都算没跑）。
+            # 记下来后同逾期比例的城市里它会排到后面，避免卡在一座城上反复微刷新。
+            mark_sla_attempt(city)
+            if by == "sla":
+                attempts[city] = time.time()
         if proc.returncode != 7:
             return proc.returncode
 

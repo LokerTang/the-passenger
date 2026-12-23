@@ -162,10 +162,22 @@ async def run(args) -> int:
                     f"{health['removed']} 条（保留 {health['kept']} 条）"
                 )
             cache.export_snapshot(target)
-            cache.set_meta("last_build_finished_at", str(time.time()))
             print(f"\n快照已导出：{target}（{target.stat().st_size / 1024 / 1024:.1f} MB）")
             print(f"本次共发出 {sent_total} 次请求；库里累计 {cache.od_count()} 条 OD 记录")
-            print(f"建议 {args.min_interval} 分钟后再跑下一轮，否则很容易触发拦截")
+            # 冷却闸按「实际发出的 HTTP 请求量」算，不按「这一轮跑过」算：
+            # 大量命中缓存、只漏了几条线路的微刷新（例如 188 组候选缓存 186、实发 2 次）
+            # 对风控几乎无感，不该白占 25 分钟窗口；真正扫了一整批（≥ 阈值）才冷却。
+            # 阈值 20 对齐客户端的停顿批次（每 20 次停 45 秒）；--cooldown-min-requests 0 可恢复旧行为。
+            if sent_total >= args.cooldown_min_requests:
+                cache.set_meta("last_build_finished_at", str(time.time()))
+                print(f"建议 {args.min_interval} 分钟后再跑下一轮，否则很容易触发拦截")
+            else:
+                # 不记冷却，但要把「进行中」标记收尾，否则 45 分钟并发闸会挡住紧接着的下一轮
+                cache.set_meta("build_started_at", cache.get_meta("last_build_finished_at") or "0")
+                print(
+                    f"本轮仅 {sent_total} 次请求（< {args.cooldown_min_requests}），"
+                    "量级可忽略，不占冷却窗口"
+                )
         else:
             # 0 请求 = 候选线路全是缓存命中，一个字节都没变。两个后果要一起处理：
             #   1. 不能记冷却 —— 没发请求就没有被限流的风险，白占 25 分钟窗口。
@@ -193,6 +205,14 @@ def main() -> None:
                     help="已废弃：候选站不再按数量截断，请用 --budget 控制单轮请求量（保留仅为兼容旧脚本）")
     ap.add_argument("--budget", type=int, default=280, help="本轮最多请求数，0 为不限（默认 280：覆盖最大城 267 组，一轮刷完一城）")
     ap.add_argument("--min-interval", type=int, default=25, help="两轮之间至少间隔多少分钟")
+    ap.add_argument(
+        "--cooldown-min-requests",
+        type=int,
+        default=20,
+        help="本轮实际发出的 HTTP 请求达到多少次才占 --min-interval 冷却（默认 20）。"
+             "大量命中缓存、只漏几条线路的微刷新（如实发 2 次）不到阈值就不占冷却，可立刻再跑；"
+             "传 0 恢复「只要有请求就冷却」的旧行为",
+    )
     ap.add_argument(
         "--reuse-days",
         type=int,
