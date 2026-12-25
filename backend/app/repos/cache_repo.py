@@ -70,61 +70,89 @@ class CacheRepo:
         self._init_schema()
 
     def _init_schema(self) -> None:
-        with self._lock, self._conn:
-            self._conn.execute("PRAGMA journal_mode=WAL")
+        required = {"meta", "od_cache", "reach_cache", "station_hsr", "probe_cache", "city_rep"}
+        with self._lock:
+            # 读 PRAGMA 不抢写锁：桌面端启动时后台抓取任务可能正在写同一个库，
+            # 旧实现在这里无条件 PRAGMA/建表/写 schema_version，会被卡到 database is locked
+            # 或因等待写锁超时让本地服务 40 秒都起不来（v0.6.3 实际踩到）。
+            mode_row = self._conn.execute("PRAGMA journal_mode").fetchone()
+            mode = str(mode_row[0]).lower() if mode_row else ""
+            if mode != "wal":
+                self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
-            self._conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS meta (
-                    key TEXT PRIMARY KEY, value TEXT
-                );
-                CREATE TABLE IF NOT EXISTS od_cache (
-                    from_code  TEXT NOT NULL,
-                    to_code    TEXT NOT NULL,
-                    travel_date TEXT NOT NULL,
-                    payload    TEXT NOT NULL,
-                    fetched_at INTEGER NOT NULL,
-                    PRIMARY KEY (from_code, to_code, travel_date)
-                );
-                CREATE INDEX IF NOT EXISTS idx_od_fetched ON od_cache(fetched_at);
-                -- 选站时按出发站统计/列举目的地（od_counts_from、od_to_codes），
-                -- 没有这个索引就是全表扫：8530 条 / 128 MB，每次查询都要扫一遍
-                CREATE INDEX IF NOT EXISTS idx_od_from ON od_cache(from_code);
-                CREATE TABLE IF NOT EXISTS reach_cache (
-                    cache_key  TEXT PRIMARY KEY,
-                    result_json TEXT NOT NULL,
-                    created_at INTEGER NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS station_hsr (
-                    code      TEXT PRIMARY KEY,
-                    has_hsr   INTEGER NOT NULL,
-                    updated_at INTEGER NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS probe_cache (
-                    code       TEXT NOT NULL,
-                    travel_date TEXT NOT NULL,
-                    has_hsr    INTEGER NOT NULL,
-                    probe_ver  INTEGER NOT NULL DEFAULT 0,
-                    updated_at INTEGER NOT NULL,
-                    PRIMARY KEY (code, travel_date)
-                );
-                CREATE TABLE IF NOT EXISTS city_rep (
-                    city       TEXT PRIMARY KEY,
-                    code       TEXT NOT NULL,
-                    updated_at INTEGER NOT NULL
-                );
-                """
+            tables = {
+                str(r[0])
+                for r in self._conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            meta_ver = None
+            if "meta" in tables:
+                row = self._conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+                meta_ver = str(row[0]) if row else None
+            cols = (
+                {str(r[1]) for r in self._conn.execute("PRAGMA table_info(probe_cache)")}
+                if "probe_cache" in tables
+                else set()
             )
-            # 老库缺少 probe_ver 列（早期只存 0/1 布尔），补上后旧记录会重探一次
-            cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(probe_cache)")}
-            if "probe_ver" not in cols:
-                self._conn.execute(
-                    "ALTER TABLE probe_cache ADD COLUMN probe_ver INTEGER NOT NULL DEFAULT 0"
+            if (
+                required <= tables
+                and "probe_ver" in cols
+                and meta_ver == str(SCHEMA_VERSION)
+            ):
+                # 已初始化好的库：启动阶段零写事务，抓取任务在跑也能秒开
+                return
+            with self._conn:
+                self._conn.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS meta (
+                        key TEXT PRIMARY KEY, value TEXT
+                    );
+                    CREATE TABLE IF NOT EXISTS od_cache (
+                        from_code  TEXT NOT NULL,
+                        to_code    TEXT NOT NULL,
+                        travel_date TEXT NOT NULL,
+                        payload    TEXT NOT NULL,
+                        fetched_at INTEGER NOT NULL,
+                        PRIMARY KEY (from_code, to_code, travel_date)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_od_fetched ON od_cache(fetched_at);
+                    -- 选站时按出发站统计/列举目的地（od_counts_from、od_to_codes），
+                    -- 没有这个索引就是全表扫：8530 条 / 128 MB，每次查询都要扫一遍
+                    CREATE INDEX IF NOT EXISTS idx_od_from ON od_cache(from_code);
+                    CREATE TABLE IF NOT EXISTS reach_cache (
+                        cache_key  TEXT PRIMARY KEY,
+                        result_json TEXT NOT NULL,
+                        created_at INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS station_hsr (
+                        code      TEXT PRIMARY KEY,
+                        has_hsr   INTEGER NOT NULL,
+                        updated_at INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS probe_cache (
+                        code       TEXT NOT NULL,
+                        travel_date TEXT NOT NULL,
+                        has_hsr    INTEGER NOT NULL,
+                        probe_ver  INTEGER NOT NULL DEFAULT 0,
+                        updated_at INTEGER NOT NULL,
+                        PRIMARY KEY (code, travel_date)
+                    );
+                    CREATE TABLE IF NOT EXISTS city_rep (
+                        city       TEXT PRIMARY KEY,
+                        code       TEXT NOT NULL,
+                        updated_at INTEGER NOT NULL
+                    );
+                    """
                 )
-            self._conn.execute(
-                "INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)",
-                (str(SCHEMA_VERSION),),
-            )
+                # 老库缺少 probe_ver 列（早期只存 0/1 布尔），补上后旧记录会重探一次
+                cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(probe_cache)")}
+                if "probe_ver" not in cols:
+                    self._conn.execute(
+                        "ALTER TABLE probe_cache ADD COLUMN probe_ver INTEGER NOT NULL DEFAULT 0"
+                    )
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)",
+                    (str(SCHEMA_VERSION),),
+                )
 
     # ---------------------------------------------------------------- #
     def _maintenance_conn(self) -> sqlite3.Connection:
@@ -680,39 +708,62 @@ class CacheRepo:
             return 0.0
 
     def enforce_size_limit(self, max_mb: int, batch: int = 500) -> int:
-        """库体积超上限时，按 `fetched_at` 从旧到新成批删除 od_cache，直到降下来。
+        """库体积超上限时，按 `fetched_at` 从旧到新删除 od_cache，尽量把文件缩回去。
 
         用 LRU 而不是按时间硬删：热门城市的数据总在更新，冷门城市自然被淘汰，
         既不误删随包快照，也能给长期使用的库封顶。
 
-        注意：每批删除后必须 wal_checkpoint + VACUUM 再量体积。否则删除先落进
-        WAL，测出来反而更大，会一路删到空表。
+        关键防呆（v0.6.3 桌面端打不开的事故）：
+          · 删除产物先落 WAL，VACUUM 的产物也在 WAL，必须 checkpoint 才真正释放；
+            但并发抓取进程占着写锁/存在读事务时 checkpoint 会返回 busy，主文件体积
+            根本不降。旧实现按「主文件仍超限」无限循环，每轮 VACUUM 400 MB 要数秒，
+            会把桌面端启动拖到 40 秒超时，甚至一路删空 od_cache。
+          · 现在只做有限轮（最多 5 轮）；每轮后若体积没下降（并发写者占锁）立刻停，
+            绝不继续删；且维护连接 busy_timeout 只有 1 秒，抢不到锁就放弃本轮。
+          · 调用方（桌面启动）已改为后台线程执行，不再阻塞服务就绪。
         """
-        self._truncate_wal()
+        conn = self._maintenance_conn()
+        try:
+            conn.execute("PRAGMA busy_timeout=1000")
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.OperationalError:
+                pass
+        finally:
+            conn.close()
         if self._main_size_mb() <= max_mb:
             return 0
         deleted = 0
-        while self._main_size_mb() > max_mb:
-            with self._lock:
-                conn = self._maintenance_conn()
+        for _ in range(5):
+            before = self._main_size_mb()
+            if before <= max_mb:
+                break
+            conn = self._maintenance_conn()
+            try:
+                conn.execute("PRAGMA busy_timeout=1000")
                 try:
                     cur = conn.execute(
                         "DELETE FROM od_cache WHERE rowid IN "
                         "(SELECT rowid FROM od_cache ORDER BY fetched_at ASC LIMIT ?)",
                         (batch,),
                     )
-                    n = cur.rowcount or 0
-                    if n:
-                        # 删除产物先落 WAL；VACUUM 的产物也在 WAL，必须再 checkpoint 一次
-                        # 才会写回主库、释放磁盘 —— 否则量出来的体积永远不降，会删到空表。
-                        # VACUUM 不能在事务里执行，独立连接是自动提交，可以直接跑。
-                        conn.execute("VACUUM")
-                        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                finally:
-                    conn.close()
-            if not n:
+                except sqlite3.OperationalError:
+                    break
+                n = cur.rowcount or 0
+                if not n:
+                    break
+                deleted += n
+                try:
+                    conn.execute("VACUUM")
+                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                except sqlite3.OperationalError:
+                    # 并发抓取/查询占着锁：已删的本轮批次照常生效，但不再继续删
+                    break
+            finally:
+                conn.close()
+            if self._main_size_mb() >= before:
+                # 删了但文件没缩（checkpoint busy）：绝不能下一轮继续删
                 break
-            deleted += n
         if deleted:
             log.info("本地库超过 %d MB，按最久未用清理 %d 条 OD 记录", max_mb, deleted)
         return deleted

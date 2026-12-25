@@ -86,7 +86,8 @@ tools/
 | `test_heat_sla.py` | 真实热度 SLA：Abacus 键为 ASCII 十六进制（满足服务端键规则）、增量差分 + 7 天 EWMA 衰减、计数重置容错、完整样本才覆盖（部分失败忽略）、重试、Top 6/12/10 分层、样本门槛、6h 缓存与断网回落 |
 | `test_low_yield.py` | 低产方向剪枝：4/7/14 天阶梯复用、复验配额按 `fetched_at` 最旧优先、复验绕过复用强制联网、超窗口重抓、非空历史不误用、可关闭 |
 | `test_ci_data_env.py` | CI 数据准备：清单主备源排序、sha256/大小必填校验、gzip 解压、回退镜像 |
-| `test_cache_purge.py` / `test_diagnostics.py` | 过期清理、LRU 封顶、清缓存与诊断导出 |
+| `test_cache_purge.py` / `test_diagnostics.py` | 过期清理、LRU 封顶（体积不降时立即停）、清缓存与诊断导出 |
+| `test_startup_maintenance.py` | 桌面启动不等待缓存维护：后台线程执行，主流程立即返回 |
 | `test_contracts.py` | schema / 版本号 / gradle / 清单 / 首页城市 / 深色主题令牌 的跨文件一致性 |
 | `test_update_apply.py` | 更新脚本只替换 exe + `_internal`（真跑系统脚本验证个人文件不受影响）、结构不对拒绝动手 |
 | `test_update_fallback.py` | 桌面更新：清单多源回退、安装包主源 HTTP 失败/校验不过换镜像、全部失败不留残包 |

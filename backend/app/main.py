@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import socket
 import sys
+import threading
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -42,6 +43,25 @@ def web_dir() -> Path | None:
     return None
 
 
+def start_cache_maintenance(cache: CacheRepo, keep_days: int, max_mb: int) -> threading.Thread:
+    """后台执行过期清理与体积封顶：不阻塞桌面端服务就绪，失败只告警。"""
+
+    def _maintain() -> None:
+        try:
+            purged = cache.purge_expired(keep_days)
+            if purged:
+                log.info("清理过期结果缓存 %d 条", purged)
+            trimmed = cache.enforce_size_limit(max_mb)
+            if trimmed:
+                log.info("库体积已封顶，裁剪 %d 条旧 OD 记录", trimmed)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("缓存清理失败（不影响使用）：%s", exc)
+
+    thread = threading.Thread(target=_maintain, name="cache-maintenance", daemon=True)
+    thread.start()
+    return thread
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -64,16 +84,10 @@ async def lifespan(app: FastAPI):
         except Exception as exc:  # noqa: BLE001
             log.warning("快照导入失败：%s", exc)
 
-    # 清理：过期结果缓存 + 库体积封顶（此前从未调用，本地库会无限膨胀）
-    try:
-        purged = cache.purge_expired(settings.cache_retain_days)
-        if purged:
-            log.info("清理过期结果缓存 %d 条", purged)
-        trimmed = cache.enforce_size_limit(settings.cache_max_mb)
-        if trimmed:
-            log.info("库体积已封顶，裁剪 %d 条旧 OD 记录", trimmed)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("缓存清理失败（不影响使用）：%s", exc)
+    # 清理（过期结果 + 库体积封顶）放后台线程：大库 VACUUM 需数秒且会抢整库写锁，
+    # 之前同步跑在启动路径上，后台抓取任务正在写库时曾把桌面端卡到 40 秒超时打不开。
+    # 服务先就绪，维护抢不到锁就跳过本轮，绝不阻塞启动或吞掉异常。
+    start_cache_maintenance(cache, settings.cache_retain_days, settings.cache_max_mb)
 
     app.state.settings = settings
     app.state.station_repo = repo

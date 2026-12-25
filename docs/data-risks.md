@@ -254,3 +254,49 @@
       `unit/test_snapshot_service.py` 覆盖版本更新/同版本跳过/失败保留。
     - 残余：快照里完全没有的候选线路（v0.6.1 扩车种后深圳约 20 对）首次仍会
       联网补齐，约 20~30 秒；后续命中缓存。桌面端需升级到 v0.6.2 才有自动更新。
+
+
+27. **本地库超限维护阻塞桌面启动 / 并发抓取下启动超时（v0.6.4）**
+    - 现象：v0.6.3 下载解压后双击无窗口，`console.log` 只写到「车站数据集加载完成」，
+      约 40 秒后 launcher 记录「本地服务启动失败」；数据库当时约 400.2 MB。
+    - 根因：`cache_max_mb` 默认 400 MB，`od_cache` 一越线，启动路径同步调用
+      `enforce_size_limit()`；400 MB 库的 `VACUUM` 本就需约 6 秒且要独占锁，恰逢
+      每小时抓取任务在写同一个库时，`wal_checkpoint(TRUNCATE)` 拿不到锁、主文件
+      不缩小，旧 `while size > max_mb` 便反复「删 500 行 + VACUUM」无限循环，
+      40 秒窗口内服务永远起不来；`CacheRepo._init_schema` 每次启动还无条件写
+      `schema_version`，并发写库时会抢写锁。
+    - 修复 1（启动非阻塞）：过期清理 + 体积封顶移到守护线程
+      `main.start_cache_maintenance()`，服务先就绪，维护失败只告警。
+    - 修复 2（初始化零写事务）：已初始化库在 `_init_schema` 只读校验表和版本，
+      不再执行 `PRAGMA journal_mode`/建表/写 meta；后台抓取持写锁时也能秒开。
+    - 修复 3（封顶有限且可放弃）：`enforce_size_limit` 最多 5 轮、维护连接
+      `busy_timeout=1000`；某轮删完若主文件大小没下降（checkpoint busy）立刻停止，
+      绝不继续删；VACUUM/checkpoint 被锁时安全返回。
+    - 修复 4（默认上限）：`cache_max_mb` 默认 400 → **1024 MB**；31 城正常库约
+      400 MB，不应每次启动都触发全库 VACUUM（扩城后仍由 1 GB 上限兜底）。
+    - 守住：`unit/test_startup_maintenance.py`（启动立即返回、维护后台执行）、
+      `unit/test_cache_hygiene.py::test_cache_repo_init_does_not_need_write_lock_when_schema_ready`、
+      `::test_enforce_size_limit_stops_when_size_cannot_shrink`。
+
+
+27. **本地库超限维护阻塞桌面启动 / 并发抓取下启动超时（v0.6.4）**
+    - 现象：v0.6.3 下载解压后双击无窗口，`console.log` 只写到「车站数据集加载完成」，
+      约 40 秒后 launcher 记录「本地服务启动失败」；数据库当时约 400.2 MB。
+    - 根因：`cache_max_mb` 默认 400 MB，`od_cache` 一越线，启动路径同步调用
+      `enforce_size_limit()`；400 MB 库的 `VACUUM` 本就需约 6 秒且要独占锁，恰逢
+      每小时抓取任务在写同一个库时，`wal_checkpoint(TRUNCATE)` 拿不到锁、主文件
+      不缩小，旧 `while size > max_mb` 便反复「删 500 行 + VACUUM」无限循环，
+      40 秒窗口内服务永远起不来；`CacheRepo._init_schema` 每次启动还无条件写
+      `schema_version`，并发写库时会抢写锁。
+    - 修复 1（启动非阻塞）：过期清理 + 体积封顶移到守护线程
+      `main.start_cache_maintenance()`，服务先就绪，维护失败只告警。
+    - 修复 2（初始化零写事务）：已初始化库在 `_init_schema` 只读校验表和版本，
+      不再执行 `PRAGMA journal_mode`/建表/写 meta；后台抓取持写锁时也能秒开。
+    - 修复 3（封顶有限且可放弃）：`enforce_size_limit` 最多 5 轮、维护连接
+      `busy_timeout=1000`；某轮删完若主文件大小没下降（checkpoint busy）立刻停止，
+      绝不继续删；VACUUM/checkpoint 被锁时安全返回。
+    - 修复 4（默认上限）：`cache_max_mb` 默认 400 → **1024 MB**；31 城正常库约
+      400 MB，不应每次启动都触发全库 VACUUM（扩城后仍由 1 GB 上限兜底）。
+    - 守住：`unit/test_startup_maintenance.py`（启动立即返回、维护后台执行）、
+      `unit/test_cache_hygiene.py::test_cache_repo_init_does_not_need_write_lock_when_schema_ready`、
+      `::test_enforce_size_limit_stops_when_size_cannot_shrink`。

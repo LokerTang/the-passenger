@@ -63,3 +63,42 @@ def test_od_rows_from_prefers_non_empty_nearest(tmp_path: Path):
     assert by_to["BBB"][2] == ["train"] and by_to["BBB"][3] == "2026-12-18"
     assert cache.od_rows_from(["AAA"], "2026-12-21", 0) == []
     cache.close()
+
+
+def test_cache_repo_init_does_not_need_write_lock_when_schema_ready(tmp_path: Path):
+    """已初始化的库在后台抓取任务持写锁时也必须能秒开（v0.6.3 桌面端打不开事故）。
+
+    旧实现在构造时无条件 PRAGMA/建表/写 schema_version，抓取进程正在写库时会
+    等满 15 秒 busy timeout 甚至启动失败；现在已有库初始化阶段零写事务、只读。
+    """
+    import sqlite3
+    import time
+
+    path = tmp_path / "ready.db"
+    first = CacheRepo(path)
+    first.close()
+
+    locker = sqlite3.connect(str(path), timeout=0.1)
+    locker.execute("BEGIN IMMEDIATE")
+    try:
+        started = time.time()
+        second = CacheRepo(path)
+        elapsed = time.time() - started
+        assert elapsed < 0.5, f"持写锁时初始化不应阻塞，实际 {elapsed:.2f}s"
+        assert second.od_count() == 0
+        second.close()
+    finally:
+        locker.rollback()
+        locker.close()
+
+
+def test_enforce_size_limit_stops_when_size_cannot_shrink(tmp_path: Path, monkeypatch):
+    """删了但文件体积没降（checkpoint busy）必须立刻停，绝不能继续循环删空 OD。"""
+    cache = CacheRepo(tmp_path / "stuck.db")
+    for i in range(100):
+        cache.put_od(f"F{i:03d}", "T", "2026-12-21", ["x" * 2048])
+    monkeypatch.setattr(cache, "_main_size_mb", lambda: 999.0)
+    deleted = cache.enforce_size_limit(max_mb=1, batch=10)
+    assert deleted == 10, f"体积不降时只能试一批就停，实际删了 {deleted}"
+    assert cache.od_count() == 90
+    cache.close()

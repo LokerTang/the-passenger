@@ -81,7 +81,9 @@ class Settings(BaseSettings):
     # 本地库清理：超过 retain_days 的抓取记录会被清掉；库体积超过 max_cache_mb
     # 时按"最久未用"继续裁剪，避免长期使用后无限膨胀（曾到 76MB 仍不清）。
     cache_retain_days: int = Field(default=21, ge=1, le=365)
-    cache_max_mb: int = Field(default=400, ge=50, le=8000)
+    # 8000 上限留给自定义；默认从 400 放宽到 1024：31 城正常库已约 400 MB，
+    # 旧上限一越线就会每次启动触发全库 VACUUM（并发抓取时曾把桌面端卡在启动）。
+    cache_max_mb: int = Field(default=1024, ge=50, le=8000)
     # 支持的查询时长上限：界面只到 5 小时，后端不再接受更长的请求（也少跑数据）
     max_minutes_limit: int = Field(default=300, ge=60, le=720)
 
