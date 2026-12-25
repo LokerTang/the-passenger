@@ -1,15 +1,15 @@
 {
   "schema": 3,
-  "data_version": "202612250851",
-  "generated_at": "2026-12-25 08:51",
-  "city_count": 31,
-  "points": 8363,
-  "bundle_url": "https://gitee.com/loker2077/the-passenger/releases/download/data-202612250851/mobile-data.json",
-  "sha256": "995835de6f0c970f531c1b5279931ec5a736e69e2cd2f0bb923fba571fac1e61",
-  "size": 4068629,
+  "data_version": "202612251506",
+  "generated_at": "2026-12-25 15:06",
+  "city_count": 32,
+  "points": 8720,
+  "bundle_url": "https://gitee.com/loker2077/the-passenger/releases/download/data-202612251506/mobile-data.json",
+  "sha256": "333da02f0b43ab6383d5913abd2010216e51bde89f3fa9feff0c565482eef26d",
+  "size": 4236507,
   "min_app_version": "0.3.1",
-  "notes": "v0.6.3 离线数据：31 城 / 8363 站（12-25 最新抓取，较上版 +300 点）",
+  "notes": "v0.6.4 离线数据：新增苏州（32 城 / 8720 站；含 12-25 抓取与恢复的缓存）",
   "bundle_mirrors": [
-    "https://github.com/LokerTang/the-passenger/releases/download/data-202612250851/mobile-data.json"
+    "https://github.com/LokerTang/the-passenger/releases/download/data-202612251506/mobile-data.json"
   ]
 }
