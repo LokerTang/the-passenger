@@ -34,15 +34,15 @@ def test_heat_key_is_ascii_hex_accepted_by_abacus():
 
 
 def test_sla_from_heat_ranks_hot_cities_and_keeps_baseline_for_cold():
-    # 非锁定城市里取 29 个有热度的：前 6 → T0(3)，7..18 → T1(5)，19..28 → T2(7)，第 29 → T3(8)
+    # 非锁定城市里取 29 个有热度的：前 6 → T0(5)，7..18 → T1(7)，19..28 → T2(10)，第 29 → T3(13)
     cities = [c for c in bq.QUEUE if c not in bq.T0_PINNED][:29]
     heat = {c: (30 - i) * 10 for i, c in enumerate(cities)}
     sla = bq.sla_from_heat(heat)
     assert sla is not None
-    assert all(sla[cities[i]] == bq.SLA_T0 == 3 for i in range(6))
-    assert all(sla[cities[i]] == bq.SLA_T1 == 5 for i in range(6, 18))
-    assert all(sla[cities[i]] == bq.SLA_T2 == 7 for i in range(18, 28))
-    assert sla[cities[28]] == bq.SLA_T3 == 8
+    assert all(sla[cities[i]] == bq.SLA_T0 == 5 for i in range(6))
+    assert all(sla[cities[i]] == bq.SLA_T1 == 7 for i in range(6, 18))
+    assert all(sla[cities[i]] == bq.SLA_T2 == 10 for i in range(18, 28))
+    assert sla[cities[28]] == bq.SLA_T3 == 13
     # 没有热度记录的城市保留手工基线，而不是被直接降到 T3
     cold = [c for c in bq.QUEUE if c not in heat]
     assert cold, "队列里应还有没有计数的城市"
@@ -63,26 +63,26 @@ def test_sla_from_heat_requires_enough_sample():
 
 
 def test_heat_cannot_demote_pinned_t0_cities():
-    """亲友五城哪怕热度垫底，也强制锁在 T0（3 天），不被热度排名放宽。"""
+    """亲友五城哪怕热度垫底，也强制锁在 T0（5 天），不被热度排名放宽。"""
     heat = {c: 1000 for c in bq.QUEUE if c not in bq.T0_PINNED}
     for c in bq.T0_PINNED:
         heat[c] = 1
     sla = bq.sla_from_heat(heat)
     assert sla is not None
-    assert all(sla[c] == bq.SLA_T0 == 3 for c in bq.T0_PINNED)
+    assert all(sla[c] == bq.SLA_T0 == 5 for c in bq.T0_PINNED)
 
 
 def test_pick_sla_accepts_heat_driven_map():
     """真实热度把某城放宽到 T3 后，它不再因为手工 T0 被优先刷。"""
-    counts = {"北京": 20261217, "杭州": 20261213}  # 北京落后 4 天，杭州落后 8 天
-    # 手工表：两城都 T0(3)：北京 4/3≈1.33，杭州 8/3≈2.67 → 杭州最急
+    counts = {"北京": 20261216, "杭州": 20261211}  # 北京落后 5 天，杭州落后 10 天
+    # 手工表：两城都 T0(5)：北京 5/5=1.0，杭州 10/5=2.0 → 杭州最急
     assert bq.pick_sla(counts, today=TODAY) == "杭州"
     heat_sla = dict(bq.SLA_DAYS)
-    heat_sla["北京"] = 8  # 热度低 → 放宽到 T3(8 天)
-    heat_sla["杭州"] = 3  # 热度高 → 收紧到 T0(3 天)
+    heat_sla["北京"] = 13  # 热度低 → 放宽到 T3(13 天)
+    heat_sla["杭州"] = 5  # 热度高 → 收紧到 T0(5 天)
     assert bq.pick_sla(counts, today=TODAY, sla_map=heat_sla) == "杭州"
-    heat_sla["北京"] = 3
-    heat_sla["杭州"] = 8  # 杭州热度降、北京热 → 北京 1.33 > 杭州 1.0
+    heat_sla["北京"] = 5
+    heat_sla["杭州"] = 13  # 杭州热度降、北京热 → 北京 0.8 > 杭州 0.615
     assert bq.pick_sla(counts, today=TODAY, sla_map=heat_sla) == "北京"
 
 
