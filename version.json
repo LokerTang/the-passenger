@@ -6,8 +6,8 @@
   "package": {
     "name": "ThePassenger-v0.6.5-win64.zip",
     "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.6.5/ThePassenger-v0.6.5-win64.zip",
-    "size": 22999086,
-    "sha256": "3a95b272cf8a2f0308df6cc2f991730ae274c2e6d94d7d39268398dab01a9c56",
+    "size": 23000073,
+    "sha256": "f57bea00c9a35314c92d3d18edb08274d46099cdd17795b66d0f26590bd73b21",
     "mirrors": [
       "https://github.com/LokerTang/the-passenger/releases/download/v0.6.5/ThePassenger-v0.6.5-win64.zip"
     ]
