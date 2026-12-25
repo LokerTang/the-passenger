@@ -111,6 +111,25 @@ def test_android_version_code_formula():
     assert code == expected, f"versionCode={code}，按 {version} 应为 {expected}"
 
 
+def test_version_json_android_update_manifest():
+    """version.json 必须带 android 块，手机端应用内更新靠它发现并下载新 APK。"""
+    meta = _read_json(ROOT / "version.json")
+    version = meta["version"]
+    android = meta.get("android")
+    assert android, "version.json 缺少 android 字段（手机端无法应用内更新）"
+    gradle = (ROOT / "frontend" / "android" / "app" / "build.gradle").read_text(encoding="utf-8")
+    code = int(re.search(r"versionCode (\d+)", gradle).group(1))
+    assert android["version"] == version, "android.version 与 version.json 不一致"
+    assert android["version_code"] == code, "android.version_code 与 gradle versionCode 不一致"
+    assert android["name"] == f"ThePassenger-v{version}-android.apk"
+    assert android["url"].startswith("https://gitee.com/loker2077/the-passenger/releases/download/v")
+    assert android["url"].endswith(f"/ThePassenger-v{version}-android.apk")
+    assert isinstance(android.get("size"), int) and android["size"] > 0
+    assert isinstance(android.get("sha256"), str) and len(android["sha256"]) == 64
+    mirrors = android.get("mirrors") or []
+    assert any("github.com/LokerTang/the-passenger/releases/download/" in u for u in mirrors)
+
+
 @pytest.mark.skipif(not STATIC_DIR.exists(), reason="静态数据未导出（export_static.py 产物，不入库）")
 def test_static_dir_contract():
     index = _read_json(STATIC_DIR / "index.json")
@@ -166,12 +185,23 @@ def test_home_cities_have_static_data():
         encoding="utf-8"
     )
     quick = re.search(r"const QUICK = \[([^\]]+)\]", source)
+    mobile_src = (
+        ROOT / "frontend" / "src" / "components" / "mobile" / "MobileHome.vue"
+    ).read_text(encoding="utf-8")
+    mobile_quick = re.search(r"const QUICK = \[([^\]]+)\]", mobile_src)
     default = re.search(r"const origin = ref\('([^']+)'\)", source) or re.search(
         r"const origin = ref\('([^']+)'\)", query_src
     )
-    assert quick and default, "找不到 QUICK / 默认出发地"
+    assert quick and mobile_quick and default, "找不到 QUICK / 默认出发地"
 
-    required = {default.group(1)} | set(re.findall(r"'([^']+)'", quick.group(1)))
+    desktop_cities = set(re.findall(r"'([^']+)'", quick.group(1)))
+    mobile_cities = set(re.findall(r"'([^']+)'", mobile_quick.group(1)))
+    assert desktop_cities == mobile_cities, "桌面与移动端快捷城市应保持同一组"
+    # 快捷城市两行展示：10 个（5 列 × 2 行），新增邵阳/常州/西安/青岛
+    assert len(desktop_cities) == 10, f"快捷城市应为 10 个，实际 {len(desktop_cities)}"
+    assert {"邵阳", "常州", "西安", "青岛"} <= desktop_cities
+
+    required = {default.group(1)} | desktop_cities
     index = _read_json(STATIC_DIR / "index.json")
     available = {c["city"] for c in index["cities"]}
 

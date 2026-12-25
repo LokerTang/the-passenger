@@ -88,6 +88,8 @@ tools/
 | `test_ci_data_env.py` | CI 数据准备：清单主备源排序、sha256/大小必填校验、gzip 解压、回退镜像 |
 | `test_cache_purge.py` / `test_diagnostics.py` | 过期清理、LRU 封顶（体积不降时立即停）、清缓存与诊断导出 |
 | `test_startup_maintenance.py` | 桌面启动不等待缓存维护：后台线程执行，主流程立即返回 |
+| `test_launcher_unblock.py` | 桌面启动自动清除下载文件的 Zone.Identifier（Mark of the Web） |
+| `app-update.ts`（前端） | Android 应用内更新纯逻辑：版本比较、清单判定、多源取最新、下载源去重 |
 | `test_contracts.py` | schema / 版本号 / gradle / 清单 / 首页城市 / 深色主题令牌 的跨文件一致性 |
 | `test_update_apply.py` | 更新脚本只替换 exe + `_internal`（真跑系统脚本验证个人文件不受影响）、结构不对拒绝动手 |
 | `test_update_fallback.py` | 桌面更新：清单多源回退、安装包主源 HTTP 失败/校验不过换镜像、全部失败不留残包 |

@@ -173,6 +173,12 @@ def token_help(host: str = DEFAULT_HOST) -> str:
     )
 
 
+def android_version_code(version: str) -> int:
+    """与 gradle versionCode 同口径：major*10000 + minor*100 + patch*10。"""
+    major, minor, patch = (int(x) for x in version.split("."))
+    return major * 10000 + minor * 100 + patch * 10
+
+
 def write_manifest(
     version: str,
     zip_path: Path,
@@ -180,9 +186,14 @@ def write_manifest(
     size: int,
     host: str = PRIMARY_HOST,
     hosts: tuple[str, ...] | list[str] | None = None,
+    apk_path: Path | None = None,
 ) -> dict:
     """写 version.json：主 URL 用 hosts[0]（默认 Gitee，老客户端直接可用），
-    其余主机写进 mirrors（新客户端失败时回退）。向后兼容旧版单字段格式。"""
+    其余主机写进 mirrors（新客户端失败时回退）。向后兼容旧版单字段格式。
+
+    传了 apk_path 时附带 `android` 块（版本号 / versionCode / 大小 / sha256 /
+    主备下载地址），Android 客户端据此在应用内检查并下载新 APK。
+    """
     targets = list(hosts) if hosts else [host]
     primary = targets[0]
     mirrors = [h for h in targets[1:] if h != primary]
@@ -202,6 +213,19 @@ def write_manifest(
     if mirrors:
         meta["page_mirrors"] = [release_tag_url(tag, h) for h in mirrors]
         meta["package"]["mirrors"] = [release_asset_url(tag, zip_path.name, h) for h in mirrors]
+    if apk_path is not None:
+        apk_digest, apk_size = sha256_of(apk_path)
+        android = {
+            "version": version,
+            "version_code": android_version_code(version),
+            "name": apk_path.name,
+            "url": release_asset_url(tag, apk_path.name, primary),
+            "size": apk_size,
+            "sha256": apk_digest,
+        }
+        if mirrors:
+            android["mirrors"] = [release_asset_url(tag, apk_path.name, h) for h in mirrors]
+        meta["android"] = android
     (ROOT / "version.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -678,11 +702,11 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(f"--skip-build 需要已存在的 {zip_path}")
         print(f"跳过构建，复用 {zip_path.name}")
         digest, size = sha256_of(zip_path)
-        write_manifest(version, zip_path, digest, size, hosts=hosts)
+        write_manifest(version, zip_path, digest, size, hosts=hosts, apk_path=args.apk)
     else:
         zip_path = build(version)
         digest, size = sha256_of(zip_path)
-        write_manifest(version, zip_path, digest, size, hosts=hosts)
+        write_manifest(version, zip_path, digest, size, hosts=hosts, apk_path=args.apk)
 
     print()
     print(f"✔ {zip_path}  {size / 1024 / 1024:.1f} MB")

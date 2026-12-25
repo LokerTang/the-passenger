@@ -22,6 +22,12 @@ defineProps<{
   appearance: string
   /** 原生 APK 才允许自助更新离线数据包；网页 PWA 只展示当前版本，不给入口 */
   canUpdateData: boolean
+  /** 应用版本号（Android 原生壳里可从系统读到真实安装版本） */
+  appVersion: string
+  /** 远端 version.json 表明有新的 APK（首页仅点亮红点） */
+  hasAppUpdate: boolean
+  /** 仅原生 APK 展示「应用版本」入口；网页 PWA 不展示 */
+  canUpdateApp: boolean
 }>()
 
 const emit = defineEmits<{
@@ -30,11 +36,13 @@ const emit = defineEmits<{
   (e: 'set-hours', h: number): void
   (e: 'open-picker'): void
   (e: 'open-data'): void
+  (e: 'open-app-update'): void
   (e: 'resume'): void
   (e: 'open-appearance'): void
 }>()
 
-const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
+// 两行 × 5 个：第一行保留原有六城里的前五，第二行收尾 + 四个新城市
+const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都', '邵阳', '常州', '西安', '青岛']
 </script>
 
 <template>
@@ -97,6 +105,12 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
         <span class="mr-key">离线数据</span>
         <span class="mr-val">{{ dataSummary || `已覆盖 ${cityCount} 城` }}</span>
       </div>
+      <button v-if="canUpdateApp" class="meta-row" @click="emit('open-app-update')">
+        <span class="mr-key">应用版本</span>
+        <span v-if="hasAppUpdate" class="mr-flag">有新版本</span>
+        <span class="mr-val">v{{ appVersion }}</span>
+        <span class="mr-chev">›</span>
+      </button>
       <button v-if="hasLast" class="meta-row" @click="emit('resume')">
         <span class="mr-key">最近查询</span>
         <span class="mr-val">{{ lastLabel }}</span>
@@ -216,14 +230,17 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
   color: var(--muted);
   letter-spacing: 0.04em;
 }
+/* 固定 5 列 × 2 行：10 个快捷城市在窄屏上也排得整齐，不会挤成一行或折出尾巴 */
 .chips {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
   margin-top: 10px;
 }
 .chip {
-  padding: 7px 10px;
+  min-width: 0;
+  padding: 8px 0;
+  text-align: center;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: transparent;

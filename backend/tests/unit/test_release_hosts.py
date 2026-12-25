@@ -1,6 +1,7 @@
 """发版工具：默认双源（Gitee 主 + GitHub 备）、向后兼容字段与保留策略。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -91,6 +92,41 @@ def test_write_manifest_dual_host_is_backward_compatible(tmp_path, monkeypatch):
     single = mr.write_manifest("0.4.4", zip_path, "abc", 1, host="github")
     assert single["page"].startswith("https://github.com/LokerTang/the-passenger/")
     assert "page_mirrors" not in single and "mirrors" not in single["package"]
+
+
+def test_write_manifest_includes_android_update_info(tmp_path, monkeypatch):
+    """version.json 的 android 块：版本 / versionCode / 大小 / sha256 / 主备地址。"""
+    monkeypatch.setattr(mr, "ROOT", tmp_path)
+    zip_path = tmp_path / "ThePassenger-v0.7.0-win64.zip"
+    zip_path.write_bytes(b"zip")
+    apk_path = tmp_path / "ThePassenger-v0.7.0-android.apk"
+    apk_path.write_bytes(b"fake-apk-bytes")
+
+    meta = mr.write_manifest(
+        "0.7.0", zip_path, "abc", 3, hosts=("gitee", "github"), apk_path=apk_path
+    )
+    android = meta["android"]
+    assert android["version"] == "0.7.0"
+    assert android["version_code"] == 700
+    assert android["name"] == "ThePassenger-v0.7.0-android.apk"
+    assert android["url"] == (
+        "https://gitee.com/loker2077/the-passenger/releases/download/"
+        "v0.7.0/ThePassenger-v0.7.0-android.apk"
+    )
+    assert android["mirrors"] == [
+        "https://github.com/LokerTang/the-passenger/releases/download/"
+        "v0.7.0/ThePassenger-v0.7.0-android.apk"
+    ]
+    assert android["size"] == len(b"fake-apk-bytes")
+    assert android["sha256"] == hashlib.sha256(b"fake-apk-bytes").hexdigest()
+
+    single = mr.write_manifest(
+        "0.7.0", zip_path, "abc", 3, host="gitee", apk_path=apk_path
+    )
+    assert "mirrors" not in single["android"], "单平台发布没有镜像地址"
+    # 不传 APK 时保持旧清单结构（老脚本/老测试兼容）
+    legacy = mr.write_manifest("0.7.0", zip_path, "abc", 3, hosts=("gitee",))
+    assert "android" not in legacy
 
 
 def test_build_manifest_has_gitee_primary_and_github_mirror():

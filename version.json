@@ -1,18 +1,27 @@
 {
-  "version": "0.6.5",
+  "version": "0.7.0",
   "released_at": "2026-12-25",
   "notes": [],
-  "page": "https://gitee.com/loker2077/the-passenger/releases/tag/v0.6.5",
+  "page": "https://gitee.com/loker2077/the-passenger/releases/tag/v0.7.0",
   "package": {
-    "name": "ThePassenger-v0.6.5-win64.zip",
-    "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.6.5/ThePassenger-v0.6.5-win64.zip",
-    "size": 23000073,
-    "sha256": "f57bea00c9a35314c92d3d18edb08274d46099cdd17795b66d0f26590bd73b21",
+    "name": "ThePassenger-v0.7.0-win64.zip",
+    "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.7.0/ThePassenger-v0.7.0-win64.zip",
     "mirrors": [
-      "https://github.com/LokerTang/the-passenger/releases/download/v0.6.5/ThePassenger-v0.6.5-win64.zip"
+      "https://github.com/LokerTang/the-passenger/releases/download/v0.7.0/ThePassenger-v0.7.0-win64.zip"
     ]
   },
   "page_mirrors": [
-    "https://github.com/LokerTang/the-passenger/releases/tag/v0.6.5"
-  ]
+    "https://github.com/LokerTang/the-passenger/releases/tag/v0.7.0"
+  ],
+  "android": {
+    "version": "0.7.0",
+    "version_code": 700,
+    "name": "ThePassenger-v0.7.0-android.apk",
+    "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.7.0/ThePassenger-v0.7.0-android.apk",
+    "size": 5698771,
+    "sha256": "745a2eb1c945b7747e2f437e40d8a471327025e59410e1c24d20ddc6f0d6f90f",
+    "mirrors": [
+      "https://github.com/LokerTang/the-passenger/releases/download/v0.7.0/ThePassenger-v0.7.0-android.apk"
+    ]
+  }
 }

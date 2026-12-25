@@ -326,3 +326,20 @@
       递归删除自身目录的 `Zone.Identifier` ADS（失败静默），恢复原生窗口。
       回归 `unit/test_launcher_unblock.py`；旧版手动解除锁定或 `Unblock-File` 的绕法
       写入 `docs/常见问题.md`。
+
+
+29. **Android 应用内更新（v0.7.0）**
+    - 清单：`version.json` 新增 `android` 块（`version / version_code / name / url /
+      size / sha256 / mirrors`），由 `make_release.py --apk` 写入；`unit/test_contracts.py`
+      校验它与 gradle `versionCode`、版本号一致，`unit/test_release_hosts.py` 锁定主备地址与哈希。
+    - 原生：`AppUpdaterPlugin`（`getInfo / canInstall / openInstallPermissionSettings /
+      downloadAndInstall`）经 `MainActivity.registerPlugin` 注册；下载到 `cache/updates/`，
+      按 sha256 逐源校验，通过后经现有 `FileProvider` 拉起系统安装器；
+      Manifest 声明 `REQUEST_INSTALL_PACKAGES`，`file_paths.xml` 增加 `updates/`。
+    - 边界：普通 Android 应用没有静默安装权限，最后「安装」必须用户确认；首次需在
+      系统设置允许「安装未知应用」。APK 签名必须与已装版本一致（目前统一 debug 签名），
+      否则系统安装器会拒绝覆盖 —— 换正式签名时需提醒用户先卸载旧版。
+    - 防呆：`frontend/test/app-update.ts` 守住版本比较、清单缺失报错、多源取最高版本、
+      下载源去重与镜像回退顺序；前端只在 `isNativeApp()` 且 `version_code` 更大时亮标，
+      12 小时缓存清单避免每次启动打网络。原生插件在真机/模拟器验证；无设备时至少保证
+      gradle 编译通过。

@@ -6,6 +6,7 @@ import ResultList from './components/ResultList.vue'
 import MobileResultList from './components/MobileResultList.vue'
 import DataUpdateSheet from './components/DataUpdateSheet.vue'
 import MobileAppearanceSheet from './components/mobile/MobileAppearanceSheet.vue'
+import AppUpdateSheet from './components/mobile/AppUpdateSheet.vue'
 import MobilePager from './components/mobile/MobilePager.vue'
 import MobileHome from './components/mobile/MobileHome.vue'
 import MobileResults from './components/mobile/MobileResults.vue'
@@ -32,17 +33,22 @@ import { useReachQuery, TYPE_OPTIONS } from './composables/useReachQuery'
 import { useWeather } from './composables/useWeather'
 import { useOfflineData } from './composables/useOfflineData'
 import { useOnlineUpdate } from './composables/useOnlineUpdate'
+import { useAppUpdate } from './composables/useAppUpdate'
+import { isNativeApp } from './platform'
 import { useSettingsPanel } from './composables/useSettingsPanel'
 import { usePlaceMarks } from './composables/usePlaceMarks'
 import { useSnapshot } from './composables/useSnapshot'
 
-const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都']
+// 两行 × 5 个快捷城市（桌面侧栏与移动首页共用同一组）
+const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都', '邵阳', '常州', '西安', '青岛']
 
 // 移动端静态模式（构建时 VITE_STATIC=1）：无后端，读打包进来的只读数据
 const STATIC_MODE = import.meta.env.VITE_STATIC === '1'
 // 离线数据更新：原生 APK 与网页 PWA 都开放。网页端清单来自同域/CDN 镜像（带 CORS），
 // 数据包来自 Release 附件 —— 数据发布与发版解耦，换数据不必重新部署整个应用。
 const CAN_UPDATE_DATA = STATIC_MODE
+// 应用内自助更新（APK 下载 + 系统安装器）只在 Android 原生壳开放
+const CAN_UPDATE_APP = isNativeApp()
 
 // 移动端布局：<860px 用省→市两级列表；?mobile=1 可强制走移动端布局（验证/截图）
 const FORCE_MOBILE =
@@ -157,6 +163,28 @@ const {
   doDataUpdate,
   doDataReset,
 } = offline
+
+// Android 应用内更新（仅原生壳启用；PWA/桌面端不调用插件）
+const {
+  appSheetOpen,
+  appInfo,
+  appHasUpdate,
+  appChecking,
+  appDownloading,
+  appProgress,
+  appLoaded,
+  appTotal,
+  appStatus,
+  appError,
+  appNotice,
+  appPermissionAllowed,
+  appCurrentVersion,
+  probeAppUpdate,
+  openAppSheet,
+  closeAppSheet,
+  doAppUpdate,
+  checkAppUpdateManually,
+} = useAppUpdate()
 
 // 桌面端在线更新
 const {
@@ -424,6 +452,8 @@ onMounted(() => {
     // 静默看一眼有没有新数据包：每天最多一次，有新版只在底部入口点亮「有新数据」。
     // APK 与网页 PWA 都走这条通道（网页清单来自同域/CDN 镜像）。
     if (CAN_UPDATE_DATA) checkData(false, true)
+    // Android 原生壳：启动后静默看一眼有没有新版本，有就只在首页入口亮红点
+    if (CAN_UPDATE_APP) setTimeout(() => probeAppUpdate(false), 1200)
   } else {
     fetchStats().then((d) => (dataset.value = d)).catch(() => {})
     loadRuntime()
@@ -462,6 +492,11 @@ onMounted(() => {
   regBack(() => {
     if (!dataSheetOpen.value) return false
     closeDataSheet()
+    return true
+  })
+  regBack(() => {
+    if (!appSheetOpen.value) return false
+    closeAppSheet()
     return true
   })
 
@@ -514,11 +549,15 @@ onBeforeUnmount(() => {
           :last-label="lastLabel"
           :appearance="THEME_LABEL[themeMode]"
           :can-update-data="CAN_UPDATE_DATA"
+          :app-version="appCurrentVersion"
+          :has-app-update="appHasUpdate"
+          :can-update-app="CAN_UPDATE_APP"
           @search="onMobileSearch"
           @pick="onMobilePick"
           @set-hours="onMobileSetHours"
           @open-picker="pickerOpen = true"
           @open-data="openDataSheet"
+          @open-app-update="openAppSheet"
           @resume="onMobileResume"
           @open-appearance="appearanceOpen = true"
         />
@@ -571,6 +610,26 @@ onBeforeUnmount(() => {
       @close="appearanceOpen = false"
       @pick="onPickTheme"
     />
+
+    <AppUpdateSheet
+      v-if="CAN_UPDATE_APP"
+      :open="appSheetOpen"
+      :current-version="appCurrentVersion"
+      :info="appInfo"
+      :has-update="appHasUpdate"
+      :checking="appChecking"
+      :downloading="appDownloading"
+      :progress="appProgress"
+      :loaded="appLoaded"
+      :total="appTotal"
+      :status="appStatus"
+      :error="appError"
+      :notice="appNotice"
+      :permission-allowed="appPermissionAllowed"
+      @close="closeAppSheet"
+      @check="checkAppUpdateManually"
+      @apply="doAppUpdate"
+    />
   </div>
 
   <div v-else class="app-shell">
@@ -619,7 +678,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
-          <div class="quick-cities">
+          <div class="quick-cities quick-grid">
             <button
               v-for="c in QUICK"
               :key="c"
@@ -913,6 +972,16 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 快捷城市固定 5 列 × 2 行（10 城），与移动端首页保持一致 */
+.quick-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+.quick-grid .chip {
+  padding: 6px 0;
+  text-align: center;
+}
 /* 移动端「离线数据」入口：一行，不喧宾夺主，但有新版时能一眼看见 */
 .data-entry {
   display: flex;

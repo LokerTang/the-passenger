@@ -200,18 +200,30 @@ async function auditMobile(base) {
   try {
     await page.goto(`${base}/?mobile=1`, 3000)
 
-    const first = await page.ev(`({
-      hasHome: !!document.querySelector('.home'),
-      hasDesktop: !!document.querySelector('.app-shell'),
-      overflow: document.documentElement.scrollWidth - window.innerWidth,
-      dataBtn: [...document.querySelectorAll('button.meta-row')].some(b => b.innerText.includes('离线数据')),
-      staticRow: !!document.querySelector('.meta-row.static'),
-      title: (document.querySelector('.m-brand')?.textContent || '').trim(),
-    })`)
+    const first = await page.ev(`(() => {
+      const chips = [...document.querySelectorAll('.chips .chip')];
+      const rows = new Set(chips.map((el) => Math.round(el.getBoundingClientRect().top)));
+      return {
+        hasHome: !!document.querySelector('.home'),
+        hasDesktop: !!document.querySelector('.app-shell'),
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        dataBtn: [...document.querySelectorAll('button.meta-row')].some(b => b.innerText.includes('离线数据')),
+        staticRow: !!document.querySelector('.meta-row.static'),
+        title: (document.querySelector('.m-brand')?.textContent || '').trim(),
+        quickCount: chips.length,
+        quickRows: rows.size,
+        quickText: chips.map((el) => el.textContent.trim()).join(','),
+      };
+    })()`)
     check(first.hasHome && !first.hasDesktop, '静态包首屏是移动查询页', JSON.stringify(first))
     check(first.title === '高铁旅人', '移动首屏品牌渲染', first.title)
     check(first.overflow <= 1, '390 宽首页无横向溢出', `溢出 ${first.overflow}px`)
     check(first.dataBtn && !first.staticRow, '网页 PWA 暴露离线数据入口（支持数据热更新）', JSON.stringify(first))
+    check(
+      first.quickCount === 10 && first.quickRows === 2,
+      '首页快捷城市 10 个、两行展示',
+      `${first.quickCount} 个 / ${first.quickRows} 行（${first.quickText}）`,
+    )
 
     // PWA：SW、manifest、图标
     const pwa = await page.ev(`(async () => {
