@@ -6,8 +6,8 @@
   "package": {
     "name": "ThePassenger-v0.6.4-win64.zip",
     "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.6.4/ThePassenger-v0.6.4-win64.zip",
-    "size": 22961639,
-    "sha256": "0d2fb72c4c65a68263cb1205fa51ea8b5ac7eec5c3dddeb517323d454720fc87",
+    "size": 22999086,
+    "sha256": "3a95b272cf8a2f0308df6cc2f991730ae274c2e6d94d7d39268398dab01a9c56",
     "mirrors": [
       "https://github.com/LokerTang/the-passenger/releases/download/v0.6.4/ThePassenger-v0.6.4-win64.zip"
     ]
