@@ -11,6 +11,7 @@ Windows 打包成无控制台程序后，双击启动时 sys.stdout / sys.stderr
 
 from __future__ import annotations
 
+import os
 import socket
 import sys
 import threading
@@ -63,6 +64,30 @@ def _window_geometry(desired_w: int, desired_h: int) -> tuple[int | None, int | 
         return x, y, w, h
     except Exception:  # noqa: BLE001
         return None, None, desired_w, desired_h
+
+
+def _unblock_bundled_files() -> int:
+    """解除浏览器下载压缩包解压后残留在文件上的 Zone.Identifier（Mark of the Web）。
+
+    Windows 资源管理器解压浏览器下载的 zip 会给每个文件打上「来自 Internet」标记；
+    .NET Framework 会拒绝从带此标记的路径加载 Python.Runtime.dll，表现为 pywebview
+    报 `Failed to resolve Python.Runtime.Loader.Initialize ...`，应用随即退回默认浏览器
+    打开（v0.6.4 用户实测）。进程启动、CLR 加载前把自身目录下文件的 ADS 标记清掉即可
+    恢复原生窗口；清理失败不影响运行（最坏仍然回退浏览器）。
+    """
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return 0
+    root = Path(sys.executable).resolve().parent
+    removed = 0
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            target = os.path.join(dirpath, name)
+            try:
+                os.remove(f"{target}:Zone.Identifier")
+                removed += 1
+            except OSError:
+                pass
+    return removed
 
 
 def _bootstrap() -> None:
@@ -172,7 +197,14 @@ def main() -> int:
 
 if __name__ == "__main__":
     try:
+        unblocked = _unblock_bundled_files()
         _bootstrap()
+        if unblocked:
+            import logging
+
+            logging.getLogger("launcher").info(
+                "已解除 %d 个下载文件的网络来源锁定（Zone.Identifier）", unblocked
+            )
         sys.exit(main())
     except SystemExit:
         raise

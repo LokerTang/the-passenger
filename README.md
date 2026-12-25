@@ -214,11 +214,11 @@ python tools/make_release.py 0.6.3 --host github --publish  # 应急单发 GitHu
    首次启动拿不到快照（在线查询仍可用，可稍后重试）。CI 的 `data-layer` job 会读取
    `desktop-snapshot/manifest.json` 下载同一份快照现导出静态包并跑数据层测试
 
-最近一版：**v0.6.4**（2026-12-25）—— 紧急修复桌面端打不开：本地库超过 400 MB 时
-启动同步做全库 VACUUM，正好撞上定时抓取写库会卡到 40 秒超时并报「本地服务启动失败」。
-现在缓存维护改为后台线程、初始化不再抢写锁、超限裁剪有限退出，默认上限放宽到 1 GB。
-详见 [发行说明 v0.6.4](docs/release-notes-0.6.4.md)，上一版见
-[发行说明 v0.6.3](docs/release-notes-0.6.3.md)。
+最近一版：**v0.6.5**（2026-12-25）—— 修复「从浏览器下载解压后双击变成打开浏览器」：
+Windows 给下载文件打的 `Zone.Identifier` 标记会阻止 .NET 加载 `Python.Runtime.dll`；
+启动时自动清除该标记恢复原生窗口（含 v0.6.4 的桌面启动超时修复）。
+详见 [发行说明 v0.6.5](docs/release-notes-0.6.5.md)，上一版见
+[发行说明 v0.6.4](docs/release-notes-0.6.4.md)。
 
 ---
 

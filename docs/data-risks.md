@@ -300,3 +300,29 @@
     - 守住：`unit/test_startup_maintenance.py`（启动立即返回、维护后台执行）、
       `unit/test_cache_hygiene.py::test_cache_repo_init_does_not_need_write_lock_when_schema_ready`、
       `::test_enforce_size_limit_stops_when_size_cannot_shrink`。
+
+28. **浏览器下载的桌面包因 Zone.Identifier 无法创建原生窗口（v0.6.5）**
+    - 现象：v0.6.4 从 Gitee 网页下载 zip 解压后运行，不弹窗口而是打开默认浏览器
+      `http://127.0.0.1:<端口>/`；`console.log` 有
+      `原生窗口不可用（Failed to resolve Python.Runtime.Loader.Initialize from
+      ...\pythonnet\runtime\Python.Runtime.dll）`。
+    - 根因：Windows 资源管理器解压浏览器下载包时给每个文件加 `Zone.Identifier`（MotW），
+      .NET Framework 拒绝从带此标记的路径加载 `Python.Runtime.dll`，pywebview 初始化失败。
+      另：兜底打开浏览器期间 launcher 会保持本地服务常驻，连续双击会残留多个进程。
+    - 修复：`desktop/launcher.py::_unblock_bundled_files()` 在 frozen 启动、加载 CLR 之前
+      递归删除自身目录的 `Zone.Identifier` ADS（失败静默），恢复原生窗口。
+      回归 `unit/test_launcher_unblock.py`；旧版手动解除锁定或 `Unblock-File` 的绕法
+      写入 `docs/常见问题.md`。
+
+28. **浏览器下载的桌面包因 Zone.Identifier 无法创建原生窗口（v0.6.5）**
+    - 现象：v0.6.4 从 Gitee 网页下载 zip 解压后运行，不弹窗口而是打开默认浏览器
+      `http://127.0.0.1:<端口>/`；`console.log` 有
+      `原生窗口不可用（Failed to resolve Python.Runtime.Loader.Initialize from
+      ...\pythonnet\runtime\Python.Runtime.dll）`。
+    - 根因：Windows 资源管理器解压浏览器下载包时给每个文件加 `Zone.Identifier`（MotW），
+      .NET Framework 拒绝从带此标记的路径加载 `Python.Runtime.dll`，pywebview 初始化失败。
+      另：兜底打开浏览器期间 launcher 会保持本地服务常驻，连续双击会残留多个进程。
+    - 修复：`desktop/launcher.py::_unblock_bundled_files()` 在 frozen 启动、加载 CLR 之前
+      递归删除自身目录的 `Zone.Identifier` ADS（失败静默），恢复原生窗口。
+      回归 `unit/test_launcher_unblock.py`；旧版手动解除锁定或 `Unblock-File` 的绕法
+      写入 `docs/常见问题.md`。
