@@ -21,6 +21,20 @@ function readVersion(): string {
   }
 }
 
+// Service Worker 的缓存桶版本 = 应用版本 + 当前内置静态数据版本。
+// 只发离线数据而不发版时，APP_VERSION 不变；如果 SW 只按版本号命名缓存桶，
+// 老用户的 tp-shell / tp-runtime 缓存不会失效，首次打开仍会看到旧数据。
+function readShellVersion(): string {
+  const app = readVersion()
+  try {
+    const raw = readFileSync(resolve(here, 'public', 'static-data', 'index.json'), 'utf-8')
+    const dataVersion = String(JSON.parse(raw).data_version || '').trim()
+    return dataVersion ? `${app}-${dataVersion}` : app
+  } catch {
+    return app
+  }
+}
+
 /**
  * 把数据清单也打进 dist。
  *
@@ -86,6 +100,7 @@ export default defineConfig({
   plugins: [vue(), emitDataManifest(), emitBuildMeta()],
   define: {
     __APP_VERSION__: JSON.stringify(readVersion()),
+    __SHELL_VERSION__: JSON.stringify(readShellVersion()),
   },
   server: {
     port: 5173,

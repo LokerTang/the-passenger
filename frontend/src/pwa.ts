@@ -8,7 +8,13 @@ import { isNativeApp } from './platform'
  */
 
 const TIP_KEY = 'tp.v1.pwaTip'
-const VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'
+// 缓存桶版本包含内置数据版本：只推离线数据不升 APP 版本时，SW 也会换新桶清旧缓存
+const VERSION =
+  typeof __SHELL_VERSION__ !== 'undefined'
+    ? __SHELL_VERSION__
+    : typeof __APP_VERSION__ !== 'undefined'
+      ? __APP_VERSION__
+      : 'dev'
 
 function isStandalone(): boolean {
   return (
