@@ -10,6 +10,7 @@
   "min_app_version": "0.3.1",
   "notes": "v0.7.0 离线数据：35 城 / 9644 站（新增扩城佛山 279 点、无锡 320 点；抓取更新至 12-28）",
   "bundle_mirrors": [
+    "https://gitee.com/api/v5/repos/loker2077/the-passenger/releases/1530826/attach_files/4407809/download",
     "https://github.com/LokerTang/the-passenger/releases/download/data-202612281642/mobile-data.json"
   ]
 }
