@@ -428,6 +428,30 @@ export function bundleSources(manifest: Pick<DataManifest, 'bundle_url' | 'bundl
   return out
 }
 
+/** 浏览器原生 fetch 能跨域读取的下载地址（Gitee API 附件下载、raw/jsDelivr） */
+function isBrowserCorsFriendly(url: string): boolean {
+  try {
+    const u = new URL(url)
+    if (u.hostname === 'gitee.com' && u.pathname.startsWith('/api/v5/')) return true
+    if (u.hostname === 'raw.githubusercontent.com') return true
+    if (u.hostname === 'cdn.jsdelivr.net') return true
+    return false
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 调整下载源顺序：浏览器 PWA 把带 CORS 的源提前（普通 Release 附件跳转链没有
+ * CORS 头，浏览器 fetch 会直接失败）；原生 APK 不受 CORS 限制，保持原顺序。
+ */
+export function prioritizeBundleSources(urls: string[], native = false): string[] {
+  if (native) return [...urls]
+  const cors = urls.filter(isBrowserCorsFriendly)
+  const rest = urls.filter((u) => !isBrowserCorsFriendly(u))
+  return [...cors, ...rest]
+}
+
 /**
  * 下载并应用一份数据包。
  *
@@ -438,7 +462,7 @@ export async function applyUpdate(
   manifest: DataManifest,
   onProgress?: (p: Progress) => void,
 ): Promise<void> {
-  const urls = bundleSources(manifest)
+  const urls = prioritizeBundleSources(bundleSources(manifest), isNativeApp())
   if (!urls.length) throw new Error('清单里没有下载地址')
 
   let bytes: Uint8Array | null = null

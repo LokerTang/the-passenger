@@ -129,6 +129,128 @@ def test_write_manifest_includes_android_update_info(tmp_path, monkeypatch):
     assert "android" not in legacy
 
 
+def test_gitee_api_asset_download_url_is_browser_cors_friendly():
+    """Gitee 普通 Release 下载有 302 CORS 问题；API 附件下载接口带 ACAO:*，是 PWA 的下载源。"""
+    url = mr.gitee_api_asset_download_url(1530826, 4407809)
+    assert url == (
+        "https://gitee.com/api/v5/repos/loker2077/the-passenger/releases/"
+        "1530826/attach_files/4407809/download"
+    )
+    assert pmd.gitee_attach_files is mr.gitee_attach_files
+
+
+def test_build_manifest_prepends_gitee_api_url_to_mirrors():
+    kwargs = dict(
+        schema=3,
+        version="202612281642",
+        generated_at="2026-12-28 16:42",
+        city_count=35,
+        points=9644,
+        tag="data-202612281642",
+        bundle_name="mobile-data.json",
+        digest="abc",
+        size=100,
+        min_app_version="0.3.1",
+        notes="测试",
+    )
+    api_url = mr.gitee_api_asset_download_url(1530826, 4407809)
+    both = pmd.build_manifest(hosts=("gitee", "github"), gitee_api_url=api_url, **kwargs)
+    assert both["bundle_url"].startswith(
+        "https://gitee.com/loker2077/the-passenger/releases/download/data-202612281642/"
+    )
+    assert both["bundle_mirrors"][0] == api_url, "浏览器跨域地址排在镜像第一位"
+    assert both["bundle_mirrors"][1].startswith(
+        "https://github.com/LokerTang/the-passenger/releases/download/data-202612281642/"
+    )
+    only_gitee = pmd.build_manifest(hosts=("gitee",), gitee_api_url=api_url, **kwargs)
+    assert only_gitee["bundle_mirrors"] == [api_url], "只发 Gitee 时仍保留跨域下载地址"
+    # 老调用不传 gitee_api_url 时保持原行为
+    legacy = pmd.build_manifest(hosts=("gitee",), **kwargs)
+    assert "bundle_mirrors" not in legacy
+
+
+def test_find_gitee_api_url_resolves_attach_file_id(monkeypatch):
+    monkeypatch.setattr(
+        pmd,
+        "find_release",
+        lambda tag, token, host: {
+            "id": 99,
+            "assets": [{"name": "mobile-data.json", "browser_download_url": "https://x"}],
+        },
+    )
+    monkeypatch.setattr(
+        pmd,
+        "gitee_attach_files",
+        lambda rid, token: [{"id": 123, "name": "mobile-data.json"}],
+    )
+    url = pmd.find_gitee_api_url("data-x", "mobile-data.json", "t")
+    assert url == (
+        "https://gitee.com/api/v5/repos/loker2077/the-passenger/releases/"
+        "99/attach_files/123/download"
+    )
+
+
+def test_gitee_api_asset_download_url_is_browser_cors_friendly():
+    """Gitee 普通 Release 下载有 302 CORS 问题；API 附件下载接口带 ACAO:*，是 PWA 的下载源。"""
+    url = mr.gitee_api_asset_download_url(1530826, 4407809)
+    assert url == (
+        "https://gitee.com/api/v5/repos/loker2077/the-passenger/releases/"
+        "1530826/attach_files/4407809/download"
+    )
+    assert pmd.gitee_attach_files is mr.gitee_attach_files
+
+
+def test_build_manifest_prepends_gitee_api_url_to_mirrors():
+    kwargs = dict(
+        schema=3,
+        version="202612281642",
+        generated_at="2026-12-28 16:42",
+        city_count=35,
+        points=9644,
+        tag="data-202612281642",
+        bundle_name="mobile-data.json",
+        digest="abc",
+        size=100,
+        min_app_version="0.3.1",
+        notes="测试",
+    )
+    api_url = mr.gitee_api_asset_download_url(1530826, 4407809)
+    both = pmd.build_manifest(hosts=("gitee", "github"), gitee_api_url=api_url, **kwargs)
+    assert both["bundle_url"].startswith(
+        "https://gitee.com/loker2077/the-passenger/releases/download/data-202612281642/"
+    )
+    assert both["bundle_mirrors"][0] == api_url, "浏览器跨域地址排在镜像第一位"
+    assert both["bundle_mirrors"][1].startswith(
+        "https://github.com/LokerTang/the-passenger/releases/download/data-202612281642/"
+    )
+    only_gitee = pmd.build_manifest(hosts=("gitee",), gitee_api_url=api_url, **kwargs)
+    assert only_gitee["bundle_mirrors"] == [api_url], "只发 Gitee 时仍保留跨域下载地址"
+    # 老调用不传 gitee_api_url 时保持原行为
+    legacy = pmd.build_manifest(hosts=("gitee",), **kwargs)
+    assert "bundle_mirrors" not in legacy
+
+
+def test_find_gitee_api_url_resolves_attach_file_id(monkeypatch):
+    monkeypatch.setattr(
+        pmd,
+        "find_release",
+        lambda tag, token, host: {
+            "id": 99,
+            "assets": [{"name": "mobile-data.json", "browser_download_url": "https://x"}],
+        },
+    )
+    monkeypatch.setattr(
+        pmd,
+        "gitee_attach_files",
+        lambda rid, token: [{"id": 123, "name": "mobile-data.json"}],
+    )
+    url = pmd.find_gitee_api_url("data-x", "mobile-data.json", "t")
+    assert url == (
+        "https://gitee.com/api/v5/repos/loker2077/the-passenger/releases/"
+        "99/attach_files/123/download"
+    )
+
+
 def test_build_manifest_has_gitee_primary_and_github_mirror():
     kwargs = dict(
         schema=3,

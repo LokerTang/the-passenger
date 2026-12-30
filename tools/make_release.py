@@ -298,6 +298,23 @@ def _gitee_attach_files(release_id: int | str, token: str) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
+def gitee_attach_files(release_id: int | str, token: str) -> list[dict]:
+    """公开包装：列出 Gitee Release 附件（含附件 id，用于拼跨域 API 下载地址）。"""
+    return _gitee_attach_files(release_id, token)
+
+
+def gitee_api_asset_download_url(release_id: int | str, asset_id: int | str) -> str:
+    """Gitee API v5 附件下载地址：302 与最终响应都带 ACAO:*，网页 PWA 可跨域下载。
+
+    普通 Release 下载地址（gitee.com/.../releases/download/...）经过 gitee.com 的 302
+    跳转链没有 CORS 头，浏览器 fetch 会被拦；API 下载接口没有这个问题。
+    """
+    return (
+        f"{GITEE_API}/repos/{GITEE_REPO}/releases/{release_id}"
+        f"/attach_files/{asset_id}/download"
+    )
+
+
 def _gitee_delete_asset(release_id: int, asset_id: int, token: str) -> None:
     resp = _api("DELETE", f"/releases/{release_id}/attach_files/{asset_id}", token)
     if resp.status_code not in (200, 204, 404):

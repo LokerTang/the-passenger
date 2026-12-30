@@ -86,6 +86,7 @@ const {
   SUPPORTED_SCHEMA,
   manifestSources,
   bundleSources,
+  prioritizeBundleSources,
   applyUpdate,
   checkForUpdate,
   currentDataInfo,
@@ -132,6 +133,18 @@ assert(
   bundleSources({ bundle_url: 'https://a/x', bundle_mirrors: ['https://a/x', '', 'https://b/x'] }).join(',') ===
     'https://a/x,https://b/x',
   '下载源会去重并过滤空值',
+)
+const apiUrl =
+  'https://gitee.com/api/v5/repos/loker2077/the-passenger/releases/1530826/attach_files/4407809/download'
+const releaseUrl =
+  'https://gitee.com/loker2077/the-passenger/releases/download/data-202612281642/mobile-data.json'
+assert(
+  prioritizeBundleSources([releaseUrl, apiUrl], false).join(',') === `${apiUrl},${releaseUrl}`,
+  '浏览器端优先走带 CORS 的 Gitee API 下载地址（避开普通 Release 跳转的 CORS 拦截）',
+)
+assert(
+  prioritizeBundleSources([releaseUrl, apiUrl], true).join(',') === `${releaseUrl},${apiUrl}`,
+  '原生端保持原下载顺序（CapacitorHttp 不受 CORS 限制）',
 )
 
 const before = await currentDataInfo()

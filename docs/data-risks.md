@@ -343,3 +343,19 @@
       下载源去重与镜像回退顺序；前端只在 `isNativeApp()` 且 `version_code` 更大时亮标，
       12 小时缓存清单避免每次启动打网络。原生插件在真机/模拟器验证；无设备时至少保证
       gradle 编译通过。
+
+30. **网页 PWA 离线数据下载被浏览器 CORS 拦截（2026-12-30 修复）**
+    - 现象：iOS 主屏幕 PWA 能检测到新数据，点“下载并更新”却报 `Load failed` / `download failed`；
+      重新扫码打开新版 PWA 后因内置数据已是最新，看起来“又好了”。
+    - 根因：数据包只有 Gitee/GitHub 两个 Release 附件地址。浏览器 `fetch` 会被 CORS 拦截：
+      Gitee 普通 Release 的 302 跳转链（gitee.com → attach_files → foruda）前两跳没有
+      `Access-Control-Allow-Origin`；GitHub Release 302 到 `release-assets.githubusercontent.com`
+      后最终响应也没有 ACAO。清单检测能成功是因为 jsDelivr / GitHub raw 带 `ACAO:*`，
+      所以出现“能发现更新、但下载不了”。APK（CapacitorHttp）与桌面（httpx）不受 CORS 影响。
+    - 修复：`publish_mobile_data.py` 通过 Gitee API v5 查询附件 id，把
+      `https://gitee.com/api/v5/repos/loker2077/the-passenger/releases/<rid>/attach_files/<aid>/download`
+      （302 与最终响应均带 `ACAO:*`，实测浏览器可取完整包）写入 `manifest.bundle_mirrors` 首位；
+      保留原 Release 地址给原生/桌面，旧版 PWA 也能经 mirrors 自动回退成功。
+      `dataUpdate.ts::prioritizeBundleSources` 让浏览器端优先走带 CORS 的地址，原生端保持原顺序。
+      守住：`test_release_hosts.py`（API 地址拼接、mirrors 顺序）、`frontend/test/update-flow.ts`
+      （浏览器/原生排序）。本次只改清单与 PWA 静态资源，不需要发新 APK/桌面版本。

@@ -44,6 +44,9 @@ from make_release import (  # noqa: E402
     ensure_release,
     host_label,
     push_main,
+    find_release,
+    gitee_api_asset_download_url,
+    gitee_attach_files,
     release_asset_url,
     resolve_hosts,
     sha256_of,
@@ -74,8 +77,13 @@ def build_manifest(
     hosts: tuple[str, ...] | list[str],
     min_app_version: str = "0.3.1",
     notes: str = "",
+    gitee_api_url: str | None = None,
 ) -> dict:
-    """构造 mobile-data/manifest.json：bundle_url 用主源（Gitee），其余进 bundle_mirrors。"""
+    """构造 mobile-data/manifest.json：bundle_url 用主源（Gitee），其余进 bundle_mirrors。
+
+    gitee_api_url 是 Gitee API v5 的附件下载地址（带 CORS 头），排在 bundle_mirrors
+    最前面：网页 PWA 的普通 fetch 可以走它，老客户端也能自动回退到它。
+    """
     targets = list(hosts) or [PRIMARY_HOST]
     primary = targets[0]
     manifest = {
@@ -90,12 +98,45 @@ def build_manifest(
         "min_app_version": min_app_version,
         "notes": notes,
     }
-    mirrors = [
-        release_asset_url(tag, bundle_name, h) for h in targets[1:] if h != primary
-    ]
+    mirrors: list[str] = []
+    if gitee_api_url:
+        mirrors.append(gitee_api_url)
+    mirrors.extend(release_asset_url(tag, bundle_name, h) for h in targets[1:] if h != primary)
+    # 去重保序
+    mirrors = list(dict.fromkeys(mirrors))
     if mirrors:
         manifest["bundle_mirrors"] = mirrors
     return manifest
+
+
+def find_gitee_api_url(tag: str, asset_name: str, token: str) -> str | None:
+    """查询 Gitee Release 附件 id 并拼出带 CORS 的 API 下载地址。"""
+    release = find_release(tag, token, "gitee")
+    if not release:
+        return None
+    release_id = release.get("id")
+    if release_id is None:
+        return None
+    asset_id = next(
+        (
+            a.get("id")
+            for a in (release.get("assets") or [])
+            if a.get("name") == asset_name and a.get("id")
+        ),
+        None,
+    )
+    if asset_id is None:
+        asset_id = next(
+            (
+                a.get("id")
+                for a in gitee_attach_files(release_id, token)
+                if a.get("name") == asset_name and a.get("id")
+            ),
+            None,
+        )
+    if asset_id is None:
+        return None
+    return gitee_api_asset_download_url(release_id, asset_id)
 
 
 def publish_cors_manifest(token: str) -> str:
@@ -163,6 +204,7 @@ def main() -> int:
     print(f"整包 {bundle.name}  {size / 1048576:.2f} MB  sha256 {digest[:12]}…")
     print(f"版本 {version} / {meta.get('city_count')} 城 / {meta.get('points')} 点 / schema {schema}")
 
+    gitee_api_url: str | None = None
     if not args.upload_only:
         body = (
             f"### 离线数据 {version}\n\n"
@@ -185,6 +227,30 @@ def main() -> int:
             if not verify_asset(asset, size, token, h, url):
                 raise SystemExit(f"{host_label(h)} 数据包资产核验失败，先别推清单：{url}")
             print(f"  ✔ 附件可下载  {url}")
+            if h == "gitee":
+                rid = release.get("id")
+                aid = asset.get("id")
+                if aid is None and rid is not None:
+                    aid = next(
+                        (
+                            a.get("id")
+                            for a in gitee_attach_files(rid, token)
+                            if a.get("name") == bundle.name and a.get("id")
+                        ),
+                        None,
+                    )
+                if rid is not None and aid is not None:
+                    gitee_api_url = gitee_api_asset_download_url(rid, aid)
+                    print(f"  ✔ 浏览器跨域地址  {gitee_api_url}")
+                else:
+                    print("  ⚠ 未取得 Gitee 附件 id，清单暂不放浏览器跨域地址")
+
+    if gitee_api_url is None and "gitee" in hosts:
+        gitee_api_url = find_gitee_api_url(tag, bundle.name, tokens["gitee"])
+        if gitee_api_url:
+            print(f"  ✔ 浏览器跨域地址（复用已有附件）  {gitee_api_url}")
+        else:
+            print("  ⚠ 未找到 Gitee 附件 id，清单暂不放浏览器跨域地址")
 
     manifest = build_manifest(
         schema=schema,
@@ -199,6 +265,7 @@ def main() -> int:
         hosts=hosts,
         min_app_version=args.min_app_version,
         notes=args.notes,
+        gitee_api_url=gitee_api_url,
     )
     MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
     MANIFEST_PATH.write_text(
