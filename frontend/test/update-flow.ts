@@ -49,8 +49,13 @@ let primaryStatus = 200
 let manifestStatus = 200
 // 模拟「同域烘焙的旧清单 + CDN 上的新清单」：必须取多源里版本最新的那份
 let staleLocalManifest = false
+// 模拟 CDN 还缓存着同版本但缺 CORS 下载源的旧清单
+let staleRemoteManifest = false
+let localCorsManifest = false
 // 模拟 GitHub raw 在受限网络里挂起不返回：检查更新不能被它拖住
 let hangGithubRaw = false
+const TEST_API_URL =
+  'https://gitee.com/api/v5/repos/loker2077/the-passenger/releases/1530826/attach_files/4407809/download'
 
 globalThis.fetch = (async (input: any) => {
   const url = String(input)
@@ -59,7 +64,10 @@ globalThis.fetch = (async (input: any) => {
       return await new Promise<Response>(() => {})
     }
     const isLocal = !/^https?:/.test(url)
-    const body = staleLocalManifest && isLocal ? { ...manifest, data_version: '200001010000' } : manifest
+    let body = manifest
+    if (staleLocalManifest && isLocal) body = { ...manifest, data_version: '200001010000' }
+    else if (staleRemoteManifest && !isLocal) body = { ...manifest, bundle_mirrors: [] }
+    else if (localCorsManifest && isLocal) body = { ...manifest, bundle_mirrors: [TEST_API_URL] }
     return new Response(JSON.stringify(body), {
       status: manifestStatus,
       headers: { 'Content-Type': 'application/json' },
@@ -158,6 +166,17 @@ staleLocalManifest = false
 assert(!r1.error, `检测无错误${r1.error ? '：' + r1.error : ''}`)
 assert(r1.hasUpdate, '识别到有新数据')
 assert(r1.remote?.data_version === NEW_VERSION, `多源取最新版（实际 ${r1.remote?.data_version}）`)
+
+// 1.5 同版本时，富清单（带 CORS 下载源）优先于 CDN 旧缓存
+localCorsManifest = true
+staleRemoteManifest = true
+const rTie = await checkForUpdate(true)
+localCorsManifest = false
+staleRemoteManifest = false
+assert(
+  !!rTie.remote?.bundle_mirrors?.some((u) => u.includes('/api/v5/')),
+  `同版本清单优先保留带 CORS 下载源的版本（实际 ${JSON.stringify(rTie.remote?.bundle_mirrors)}）`,
+)
 
 // 2. 主源与镜像都校验失败时必须拒绝落库
 const badBytes = Buffer.concat([newBundleBytes, Buffer.from(' ')])

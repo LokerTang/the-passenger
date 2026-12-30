@@ -92,7 +92,10 @@ async function fetchBestManifest(urls: string[]): Promise<DataManifest> {
       valid.sort((a, b) => {
         const na = normalizeVersion(a.m.data_version)
         const nb = normalizeVersion(b.m.data_version)
-        return na < nb ? -1 : na > nb ? 1 : 0
+        if (na !== nb) return na < nb ? -1 : 1
+        // 同版本时优先保留带 CORS 下载源的那份：CDN 可能还缓存着旧清单
+        // （数据版本相同但 bundle_mirrors 里还没有 Gitee API 地址）
+        return corsMirrorCount(a.m) - corsMirrorCount(b.m)
       })
       resolve(valid[valid.length - 1].m)
     }
@@ -445,6 +448,12 @@ function isBrowserCorsFriendly(url: string): boolean {
  * 调整下载源顺序：浏览器 PWA 把带 CORS 的源提前（普通 Release 附件跳转链没有
  * CORS 头，浏览器 fetch 会直接失败）；原生 APK 不受 CORS 限制，保持原顺序。
  */
+function corsMirrorCount(m: Pick<DataManifest, 'bundle_mirrors'>): number {
+  return (m.bundle_mirrors || []).filter(
+    (u) => typeof u === 'string' && isBrowserCorsFriendly(u),
+  ).length
+}
+
 export function prioritizeBundleSources(urls: string[], native = false): string[] {
   if (native) return [...urls]
   const cors = urls.filter(isBrowserCorsFriendly)
