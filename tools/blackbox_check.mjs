@@ -94,11 +94,17 @@ function sh(cmd, args, cwd, label) {
  *  统一交给 Python shutil（失败也不影响体检结果），且不让清理异常冒充体检失败。 */
 function wipeDir(dir) {
   try {
-    const r = spawnSync(
-      PY,
-      ['-c', 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)', dir],
-      { stdio: 'ignore', timeout: 60000 },
-    )
+    // 重试：npm 刚退出时 Windows 偶尔还占着刚写入的文件，rmtree 会静默跳过
+    const code = [
+      'import os,shutil,sys,time',
+      'p=sys.argv[1]',
+      'for _ in range(20):',
+      '    shutil.rmtree(p, ignore_errors=True)',
+      '    if not os.path.exists(p): sys.exit(0)',
+      '    time.sleep(0.25)',
+      'sys.exit(1)',
+    ].join('\n')
+    const r = spawnSync(PY, ['-c', code, dir], { stdio: 'ignore', timeout: 60000 })
     if (r.status === 0) return
   } catch {
     /* ignore */

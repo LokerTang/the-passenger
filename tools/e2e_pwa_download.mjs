@@ -45,11 +45,26 @@ const PY =
 
 /** 删目录统一交给 Python shutil（Node 的 rmSync 在文件多时会被沙箱放弃/拦截）。 */
 function wipeDir(dir) {
-  spawnSync(PY, ['-c', 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)', dir], {
-    stdio: 'ignore',
-    timeout: 60000,
-  })
-  if (existsSync(dir)) rmSync(dir, { recursive: true, force: true, maxRetries: 2 })
+  // 重试：npm 刚退出时 Windows 偶尔还占着刚写入的文件，rmtree 会静默跳过
+  try {
+    const code = [
+      'import os,shutil,sys,time',
+      'p=sys.argv[1]',
+      'for _ in range(20):',
+      '    shutil.rmtree(p, ignore_errors=True)',
+      '    if not os.path.exists(p): sys.exit(0)',
+      '    time.sleep(0.25)',
+      'sys.exit(1)',
+    ].join('\n')
+    spawnSync(PY, ['-c', code, dir], { stdio: 'ignore', timeout: 60000 })
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true, maxRetries: 2 })
+  } catch {
+    /* 删不掉就让 vite 自己报错，这里不掩盖 */
+  }
 }
 
 const MIME = {
