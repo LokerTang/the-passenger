@@ -75,10 +75,14 @@ def dirty_files() -> list[str]:
 
 def android_env() -> dict:
     env: dict[str, str] = {}
-    if not os.environ.get("JAVA_HOME") and Path(r"D:\tools\jdk21\jdk-21.0.2").exists():
-        env["JAVA_HOME"] = r"D:\tools\jdk21\jdk-21.0.2"
-    if not os.environ.get("ANDROID_SDK_ROOT") and Path(r"D:\tools\android-sdk").exists():
-        env["ANDROID_SDK_ROOT"] = r"D:\tools\android-sdk"
+    # 会话里可能继承了 Java 8（android_env 曾只在缺失时设置，结果 gradle 报
+    # 「requires at least JVM runtime version 11」）。本机固定用 jdk21 覆盖。
+    jdk = Path(r"D:\tools\jdk21\jdk-21.0.2")
+    if jdk.exists():
+        env["JAVA_HOME"] = str(jdk)
+    sdk = Path(r"D:\tools\android-sdk")
+    if sdk.exists() and not os.environ.get("ANDROID_SDK_ROOT"):
+        env["ANDROID_SDK_ROOT"] = str(sdk)
     return env
 
 

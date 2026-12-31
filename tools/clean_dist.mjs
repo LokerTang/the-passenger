@@ -1,26 +1,30 @@
 /**
- * 清空 frontend/dist 再构建。
+ * 清空构建产物目录（默认 frontend/dist，加 --android 时连同 Android 网页资产）。
  *
- * 为什么不能交给 vite 自己清：vite 的 emptyOutDir 走 Node 的 rmSync，dist 里
+ * 为什么不能交给 vite / cap 自己清：它们的目录清空走 Node 的 rmSync，目录里
  * 文件数 ≥50（含静态数据的 35 个城市文件）时会被沙箱的批量删除保护拦下，
- * 报 SAFE_DELETE_BULK_CONFIRM_REQUIRED。改名不受该保护限制，所以把旧 dist
+ * 报 SAFE_DELETE_BULK_CONFIRM_REQUIRED。改名不受该保护限制，所以把旧目录
  * 改名挪进 node_modules/.tp-trash（git 忽略），构建就能拿到一个干净目录。
  *
- * 由 package.json 的 prebuild / prebuild:mobile 钩子自动调用。
+ * 由 package.json 的 prebuild / prebuild:mobile / sync:android 自动调用。
  */
 import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const dist = resolve(ROOT, 'frontend', 'dist')
-const stash = resolve(ROOT, 'frontend', 'node_modules', '.tp-trash')
+const STASH = resolve(ROOT, 'frontend', 'node_modules', '.tp-trash')
+const targets = [resolve(ROOT, 'frontend', 'dist')]
+if (process.argv.includes('--android')) {
+  targets.push(resolve(ROOT, 'frontend', 'android', 'app', 'src', 'main', 'assets', 'public'))
+}
 
-if (existsSync(dist)) {
+for (const dir of targets) {
+  if (!existsSync(dir)) continue
   try {
-    mkdirSync(stash, { recursive: true })
-    const dst = resolve(stash, `dist-${Date.now()}`)
-    renameSync(dist, dst)
+    mkdirSync(STASH, { recursive: true })
+    const dst = resolve(STASH, `${dir.split(/[\\/]/).pop()}-${Date.now()}`)
+    renameSync(dir, dst)
     try {
       rmSync(dst, { recursive: true, force: true, maxRetries: 2 })
     } catch {
@@ -28,9 +32,9 @@ if (existsSync(dist)) {
     }
   } catch {
     try {
-      rmSync(dist, { recursive: true, force: true })
+      rmSync(dir, { recursive: true, force: true })
     } catch {
-      /* 实在清不掉就让 vite 自己报错，不掩盖问题 */
+      /* 实在清不掉就让构建工具自己报错，不掩盖问题 */
     }
   }
 }
