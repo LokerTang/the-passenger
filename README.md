@@ -151,7 +151,7 @@ export GITHUB_TOKEN=xxxx         # GitHub 令牌；fine-grained 给 Contents 读
 # ① 发应用版本（桌面 zip + Android APK + 重建 PWA）—— 推荐一条命令
 python tools/release_all.py 0.7.1 --notes docs/release-notes-0.7.1.md
 # 内部顺序：bump 三处版本号 → check.py --full → gradlew 打 APK → make_release --publish
-#           → 用已发布的 release/mobile-data.json 回填 static-data 并重建移动包 frontend/dist
+#           → 用已发布整包搭临时 public 目录重建移动包 frontend/dist（不改工作区 static-data）
 # 跑完后仍需人工部署 PWA（workbuddy_sites_deploy）+ pwa_check 验收，脚本会打印命令
 
 # ② 只发数据版本（离线数据包 + 桌面快照 + 用新数据重建 PWA；不改 APP 版本号）
@@ -219,7 +219,8 @@ python tools/make_release.py 0.7.1 --host github --publish  # 应急单发 GitHu
    `bundle_mirrors` 首位写 Gitee API 跨域下载地址、另含 GitHub 地址）并更新
    `mobile-data/manifest.json`；同时覆盖上传 Gitee 固定 `data-manifest` Release 里的
    `manifest.json`（带 CORS，网页 PWA 读取最新清单用）。`publish_data.py` 会把移动数据、
-   桌面快照、**用已发布整包回填 `frontend/public/static-data` 并重建 `frontend/dist`**
+   桌面快照、**用已发布整包搭临时 public 目录并重建 `frontend/dist`**（只写临时目录
+   `frontend/.publish-public/`，不动 `frontend/public/static-data`）
    串起来；之后人工部署 PWA 并跑 `node tools/pwa_check.mjs --url "..."` 验收
    （`make_release.py` 会把 `frontend/dist` 换成桌面包，所以 PWA 必须最后重打）
 4. **桌面首次运行快照**：发版前按需 `python tools/backup_full_snapshot.py` 把抓取库
@@ -237,6 +238,59 @@ python tools/make_release.py 0.7.1 --host github --publish  # 应急单发 GitHu
 （`TP_PUBLIC_DIR`），不再改动工作目录的 `static-data`。
 详见 [发行说明 v0.7.3](docs/release-notes-0.7.3.md)，上一版见
 [发行说明 v0.7.2](docs/release-notes-0.7.2.md)。
+
+---
+
+## 事故复盘：2026-12-31 发布回填 `static-data` 导致数据调度连续空转
+
+**现象**：当天的每小时「数据覆盖推进」定时任务连续 **4 轮**（13:09 / 14:29 / 15:09 / 16:29）
+发出 0 个请求、无导出，数据版本卡在 `202612311233`。每轮都选中同一批城市——南宁 / 呼和浩特 /
+贵阳（工作区静态包里的参考日期停在 12-25 / 12-25 / 12-26，滞后 5–6 天），但它们的 5 小时档
+候选（178 / 192 / 228 组）全部命中当天 10:24 / 11:09 / 12:12 刚抓完的 `reach_cache`
+（3 天复用窗口内），于是 0 请求；脚本按规则试满 3 座收工，下一小时原样重演。
+
+**时间线**：
+
+| 时间 | 事件 |
+|---|---|
+| 10:24 / 11:09 / 12:12 | 定时任务正常推进：南宁、呼和浩特、贵阳依次补刷成功并导出 `202612311233`（贵阳 +3 点，整包 9843 点），五档 `reference_date` 均为当天新鲜值 |
+| 12:50 | **v0.7.1 发版**：`release_all.py` 最后一步调用 `materialize_static_data()`，用已发布的 `release/mobile-data.json`（旧包 `202612310936`）整目录覆盖 `frontend/public/static-data` |
+| 13:09 / 14:29 | 定时任务按 `static-data` 的参考日期判定三城滞后 5–6 天 → 选中后全命中新缓存 → 0 请求；流水日志已记下「static-data 被外部进程写回旧版，待人工核对」 |
+| 15:08 | **v0.7.2 发版**：同一个 `materialize_static_data()` 再次把 `static-data` 整目录覆盖成旧包 `202612310936` |
+| 15:09 / 16:29 | 继续 0 请求空转（共 4 轮） |
+| 17:02–17:06 | 修复 `51c3fab`（发布构建改用临时 public 目录）并发布 **v0.7.3**（versionCode 730）；工作区 `static-data` 恢复为调度/导出自己的产物 |
+
+**根因**：
+
+1. **两个流程共享同一个可变目录、语义冲突**：`frontend/public/static-data` 既是定时任务
+   写出的工作产物、也是调度器 `build_queue.freshness()` 判城市新旧的**唯一依据**
+   （`exported_points()` 同样读它），却被发布脚本当成「构建用中间目录」擅自回填；
+   发布动作改写了调度器的输入，且两边没有任何互斥或版本校验。
+2. **回填写入的版本比工作区旧**：发布用的 `release/mobile-data.json` 是上一次对外发布的包，
+   而定时任务已在工作区导出了更新的 `202612311233`；一覆盖等于把调度器的参考日期拨回去。
+3. **调度器判新鲜度不看实际缓存，空转又没有熔断**：`reach_cache` 里三城当天已刷成新鲜，但
+   `freshness()` 只看 `static-data` 的 `reference_date`；「试满 3 座即收工」不会换下一座城，
+   0 请求也不触发导出，参考日期永远刷新不了 → 每小时复现死循环；连续 0 请求没有告警，
+   流水日志里的「版本不一致」提示也没有升级为失败。
+
+**修复（v0.7.3）**：
+
+- 发布构建不再碰工作区 `static-data`：`static_sync.prepare_publish_public()` 把 `frontend/public`
+  复制到临时目录 `frontend/.publish-public/`，**仅把其中的 `static-data` 替换为已发布整包**；
+  `vite.config.ts` 读取 `TP_PUBLIC_DIR` 作为 `publicDir`，Android APK（`sync:android`）与 PWA
+  构建共用这份临时 public，结束后 `finally` 清理；`release_all.py` / `publish_data.py` 均改走该路径。
+- 新增单测锁定：发布构建不改工作目录 `static-data`、`TP_PUBLIC_DIR` 注入与临时目录清理。
+- 数据口径不变：PWA / APK 里烤的仍是已发布整包；工作区 `static-data` 只由定时任务与
+  `export_static.py` 写。
+
+**教训（已固化为约定）**：
+
+- **工作目录里的状态只能有一个所有者**：调度产物 `static-data` 只由导出流程写；构建需要的
+  变体数据（已发布整包）一律放临时目录、用环境变量注入、用完即删。
+- **构建脚本不得回写它的输入目录**，尤其是别的自动化还要读取的目录。
+- 两个自动化共用工作区时，发版前后核对 `release/mobile-data-next.json` 与
+  `frontend/public/static-data/index.json` 的 `data_version` 是否一致；流水日志一旦出现
+  「被外部进程写回旧版」这类不一致，应升级为显式告警而非继续空转。
 
 ---
 
@@ -406,6 +460,7 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 - [x] 「周末去哪儿」随机推荐 + 分享主选链接（M1：静态包本地抽取、设置可开「避开去过的县」、中转降权、桌面 `B` 快捷键）
 - [x] 地图站点配色/形状调整：黛蓝菱形（`--map-station`，深色主题另配浅蓝）
 - [x] 网页 PWA 离线数据下载改走 Gitee API 跨域地址（修复 iOS 主屏幕 PWA 报 `Load failed`）
+- [x] 发布构建改用临时 public 目录（`TP_PUBLIC_DIR`），不再回写工作区 `static-data`（修复 2026-12-31 数据调度连续空转，v0.7.3）
 
 待办：
 
