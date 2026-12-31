@@ -232,11 +232,11 @@ python tools/make_release.py 0.7.1 --host github --publish  # 应急单发 GitHu
    CI 的 `data-layer` job 会读取 `desktop-snapshot/manifest.json` 下载同一份快照现导出静态包
    并跑数据层测试
 
-最近一版：**v0.7.2**（2026-12-31）—— 修复移动端结果页点小地图省份有时要点两下的问题；
-移动端新增**设置页**（偏好 + 关于，含 GitHub 链接），桌面「关于」补 GitHub 链接；
-桌面侧栏两个主按钮间距收紧，首屏不再出现纵向滚动条；README 截图换新。
-详见 [发行说明 v0.7.2](docs/release-notes-0.7.2.md)，上一版见
-[发行说明 v0.7.1](docs/release-notes-0.7.1.md)。
+最近一版：**v0.7.3**（2026-12-31）—— 修复发版把工作目录 `static-data` 回填成已发布
+旧包、导致数据调度连续 0 请求空转的问题；PWA 与 APK 构建改用临时 public 目录
+（`TP_PUBLIC_DIR`），不再改动工作目录的 `static-data`。
+详见 [发行说明 v0.7.3](docs/release-notes-0.7.3.md)，上一版见
+[发行说明 v0.7.2](docs/release-notes-0.7.2.md)。
 
 ---
 

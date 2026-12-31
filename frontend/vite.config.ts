@@ -6,6 +6,14 @@ import vue from '@vitejs/plugin-vue'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
+// public 目录来源：
+//   默认 `frontend/public`（日常开发 / 定时任务导出都看这里）
+//   TP_PUBLIC_DIR —— 发布脚本（tools/static_sync.py::prepare_publish_public）搭的
+//   临时副本，里面放的是「已发布整包」的 static-data。发布构建走这条路，就再也
+//   不会把工作目录的 static-data 改回旧包（那会让 build_queue 误判城市滞后）。
+const injectedPublic = (process.env.TP_PUBLIC_DIR || '').trim()
+const publicDir = injectedPublic ? resolve(injectedPublic) : resolve(here, 'public')
+
 // 版本号来源优先级：
 //   1. APP_VERSION 环境变量 —— 发版脚本用它在写清单之前就注入目标版本
 //      （脚本是「先构建、后写 version.json」，只读文件会注入上一版，包内版本就落后）
@@ -27,7 +35,7 @@ function readVersion(): string {
 function readShellVersion(): string {
   const app = readVersion()
   try {
-    const raw = readFileSync(resolve(here, 'public', 'static-data', 'index.json'), 'utf-8')
+    const raw = readFileSync(resolve(publicDir, 'static-data', 'index.json'), 'utf-8')
     const dataVersion = String(JSON.parse(raw).data_version || '').trim()
     return dataVersion ? `${app}-${dataVersion}` : app
   } catch {
@@ -98,6 +106,7 @@ function emitBuildMeta() {
 
 export default defineConfig({
   plugins: [vue(), emitDataManifest(), emitBuildMeta()],
+  publicDir,
   define: {
     __APP_VERSION__: JSON.stringify(readVersion()),
     __SHELL_VERSION__: JSON.stringify(readShellVersion()),

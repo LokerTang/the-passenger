@@ -12,8 +12,8 @@
      带 CORS 的 `data-manifest`、提交并推送
   3. `publish_desktop_snapshot.py`：导出 slim 快照、压 gzip、双源上传、更新
      `snapshot-manifest`、提交并推送
-  4. 用**刚发布的**整包回填 `frontend/public/static-data`，重建移动包 `frontend/dist`
-     （否则 PWA 内置的可能还是未发布的新数据 / 旧版本）
+  4. 用**刚发布的**整包装一个临时 public 目录（不动工作目录的 static-data），重建
+     移动包 `frontend/dist`（否则 PWA 内置的可能还是未发布的新数据 / 旧版本）
 
 最后一步 PWA 部署仍是人工：用 `workbuddy_sites_deploy` 部署 `frontend/dist`，
 再跑 `node tools/pwa_check.mjs --url "..."`。脚本会打印提示。
@@ -34,7 +34,11 @@ ROOT = Path(__file__).resolve().parents[1]
 PY = sys.executable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from static_sync import build_mobile_dist, materialize_static_data  # noqa: E402
+from static_sync import (  # noqa: E402
+    build_mobile_dist,
+    cleanup_publish_public,
+    prepare_publish_public,
+)
 
 
 def run(cmd: list[str], label: str = "") -> None:
@@ -122,12 +126,16 @@ def main(argv: list[str] | None = None) -> int:
 
     # 4) 用刚发布的整包重建 PWA
     if not args.skip_pwa_build:
-        summary = materialize_static_data(ROOT, bundle)
+        stage, summary = prepare_publish_public(ROOT, bundle)
         print(
-            f"\n✔ static-data 已对齐已发布数据 {summary['data_version']}"
-            f"（{summary['city_count']} 城 / {summary['points']} 点）"
+            f"\n✔ 构建用 static-data 已对齐已发布数据 {summary['data_version']}"
+            f"（{summary['city_count']} 城 / {summary['points']} 点，只写临时 public 目录，"
+            "不动 frontend/public/static-data）"
         )
-        dist = build_mobile_dist(ROOT, app_version())
+        try:
+            dist = build_mobile_dist(ROOT, app_version(), public_dir=stage)
+        finally:
+            cleanup_publish_public(ROOT, stage)
         print(f"✔ 移动包已构建：{dist}")
         print("\n下一步（人工）：")
         print("  1. 用 workbuddy_sites_deploy 部署 frontend/dist（domainPrefix=rail-weekend-trip，language=static）")

@@ -11,7 +11,8 @@
   2. `tools/check.py --full`（可选 `--check-blackbox`）
   3. Android：`npm run sync:android` + gradlew assembleDebug → 复制 APK 到 release/
   4. `make_release.py --publish`：构建桌面 zip、双源上传、写 version.json、提交 tag、推 main
-  5. 用**已发布**的 `release/mobile-data.json` 回填 static-data，重建移动包 `frontend/dist`
+  5. 用**已发布**的 `release/mobile-data.json` 搭临时 public 目录（**不改**工作目录的
+     static-data）重建移动包 `frontend/dist`；APK 那步也用同一个临时目录
      （`make_release` 会把 dist 换成桌面包，所以这一步必须在它之后）
 
 最后一步 PWA 部署（`workbuddy_sites_deploy` 是会话工具，无法从脚本调用）仍需人工触发，
@@ -38,7 +39,11 @@ FRONTEND = ROOT / "frontend"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bump_version  # noqa: E402
-from static_sync import build_mobile_dist, materialize_static_data  # noqa: E402
+from static_sync import (  # noqa: E402
+    build_mobile_dist,
+    cleanup_publish_public,
+    prepare_publish_public,
+)
 
 # 定时任务产物经常改而未提交，不算「脏工作区」
 DIRTY_ALLOW = {
@@ -86,8 +91,11 @@ def android_env() -> dict:
     return env
 
 
-def build_apk(version: str) -> Path:
-    run(["npm", "run", "sync:android"], cwd=FRONTEND, env={"APP_VERSION": version}, label="构建移动包并同步 Android")
+def build_apk(version: str, public_dir: Path | None = None) -> Path:
+    env = {"APP_VERSION": version}
+    if public_dir is not None:
+        env["TP_PUBLIC_DIR"] = str(Path(public_dir).resolve())
+    run(["npm", "run", "sync:android"], cwd=FRONTEND, env=env, label="构建移动包并同步 Android")
     android = FRONTEND / "android"
     gradlew = android / ("gradlew.bat" if os.name == "nt" else "gradlew")
     if not gradlew.exists():
@@ -152,49 +160,58 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("\n=== 2/5 体检跳过（--skip-check） ===")
 
-    # 3) APK
-    apk: Path | None = None
-    if not args.skip_apk:
-        print("\n=== 3/5 构建 Android APK ===")
-        apk = build_apk(argc)
-    else:
-        print("\n=== 3/5 APK 跳过（--skip-apk） ===")
-
-    # 4) 桌面 Release（内部会 vite build 把 dist 换成桌面包）
-    print("\n=== 4/5 构建桌面包并双源发布 ===")
-    cmd = [PY, "tools/make_release.py", argc, "--publish", "--host", args.host]
-    if apk is not None:
-        cmd += ["--apk", str(apk)]
-    if notes is not None:
-        cmd += ["--notes", str(notes)]
-    run(cmd, label="make_release.py " + argc + " --publish")
-
-    # 5) 重建 PWA（dist 此刻是桌面包，必须重打移动包）
-    if not args.skip_pwa_build:
-        print("\n=== 5/5 用已发布数据重建 PWA ===")
-        bundle = ROOT / "release" / "mobile-data.json"
+    # 发布构建用的临时 public 目录：static-data 用「已发布整包」，APK 与 PWA 构建都用它。
+    # 不再回填 frontend/public/static-data —— 那会把调度器 build_queue.freshness()
+    # 依赖的工作目录打回旧包，造成「看着滞后、库里缓存却是新的」→ 连续 0 请求空转。
+    bundle = ROOT / "release" / "mobile-data.json"
+    publish_public: Path | None = None
+    if not args.skip_apk or not args.skip_pwa_build:
         if bundle.exists():
-            summary = materialize_static_data(ROOT, bundle)
+            publish_public, summary = prepare_publish_public(ROOT, bundle)
             print(
-                f"  ✔ static-data 已对齐已发布数据 {summary['data_version']}"
-                f"（{summary['city_count']} 城 / {summary['points']} 点）"
+                f"\n  ✔ 构建用 static-data 已对齐已发布数据 {summary['data_version']}"
+                f"（{summary['city_count']} 城 / {summary['points']} 点，只写临时 public 目录）"
             )
         else:
-            print("  ⚠ 缺 release/mobile-data.json，沿用现有 static-data")
-        dist = build_mobile_dist(ROOT, argc)
-        meta = dist / "build-meta.json"
-        print(f"  ✔ 移动包已构建：{dist}")
-        if meta.exists():
-            print("  build-meta：" + meta.read_text(encoding="utf-8").strip())
-        print("\n下一步（人工）：")
-        print("  1. 用 workbuddy_sites_deploy 部署 frontend/dist（domainPrefix=rail-weekend-trip，language=static）")
-        print('  2. node tools/pwa_check.mjs --url "https://rail-weekend-trip.app.workbuddy.host/?sharecode=6JPC4PQOCU"')
-        print("  3. git status 确认工作区只剩未提交的文档/产物，双端 main 一致")
-    else:
-        print("\n=== 5/5 PWA 构建跳过（--skip-pwa-build） ===")
+            print("\n  ⚠ 缺 release/mobile-data.json，构建沿用现有 static-data")
 
-    print(f"\n✔ 应用版本 v{argc} 已发布；PWA 还需按上面提示部署并验收。")
-    return 0
+    try:
+        # 3) APK
+        apk: Path | None = None
+        if not args.skip_apk:
+            print("\n=== 3/5 构建 Android APK ===")
+            apk = build_apk(argc, public_dir=publish_public)
+        else:
+            print("\n=== 3/5 APK 跳过（--skip-apk） ===")
+
+        # 4) 桌面 Release（内部会 vite build 把 dist 换成桌面包）
+        print("\n=== 4/5 构建桌面包并双源发布 ===")
+        cmd = [PY, "tools/make_release.py", argc, "--publish", "--host", args.host]
+        if apk is not None:
+            cmd += ["--apk", str(apk)]
+        if notes is not None:
+            cmd += ["--notes", str(notes)]
+        run(cmd, label="make_release.py " + argc + " --publish")
+
+        # 5) 重建 PWA（dist 此刻是桌面包，必须重打移动包）
+        if not args.skip_pwa_build:
+            print("\n=== 5/5 用已发布数据重建 PWA ===")
+            dist = build_mobile_dist(ROOT, argc, public_dir=publish_public)
+            meta = dist / "build-meta.json"
+            print(f"  ✔ 移动包已构建：{dist}")
+            if meta.exists():
+                print("  build-meta：" + meta.read_text(encoding="utf-8").strip())
+            print("\n下一步（人工）：")
+            print("  1. 用 workbuddy_sites_deploy 部署 frontend/dist（domainPrefix=rail-weekend-trip，language=static）")
+            print('  2. node tools/pwa_check.mjs --url "https://rail-weekend-trip.app.workbuddy.host/?sharecode=6JPC4PQOCU"')
+            print("  3. git status 确认工作区只剩未提交的文档/产物，双端 main 一致")
+        else:
+            print("\n=== 5/5 PWA 构建跳过（--skip-pwa-build） ===")
+
+        print(f"\n✔ 应用版本 v{argc} 已发布；PWA 还需按上面提示部署并验收。")
+        return 0
+    finally:
+        cleanup_publish_public(ROOT, publish_public)
 
 
 if __name__ == "__main__":

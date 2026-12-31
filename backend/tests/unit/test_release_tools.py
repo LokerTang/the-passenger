@@ -102,3 +102,74 @@ def test_materialize_static_data_replaces_old_files(tmp_path: Path):
     assert json.loads((out / "index.json").read_text(encoding="utf-8"))["data_version"] == "202612310936"
     city = json.loads((out / "深圳.json").read_text(encoding="utf-8"))
     assert len(city["1"]["points"]) == 2
+
+
+def test_prepare_publish_public_leaves_working_static_data_alone(tmp_path: Path):
+    """发布构建只能用「临时 public 副本 + 已发布整包」，不许改工作目录的 static-data。
+
+    2026-12-31 的教训：发布回填把 working static-data 打回旧包，调度器
+    build_queue.freshness() 据此判城市滞后，而库里缓存是新的 → 连续 0 请求空转。
+    """
+    sync = _tools_module("static_sync")
+    public = tmp_path / "frontend" / "public"
+    (public / "static-data").mkdir(parents=True)
+    (public / "static-data" / "index.json").write_text(
+        '{"data_version":"202612311233"}', encoding="utf-8"
+    )
+    (public / "static-data" / "未发布城市.json").write_text("{}", encoding="utf-8")
+    (public / "sw.js").write_text("// sw", encoding="utf-8")
+    (public / "icons").mkdir()
+    (public / "icons" / "a.png").write_bytes(b"x")
+
+    bundle = {
+        "index": {
+            "schema": 3,
+            "data_version": "202612310936",
+            "cities": [{"city": "深圳", "points": 2, "hours": [1]}],
+        },
+        "cities": {"深圳": {"1": {"points": [{"name": "A"}, {"name": "B"}]}}},
+    }
+    bundle_path = tmp_path / "bundle.json"
+    bundle_path.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
+
+    stage, summary = sync.prepare_publish_public(tmp_path, bundle_path)
+    assert summary == {"data_version": "202612310936", "city_count": 1, "points": 2}
+
+    # 工作目录原样：调度器读到的参考日期不能被发布动作改掉
+    working = json.loads((public / "static-data" / "index.json").read_text(encoding="utf-8"))
+    assert working["data_version"] == "202612311233"
+    assert (public / "static-data" / "未发布城市.json").exists()
+
+    # 临时 public：其它静态资源照抄，static-data 换成已发布整包（不含未发布城市）
+    assert (stage / "sw.js").read_text(encoding="utf-8") == "// sw"
+    assert (stage / "icons" / "a.png").exists()
+    built = json.loads((stage / "static-data" / "index.json").read_text(encoding="utf-8"))
+    assert built["data_version"] == "202612310936"
+    assert not (stage / "static-data" / "未发布城市.json").exists()
+    assert (stage / "static-data" / "深圳.json").exists()
+
+    sync.cleanup_publish_public(tmp_path, stage)
+    assert not stage.exists()
+
+
+def test_build_mobile_dist_injects_public_dir(tmp_path: Path, monkeypatch):
+    """传 public_dir 时用 TP_PUBLIC_DIR 指给 vite；不传则不带这个变量。"""
+    sync = _tools_module("static_sync")
+    seen: dict = {}
+
+    def fake_run(cmd, cwd=None, env=None, check=True):
+        seen["env"] = env
+
+    monkeypatch.setattr(sync, "_npm", lambda: "npm")
+    monkeypatch.setattr(sync.subprocess, "run", fake_run)
+    (tmp_path / "frontend").mkdir()
+
+    stage = tmp_path / "frontend" / ".publish-public"
+    stage.mkdir()
+    sync.build_mobile_dist(tmp_path, "0.7.3", public_dir=stage)
+    assert seen["env"]["TP_PUBLIC_DIR"] == str(stage.resolve())
+    assert seen["env"]["APP_VERSION"] == "0.7.3"
+
+    seen.clear()
+    sync.build_mobile_dist(tmp_path, "0.7.3")
+    assert "TP_PUBLIC_DIR" not in seen["env"]

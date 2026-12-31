@@ -9,6 +9,9 @@ venv/
 # 前端
 node_modules/
 frontend/dist/
+# 发布构建用的临时 public 目录（tools/static_sync.py::prepare_publish_public，构建完即删）
+frontend/.publish-public/
+frontend/.static-data-new/
 # npm 缓存定向到仓库目录（避免写 C 盘），不入库
 .npm-cache/
 build2/
