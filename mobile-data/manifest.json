@@ -1,16 +1,16 @@
 {
   "schema": 3,
-  "data_version": "202612281642",
-  "generated_at": "2026-12-28 16:42",
+  "data_version": "202612310936",
+  "generated_at": "2026-12-31 09:36",
   "city_count": 35,
-  "points": 9644,
-  "bundle_url": "https://gitee.com/loker2077/the-passenger/releases/download/data-202612281642/mobile-data.json",
-  "sha256": "ce1f0f827c7de918cca54a6d93ed73d1951a4acb90575799b16e380c141bae5d",
-  "size": 4693348,
+  "points": 9834,
+  "bundle_url": "https://gitee.com/loker2077/the-passenger/releases/download/data-202612310936/mobile-data.json",
+  "sha256": "21582843d5ef0ca081c709b9a4863c1f6851f17d5e26e8ab73b28c6665593735",
+  "size": 4787835,
   "min_app_version": "0.3.1",
-  "notes": "v0.7.0 离线数据：35 城 / 9644 站（新增扩城佛山 279 点、无锡 320 点；抓取更新至 12-28）",
+  "notes": "v0.7.0 离线数据：35 城 / 9834 站（较上版 +190 点；常州 +16、合肥 +11、长沙/西安/南京 +10、青岛/济南 +7、郑州 +6、邵阳 +5，24 城刷新至 12-29~31）",
   "bundle_mirrors": [
-    "https://gitee.com/api/v5/repos/loker2077/the-passenger/releases/1530826/attach_files/4407809/download",
-    "https://github.com/LokerTang/the-passenger/releases/download/data-202612281642/mobile-data.json"
+    "https://gitee.com/api/v5/repos/loker2077/the-passenger/releases/1548338/attach_files/4473871/download",
+    "https://github.com/LokerTang/the-passenger/releases/download/data-202612310936/mobile-data.json"
   ]
 }
