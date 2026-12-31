@@ -79,6 +79,8 @@ class SettingsService:
         add("-- 缓存统计 --")
         for k, v in self.cache.stats().items():
             add(f"{k}: {v}")
+        add(f"上次按代清理: {self.cache.get_meta('gc_last_at', '-')}")
+        add(f"上次清理结果: {self.cache.get_meta('gc_last_result', '-')}")
         add("")
         add("-- 运行参数 --")
         for key in (
@@ -93,6 +95,10 @@ class SettingsService:
             "empty_probe_days",
             "empty_probe_budget",
             "stale_fallback_days",
+            "cache_gc_enabled",
+            "od_keep_generations",
+            "reach_keep_generations",
+            "gc_batch_size",
             "cache_retain_days",
             "cache_max_mb",
             "offline",

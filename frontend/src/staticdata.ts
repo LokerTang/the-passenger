@@ -112,11 +112,8 @@ export function pickHour(available: number[], wanted: number): number | null {
   return best
 }
 
-/** 把静态数据拼成与后端一致的 result 结构 */
-export async function loadStaticResult(
-  entry: StaticCityEntry,
-  hours: number,
-): Promise<any> {
+/** 取某城的完整原始静态文档（含 1–5 档；盲盒要在多档之间放宽时长） */
+export async function loadStaticCityRaw(entry: StaticCityEntry): Promise<any> {
   let all = cityCache.get(entry.city)
   if (!all) {
     const text =
@@ -127,6 +124,15 @@ export async function loadStaticResult(
     all = JSON.parse(text)
     cityCache.set(entry.city, all)
   }
+  return all
+}
+
+/** 把静态数据拼成与后端一致的 result 结构 */
+export async function loadStaticResult(
+  entry: StaticCityEntry,
+  hours: number,
+): Promise<any> {
+  const all = await loadStaticCityRaw(entry)
 
   const hour = pickHour(entry.hours, hours)
   if (hour === null || !all[String(hour)]) throw new Error('这座城市暂无该时长档位的数据')

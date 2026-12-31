@@ -28,6 +28,8 @@ defineProps<{
   hasAppUpdate: boolean
   /** 仅原生 APK 展示「应用版本」入口；网页 PWA 不展示 */
   canUpdateApp: boolean
+  /** 周末去哪儿：是否避开去过的县（偏好设置里开关，默认关） */
+  blindAvoid: boolean
 }>()
 
 const emit = defineEmits<{
@@ -39,6 +41,8 @@ const emit = defineEmits<{
   (e: 'open-app-update'): void
   (e: 'resume'): void
   (e: 'open-appearance'): void
+  (e: 'open-blindbox'): void
+  (e: 'open-prefs'): void
 }>()
 
 // 两行 × 5 个：第一行保留原有六城里的前五，第二行收尾 + 四个新城市
@@ -121,6 +125,11 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都', '邵�
         <span class="mr-val">{{ appearance }}</span>
         <span class="mr-chev">›</span>
       </button>
+      <button class="meta-row" @click="emit('open-prefs')">
+        <span class="mr-key">偏好</span>
+        <span class="mr-val">周末去哪儿：{{ blindAvoid ? '避开去过' : '不避开去过' }}</span>
+        <span class="mr-chev">›</span>
+      </button>
     </section>
     </div>
 
@@ -132,6 +141,7 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都', '邵�
     <button class="go" :disabled="busy" @click="emit('search')">
       {{ busy ? '正在打开…' : '看看能去哪儿' }}
     </button>
+    <button class="go blind-go" :disabled="busy" @click="emit('open-blindbox')">周末去哪儿</button>
 
     </div>
   </div>
@@ -143,14 +153,14 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都', '邵�
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 0 22px calc(14px + env(safe-area-inset-bottom));
-  padding-top: calc(16px + env(safe-area-inset-top));
+  padding: 0 22px calc(10px + env(safe-area-inset-bottom));
+  padding-top: calc(10px + env(safe-area-inset-top));
   overflow-y: auto;
   background: var(--paper);
 }
 .head {
   flex: none;
-  padding: 8px 0 18px;
+  padding: 4px 0 10px;
   border-bottom: 1px solid var(--line);
 }
 .m-brand {
@@ -179,8 +189,8 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都', '邵�
   /* 两块表单紧挨着排（它们是一件事），空白统一落在表单与主按钮之间：
      拆分同等重要的两个字段，会让人以为中间漏了内容 */
   justify-content: flex-start;
-  gap: 26px;
-  padding: 28px 0 0;
+  gap: 16px;
+  padding: 14px 0 0;
   min-height: 0;
 }
 /* 主按钮固定在底部（拇指够得到）。上面不再压分隔线：本机信息卡已经是一条边，
@@ -188,10 +198,11 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都', '邵�
 .foot {
   flex: none;
   margin-top: auto;
-  padding-top: 16px;
+  padding-top: 10px;
 }
 .block {
   margin: 0;
+  padding: 0;
   /* 横屏（可用高度只有 390）时 flex 会把这两块压扁，压到 2px 什么都不剩。
      让它们保持自身高度、由外层滚动，而不是被挤 */
   flex: none;
@@ -202,7 +213,7 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都', '邵�
   font-weight: 600;
   color: var(--muted);
   letter-spacing: 0.08em;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 .city-btn {
   display: flex;
@@ -300,7 +311,7 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都', '邵�
 }
 .go {
   width: 100%;
-  padding: 16px;
+  padding: 14px;
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--control);
@@ -319,6 +330,17 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都', '邵�
   opacity: 0.65;
   cursor: default;
 }
+/* 次级按钮「周末去哪儿」：与主按钮反色（浅底深字 + 描边），不与主按钮抢注意力 */
+.blind-go {
+  margin-top: 6px;
+  border: 1px solid var(--control);
+  background: var(--control-ink);
+  color: var(--control);
+}
+.blind-go:active:not(:disabled) {
+  transform: translateY(1px);
+  background: var(--paper-2);
+}
 /* 本机信息卡：1px 描边 + 纸底，不用投影；两行之间只隔一条发丝线 */
 .meta {
   flex: none;
@@ -333,7 +355,7 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都', '邵�
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 12px 14px;
+  padding: 9px 14px;
   border: 0;
   background: transparent;
   text-align: left;

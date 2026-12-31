@@ -38,11 +38,11 @@ let disposed = false
 const ready = ref(false)
 const hasData = ref(false)
 
-// 两种状态：概览（锁定视野，只看可达省份的淡色轮廓） / 明细（可漫游，只看红点车站）
+// 两种状态：概览（锁定视野，只看可达省份的淡色轮廓） / 明细（可漫游，只看菱形站点）
 const detailMode = ref(false)
 
 // 车程分档只用同一个色相（青灰绿）的深浅，不用"绿-黄-橙-红"彩虹渐变：
-// 彩虹式分档看起来像默认的仪表盘配色，而且会让"红=慢"和"红点=车站"两个语义打架。
+// 彩虹式分档看起来像默认的仪表盘配色，而且会让"深色=慢"和"站点色"两个语义打架。
 // 近的浅、远的深，唯一的高饱和色留给车站圆点。
 //
 // 颜色本身写在 styles.css 的令牌里（深色主题另有一套）：canvas 读不到 CSS 变量，
@@ -64,6 +64,7 @@ interface Palette {
   dotRing: string
   dotHi: string
   accent: string
+  station: string
   tipBg: string
   tipLine: string
   tipInk: string
@@ -83,6 +84,7 @@ function palette(): Palette {
     dotRing: cssVar('--map-dot-ring'),
     dotHi: cssVar('--accent'),
     accent: cssVar('--accent'),
+    station: cssVar('--map-station'),
     tipBg: cssVar('--map-tip-bg'),
     tipLine: cssVar('--map-tip-line'),
     tipInk: cssVar('--map-tip-ink'),
@@ -93,7 +95,7 @@ function palette(): Palette {
 // 图例小色块的底色（模板里要用，跟着主题走）
 const swatchColor = computed(() => {
   resolvedTheme.value
-  return detailMode.value ? cssVar('--accent') : cssVar('--map-2')
+  return detailMode.value ? cssVar('--map-station') : cssVar('--map-2')
 })
 
 // 省份名归一化：数据里是「河北省/内蒙古自治区」全称，china.json 里是「河北/内蒙古」简称
@@ -211,7 +213,7 @@ function render(animate = false) {
   const aggMap = new Map(provAgg.value.map((a) => [a.prov, a]))
   // 只读模式永远停在概览态：即使有人调了 toggleDetail 也不进明细
   const detail = !props.readonly && detailMode.value && hasData.value
-  // 查询进行中也先画红点（渐进），让用户看到结果一点点冒出来；此态仍锁定视野
+  // 查询进行中也先画站点（渐进），让用户看到结果一点点冒出来；此态仍锁定视野
   // 只读模式：只有当前聚焦的省画站点，其余省份只保留省界，避免一次画几百个点
   const focus = props.readonly ? (props.focusProvince || null) : null
   const showDots = props.readonly
@@ -248,7 +250,7 @@ function render(animate = false) {
         },
       }))
 
-  // 明细或查询中才画车站（纯红点，不再有等时圈彩圈）
+  // 明细或查询中才画车站（黛蓝菱形，不再有等时圈彩圈）
   const dotPoints = focus
     ? props.points.filter((pt) => normProv(pt.province) === focus || pt.province === focus)
     : props.points
@@ -262,7 +264,9 @@ function render(animate = false) {
         province: pt.province,
         price: pt.price,
         trains: pt.trains,
-        symbolSize: Math.min(13, 4.5 + Math.log2(pt.trains + 1) * 2),
+        symbol: 'diamond',
+        // 菱形面积约为同尺寸圆的一半，微调大一点保持视觉重量
+        symbolSize: Math.min(14, 5 + Math.log2(pt.trains + 1) * 2),
       }))
     : []
 
@@ -353,17 +357,17 @@ function render(animate = false) {
                 coordinateSystem: 'geo',
                 data: scatter,
                 itemStyle: {
-                  color: p.accent,
+                  color: p.station,
                   borderColor: p.dotRing,
-                  borderWidth: 0.6,
+                  borderWidth: 0.7,
                   // 阴影在几百个点上逐个合成非常慢，只读模式直接去掉
                   ...(props.readonly
                     ? {}
-                    : { shadowBlur: 3, shadowColor: 'rgba(120,50,20,0.25)' }),
+                    : { shadowBlur: 3, shadowColor: 'rgba(30,50,70,0.22)' }),
                 },
                 emphasis: {
                   scale: props.readonly ? 1 : 1.7,
-                  itemStyle: { color: p.accent, borderColor: p.origin, borderWidth: 1.2 },
+                  itemStyle: { color: p.station, borderColor: p.origin, borderWidth: 1.2 },
                 },
                 zlevel: 2,
               },
@@ -545,9 +549,9 @@ defineExpose({ resetView, exportImage, toggleDetail })
     <!-- 没有结果时不摆图例：一个写着"0 个省可抵达"的图例只会让人以为查失败了 -->
     <div v-if="!readonly && hasData" class="map-legend">
       <div v-if="!detailMode">可抵达省份</div>
-      <div v-else>可直达车站（红点）</div>
+      <div v-else>可直达车站</div>
       <div class="legend-row">
-        <span class="swatch" :style="{ background: swatchColor }"></span>
+        <span class="swatch" :class="{ diamond: detailMode }" :style="{ background: swatchColor }"></span>
         <span v-if="!detailMode">{{ provAgg.length }} 个省可抵达</span>
         <span v-else>{{ points.length }} 个车站</span>
       </div>

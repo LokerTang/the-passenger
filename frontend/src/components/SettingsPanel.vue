@@ -19,6 +19,8 @@ const props = defineProps<{
   repo: string
   clearing: boolean
   exporting: boolean
+  /** 周末去哪儿：避开去过的县（前端 localStorage 偏好，不经过后端） */
+  blindAvoid: boolean
 }>()
 
 const emit = defineEmits<{
@@ -30,6 +32,7 @@ const emit = defineEmits<{
   restart: []
   'clear-cache': ['results' | 'all']
   'export-diagnostics': []
+  'toggle-avoid': [boolean]
 }>()
 
 // 清空原始数据是不可逆的，要求点两次
@@ -85,6 +88,14 @@ function askClearAll() {
             @change="emit('update:offline', ($event.target as HTMLInputElement).checked)"
           />
         </label>
+        <label class="sp-row">
+          <span>周末去哪儿：避开去过的县</span>
+          <input
+            type="checkbox"
+            :checked="blindAvoid"
+            @change="emit('toggle-avoid', ($event.target as HTMLInputElement).checked)"
+          />
+        </label>
       </div>
 
       <div class="sp-section" v-if="settings">
@@ -119,6 +130,7 @@ function askClearAll() {
           <tr><td>/</td><td>聚焦出发地输入框</td></tr>
           <tr><td>Ctrl + Enter</td><td>立即开始查询</td></tr>
           <tr><td>1 – 5</td><td>把时长档位设为 1–5 小时</td></tr>
+          <tr><td>B</td><td>打开「周末去哪儿」</td></tr>
           <tr><td>Esc</td><td>关闭面板 / 抽屉</td></tr>
         </table>
       </div>

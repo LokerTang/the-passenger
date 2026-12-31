@@ -282,6 +282,31 @@ async function auditMobile(base) {
       uploadThroughput: -1,
     })
 
+    // 周末去哪儿（盲盒）：入口在主按钮下方，点击出主选卡
+    const blind = await page.ev(`(async () => {
+      const btn = document.querySelector('.blind-go');
+      if (!btn) return { btn: false };
+      btn.click();
+      for (let i = 0; i < 50; i++) {
+        await new Promise((r) => setTimeout(r, 120));
+        if (document.querySelector('.blind-panel .card')) break;
+      }
+      const panel = document.querySelector('.blind-panel');
+      const out = {
+        btn: true,
+        panel: !!panel,
+        text: (panel?.innerText || '').replace(/\s+/g, ' ').slice(0, 320),
+      };
+      document.querySelector('.blind-panel .x')?.click();
+      await new Promise((r) => setTimeout(r, 300));
+      return out;
+    })()`)
+    check(
+      blind.btn && blind.panel && blind.text.includes('换一个'),
+      '移动端「周末去哪儿」在主按钮下方并可打开主选卡',
+      JSON.stringify(blind),
+    )
+
     // 搜索 → 结果 → 返回 → 最近查询（同步 + 本地日期）
     await page.ev(`document.querySelector('.go')?.click()`)
     const opened = await page.ev(`(async () => {
@@ -384,6 +409,35 @@ async function auditDesktop(base) {
     check(info.snapStatus === 200 && typeof info.snapState === 'string', '首次运行快照状态 API 可用', `${info.snapStatus} ${info.snapState}`)
     check(!info.snapCard, '快照已就绪/未启用时不显示下载卡片', `state=${info.snapState}`)
     check(info.gearFound && info.panelOpen && info.panelText.includes('数据存放位置'), '设置面板可打开', info.panelText.slice(0, 60))
+
+    // 周末去哪儿：次级按钮在主按钮下方、配色反色；快捷键 B 可打开
+    const blind = await page.ev(`(async () => {
+      const btn = document.querySelector('.blind-btn');
+      const main = document.querySelector('.primary-btn:not(.blind-btn)');
+      const b = btn ? btn.getBoundingClientRect() : null;
+      const m = main ? main.getBoundingClientRect() : null;
+      if (!btn) return { btn: false };
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b' }));
+      for (let i = 0; i < 50; i++) {
+        await new Promise((r) => setTimeout(r, 120));
+        if (document.querySelector('.blind-panel .card')) break;
+      }
+      const panel = document.querySelector('.blind-panel');
+      const out = {
+        btn: true,
+        below: !!(b && m && b.top >= m.bottom - 1),
+        panel: !!panel,
+        text: (panel?.innerText || '').replace(/\s+/g, ' ').slice(0, 320),
+      };
+      document.querySelector('.blind-panel .x')?.click();
+      await new Promise((r) => setTimeout(r, 300));
+      return out;
+    })()`)
+    check(
+      blind.btn && blind.below && blind.panel && blind.text.includes('换一个'),
+      '桌面端「周末去哪儿」在主按钮下方且 B 快捷键可打开',
+      JSON.stringify(blind),
+    )
     check(page.exceptions.length === 0, '桌面端全程无未捕获异常', page.exceptions.slice(0, 2).join(' | '))
   } finally {
     await page.close()

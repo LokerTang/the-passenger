@@ -6,7 +6,9 @@ import ResultList from './components/ResultList.vue'
 import MobileResultList from './components/MobileResultList.vue'
 import DataUpdateSheet from './components/DataUpdateSheet.vue'
 import MobileAppearanceSheet from './components/mobile/MobileAppearanceSheet.vue'
+import MobilePrefsSheet from './components/mobile/MobilePrefsSheet.vue'
 import AppUpdateSheet from './components/mobile/AppUpdateSheet.vue'
+import BlindBoxSheet from './components/BlindBoxSheet.vue'
 import MobilePager from './components/mobile/MobilePager.vue'
 import MobileHome from './components/mobile/MobileHome.vue'
 import MobileResults from './components/mobile/MobileResults.vue'
@@ -37,6 +39,7 @@ import { useAppUpdate } from './composables/useAppUpdate'
 import { isNativeApp } from './platform'
 import { useSettingsPanel } from './composables/useSettingsPanel'
 import { usePlaceMarks } from './composables/usePlaceMarks'
+import { useBlindBox } from './composables/useBlindBox'
 import { useSnapshot } from './composables/useSnapshot'
 
 // 两行 × 5 个快捷城市（桌面侧栏与移动首页共用同一组）
@@ -84,6 +87,19 @@ function handleResult(_r: unknown): void {
   weather.resetWeather()
   weather.prefetchWeather()
   if (STATIC_MODE) mobileView.value = 'results'
+  if (pendingBlindTarget) setTimeout(openPendingBlind, 0)
+}
+
+/** 周末去哪儿点「看看车次」后，结果一到就打开对应县抽屉（桌面端是异步到达） */
+let pendingBlindTarget: { province: string; city: string; county: string } | null = null
+function openPendingBlind(): void {
+  const target = pendingBlindTarget
+  if (!target) return
+  pendingBlindTarget = null
+  const hit = flatCards.value.find(
+    (x) => x.province === target.province && x.city === target.city && x.county === target.county,
+  )
+  if (hit) openCard(hit.county)
 }
 
 const query = useReachQuery({
@@ -202,7 +218,57 @@ const {
 } = useOnlineUpdate()
 
 // 收藏 / 去过
-const { hideVisited, isFav, isVisited, toggleFav, toggleVisited } = usePlaceMarks()
+const { hideVisited, visited, isFav, isVisited, toggleFav, toggleVisited } = usePlaceMarks()
+
+// 周末去哪儿（盲盒）+ 移动端偏好抽屉
+const prefsOpen = ref(false)
+const {
+  open: blindOpen,
+  loading: blindLoading,
+  error: blindError,
+  notice: blindNotice,
+  origin: blindOrigin,
+  hours: blindHours,
+  date: blindDate,
+  draw: blindDraw,
+  shareLink: blindShareLink,
+  avoidVisited: blindAvoidVisited,
+  openBlindBox,
+  closeBlindBox,
+  nextBlindBox,
+  stepBlindDate,
+  setAvoidVisited,
+} = useBlindBox({ visited })
+const blindCard = computed(() => blindDraw.value?.candidate || null)
+const blindFavorite = computed(() => (blindCard.value ? isFav(blindCard.value) : false))
+const blindVisited = computed(() => (blindCard.value ? isVisited(blindCard.value) : false))
+
+function openBlindFromUi(): void {
+  openBlindBox({ origin: origin.value, hours: hours.value })
+}
+
+function toggleBlindFav(): void {
+  if (blindCard.value) toggleFav(blindCard.value)
+}
+
+function toggleBlindVisited(): void {
+  if (blindCard.value) toggleVisited(blindCard.value)
+}
+
+async function viewBlindTrips(): Promise<void> {
+  const d = blindDraw.value
+  if (!d) return
+  const c = d.candidate
+  closeBlindBox()
+  origin.value = blindOrigin.value
+  // 放宽过档位时按实际档位查，否则该县可能不在结果里
+  hours.value = d.widenedTo
+  if (blindDate.value) dateStr.value = blindDate.value
+  pendingBlindTarget = { province: c.province, city: c.city, county: c.county }
+  await runSearch(false)
+  // 静态模式 runSearch 已完成（result 已就绪）；桌面端会在结果到达时由 handleResult 触发
+  if (result.value) openPendingBlind()
+}
 
 // 结果列表状态
 const activePlace = ref<string | null>(null)
@@ -414,12 +480,28 @@ async function exportShareImage() {
 // ---- 快捷键 ----
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
-    if (settingsOpen.value) closeSettings()
+    if (blindOpen.value) closeBlindBox()
+    else if (prefsOpen.value) prefsOpen.value = false
+    else if (settingsOpen.value) closeSettings()
     else closeDrawer()
     return
   }
   // 设置面板打开时不触发搜索类快捷键
   if (settingsOpen.value) return
+
+  // B：打开「周末去哪儿」（桌面端；输入框里不触发）
+  const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName || '')
+  if (
+    !isMobile.value &&
+    !typing &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    e.key.toLowerCase() === 'b'
+  ) {
+    if (!blindOpen.value) openBlindFromUi()
+    return
+  }
 
   if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') {
     e.preventDefault()
@@ -499,6 +581,16 @@ onMounted(() => {
     closeAppSheet()
     return true
   })
+  regBack(() => {
+    if (!blindOpen.value) return false
+    closeBlindBox()
+    return true
+  })
+  regBack(() => {
+    if (!prefsOpen.value) return false
+    prefsOpen.value = false
+    return true
+  })
 
   // 支持 ?q=深圳&h=3&auto=1 这类深链，方便分享具体一次查询
   const link = parseDeepLink(location.search)
@@ -517,6 +609,18 @@ onMounted(() => {
   if (link.hours) hours.value = link.hours
   if (link.date) dateStr.value = link.date
   if (link.auto) setTimeout(() => runSearch(false), 300)
+  if (link.box) {
+    setTimeout(
+      () =>
+        openBlindBox({
+          origin: link.origin || origin.value,
+          hours: link.hours || hours.value,
+          date: link.date,
+          to: link.to,
+        }),
+      300,
+    )
+  }
 })
 
 onBeforeUnmount(() => {
@@ -552,6 +656,7 @@ onBeforeUnmount(() => {
           :app-version="appCurrentVersion"
           :has-app-update="appHasUpdate"
           :can-update-app="CAN_UPDATE_APP"
+          :blind-avoid="blindAvoidVisited"
           @search="onMobileSearch"
           @pick="onMobilePick"
           @set-hours="onMobileSetHours"
@@ -560,6 +665,8 @@ onBeforeUnmount(() => {
           @open-app-update="openAppSheet"
           @resume="onMobileResume"
           @open-appearance="appearanceOpen = true"
+          @open-blindbox="openBlindFromUi"
+          @open-prefs="prefsOpen = true"
         />
       </template>
 
@@ -609,6 +716,13 @@ onBeforeUnmount(() => {
       :mode="themeMode"
       @close="appearanceOpen = false"
       @pick="onPickTheme"
+    />
+
+    <MobilePrefsSheet
+      :open="prefsOpen"
+      :avoid-visited="blindAvoidVisited"
+      @close="prefsOpen = false"
+      @toggle-avoid="setAvoidVisited(!blindAvoidVisited)"
     />
 
     <AppUpdateSheet
@@ -740,6 +854,9 @@ onBeforeUnmount(() => {
 
         <button class="primary-btn" :disabled="busy" @click="runSearch(false)">
           {{ busy ? '正在沿途打听…' : '看看能去哪儿' }}
+        </button>
+        <button class="primary-btn blind-btn" :disabled="busy" @click="openBlindFromUi">
+          周末去哪儿
         </button>
 
         <div v-if="busy" class="progress-box">
@@ -940,6 +1057,7 @@ onBeforeUnmount(() => {
       :repo="APP_CONTACT"
       :clearing="clearing"
       :exporting="exporting"
+      :blind-avoid="blindAvoidVisited"
       @close="closeSettings"
       @update:data-dir="dataDirInput = $event"
       @update:auto-update="settings && (settings.auto_update = $event)"
@@ -948,6 +1066,7 @@ onBeforeUnmount(() => {
       @restart="doRestart"
       @clear-cache="onClearCache"
       @export-diagnostics="onExportDiagnostics"
+      @toggle-avoid="setAvoidVisited"
     />
 
     <!-- 数据更新抽屉（静态构建；桌面端不会渲染） -->
@@ -969,6 +1088,27 @@ onBeforeUnmount(() => {
     />
 
   </div>
+
+  <!-- 周末去哪儿（盲盒）：桌面居中弹层 / 移动底部抽屉（组件内按宽度切换） -->
+  <BlindBoxSheet
+    :open="blindOpen"
+    :drawing="blindLoading"
+    :error="blindError"
+    :notice="blindNotice"
+    :draw="blindDraw"
+    :origin="blindOrigin"
+    :hours="blindHours"
+    :date="blindDate"
+    :favorite="blindFavorite"
+    :visited="blindVisited"
+    :share-link="blindShareLink"
+    @close="closeBlindBox"
+    @next="nextBlindBox"
+    @step-date="stepBlindDate"
+    @view="viewBlindTrips"
+    @toggle-fav="toggleBlindFav"
+    @toggle-visited="toggleBlindVisited"
+  />
 </template>
 
 <style scoped>

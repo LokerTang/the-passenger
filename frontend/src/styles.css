@@ -49,6 +49,8 @@
   /* 起点圆点：外圈用纸色把点和图版隔开 */
   --map-origin: #151c19;
   --map-origin-ring: #fbfaf5;
+  /* 可达车站：黛蓝菱形，与浅绿省区 / 墨色起点区分；不用橙色（与绿底不搭且对红绿色盲不友好） */
+  --map-station: #2e4a66;
   --map-dot-ring: rgba(255, 255, 255, 0.85);
   --map-tip-bg: rgba(255, 253, 249, 0.97);
   --map-tip-line: #ddd3c0;
@@ -113,6 +115,7 @@
   --map-5: #263d32;
   --map-origin: #e9e6dc;
   --map-origin-ring: #1c2220;
+  --map-station: #a9c4e0;
   --map-dot-ring: rgba(20, 24, 22, 0.7);
   --map-tip-bg: rgba(28, 34, 32, 0.97);
   --map-tip-line: #3c443f;
@@ -498,6 +501,18 @@ input[type='range']:focus-visible {
   outline-offset: 2px;
 }
 
+/* 次级按钮「周末去哪儿」：与主按钮反色（浅底深字 + 描边），不抢主按钮的注意力 */
+.primary-btn.blind-btn {
+  margin-top: 8px;
+  border: 1px solid var(--control);
+  background: var(--control-ink);
+  color: var(--control);
+  letter-spacing: 0.12em;
+}
+.primary-btn.blind-btn:hover:not(:disabled) {
+  background: var(--paper-2);
+}
+
 /* progress */
 .progress-box {
   border: 1px solid var(--line);
@@ -631,6 +646,14 @@ input[type='range']:focus-visible {
   height: 14px;
   border-radius: 4px;
   flex: none;
+}
+/* 明细图例：与地图站点一致的菱形 */
+.swatch.diamond {
+  width: 10px;
+  height: 10px;
+  margin: 0 2px;
+  border-radius: 0;
+  transform: rotate(45deg);
 }
 
 .legend-bar {

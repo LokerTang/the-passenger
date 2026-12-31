@@ -359,3 +359,16 @@
       `dataUpdate.ts::prioritizeBundleSources` 让浏览器端优先走带 CORS 的地址，原生端保持原顺序。
       守住：`test_release_hosts.py`（API 地址拼接、mirrors 顺序）、`frontend/test/update-flow.ts`
       （浏览器/原生排序）。本次只改清单与 PWA 静态资源，不需要发新 APK/桌面版本。
+
+
+31. **本地缓存改按代清理（不按日期，v0.7.1 规划/2026-12-31 实现）**
+    - 背景：本机库 550 MB（`reach_cache` 400 MB / 4,062 行；`od_cache` 110 MB / 14,663 行，88% 的 `travel_date` 已过去）；
+      旧 `purge_expired` 按 21 天 TTL 且只在启动跑，`od_cache` 不按日期删只在 1 GB 上限 LRU。
+    - 口径（用户定）：**不按系统日期删**；同一 `(from_code,to_code)` 线路或同一查询维度出现更新数据后才删被取代的旧代；
+      从未更新过的老数据永远保留。`od_cache` 用 `DENSE_RANK() OVER (PARTITION BY from_code,to_code ORDER BY fetched_at DESC)`
+      保留最新代（同代多行全留；只有一代不删）；`reach_cache` 按 `(vN|城市|入口站|分钟|车种)` 维度保留最新 `created_at` 代，
+      旧版本/畸形键不碰。实测副本 15029→8803 od、3405→1905 reach，`quick_check=ok`。
+    - 运行：启动后台 60s 后跑一次，`put_od/put_reach` 置事件防抖 30s 再跑；`build_snapshot` 结束也跑；维护连接 `busy_timeout=800`、
+      500 行短事务、锁冲突停止不抛错；`build_snapshot` 的快照导出在 GC 之前完成；**不自动 VACUUM**（新库 `auto_vacuum=INCREMENTAL` 留待后续），
+      缩文件用显式 `tools/compact_db.py --yes`（先备份 `backups/`）。`export_static.py` 不触发 GC。
+    - 回归：`unit/test_cache_gc.py`、`test_startup_maintenance.py`；**不要改回按日期 TTL 删 od/reach**。

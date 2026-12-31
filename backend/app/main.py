@@ -43,21 +43,58 @@ def web_dir() -> Path | None:
     return None
 
 
-def start_cache_maintenance(cache: CacheRepo, keep_days: int, max_mb: int) -> threading.Thread:
-    """后台执行过期清理与体积封顶：不阻塞桌面端服务就绪，失败只告警。"""
+def start_cache_maintenance(
+    cache: CacheRepo,
+    settings,
+    *,
+    startup_delay: float = 60.0,
+    debounce: float = 30.0,
+    stop_event: threading.Event | None = None,
+) -> threading.Thread:
+    """后台按代清理旧缓存：不阻塞桌面端服务就绪，失败只告警。
 
-    def _maintain() -> None:
+    不按日期删：只看同一线路/维度是否已有更新数据（见 docs/本地缓存清理-详细设计.md）。
+    启动后延迟执行一次；之后每当 put_od/put_reach 写库（cache.gc_event）就防抖再跑。
+    """
+
+    def _run_gc() -> None:
+        if not getattr(settings, "cache_gc_enabled", True):
+            return
         try:
-            purged = cache.purge_expired(keep_days)
-            if purged:
-                log.info("清理过期结果缓存 %d 条", purged)
-            trimmed = cache.enforce_size_limit(max_mb)
-            if trimmed:
-                log.info("库体积已封顶，裁剪 %d 条旧 OD 记录", trimmed)
+            res = cache.gc_old_generations(
+                od_keep=settings.od_keep_generations,
+                reach_keep=settings.reach_keep_generations,
+                batch=settings.gc_batch_size,
+            )
+            if res.get("od_deleted") or res.get("reach_deleted"):
+                log.info(
+                    "按代清理旧缓存：OD %d 条 / 结果 %d 条（剩余 %d / %d）",
+                    res["od_deleted"],
+                    res["reach_deleted"],
+                    res.get("od_remaining", -1),
+                    res.get("reach_remaining", -1),
+                )
         except Exception as exc:  # noqa: BLE001
             log.warning("缓存清理失败（不影响使用）：%s", exc)
 
-    thread = threading.Thread(target=_maintain, name="cache-maintenance", daemon=True)
+    stop = stop_event or threading.Event()
+
+    def _loop() -> None:
+        if stop.wait(startup_delay):
+            return
+        _run_gc()
+        event = getattr(cache, "gc_event", None)
+        if event is None:
+            return
+        while not stop.is_set():
+            if not event.wait(timeout=0.25):
+                continue
+            event.clear()
+            if stop.wait(debounce):
+                return
+            _run_gc()
+
+    thread = threading.Thread(target=_loop, name="cache-maintenance", daemon=True)
     thread.start()
     return thread
 
@@ -84,10 +121,9 @@ async def lifespan(app: FastAPI):
         except Exception as exc:  # noqa: BLE001
             log.warning("快照导入失败：%s", exc)
 
-    # 清理（过期结果 + 库体积封顶）放后台线程：大库 VACUUM 需数秒且会抢整库写锁，
-    # 之前同步跑在启动路径上，后台抓取任务正在写库时曾把桌面端卡到 40 秒超时打不开。
-    # 服务先就绪，维护抢不到锁就跳过本轮，绝不阻塞启动或吞掉异常。
-    start_cache_maintenance(cache, settings.cache_retain_days, settings.cache_max_mb)
+    # 按代清理放后台线程（不按日期、不 VACUUM）：服务先就绪，抢不到锁就跳过本轮，
+    # 绝不阻塞启动或吞掉异常（v0.6.3 启动 VACUUM 卡 40 秒事故的教训）。
+    start_cache_maintenance(cache, settings)
 
     app.state.settings = settings
     app.state.station_repo = repo

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -67,6 +68,8 @@ class CacheRepo:
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False, timeout=15)
         self._conn.row_factory = sqlite3.Row
+        # 写入（put_od/put_reach）会 set 这个事件，后台维护线程防抖后跑按代清理
+        self.gc_event = threading.Event()
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -196,6 +199,7 @@ class CacheRepo:
                 "VALUES(?,?,?,?,?)",
                 (from_code, to_code, travel_date, json.dumps(payload, ensure_ascii=False), ts),
             )
+        self.gc_event.set()
 
     def get_od_nearby(
         self, from_code: str, to_code: str, travel_date: str, max_days: int
@@ -410,6 +414,7 @@ class CacheRepo:
                 "INSERT OR REPLACE INTO reach_cache(cache_key,result_json,created_at) VALUES(?,?,?)",
                 (key, json.dumps(payload, ensure_ascii=False), int(time.time())),
             )
+        self.gc_event.set()
 
     # ---------------------------------------------------------------- #
     # 入口站提示：让结果缓存键带上入口站，又不必在命缓存前联网选站。
@@ -681,6 +686,160 @@ class CacheRepo:
         with self._lock, self._conn:
             cur = self._conn.execute("DELETE FROM reach_cache WHERE created_at < ?", (cutoff,))
             return cur.rowcount or 0
+
+    def gc_old_generations(
+        self,
+        *,
+        od_keep: int = 1,
+        reach_keep: int = 1,
+        batch: int = 500,
+        dry_run: bool = False,
+    ) -> dict:
+        """按代清理旧数据（**不按系统日期**，只看同组有没有更新过）。
+
+        · od_cache：按 (from_code, to_code) 分组，`DENSE_RANK` 按 fetched_at 排名；
+          只删 rank > od_keep 的旧代。只有一代（无论多老）不动；同一代多行全保留。
+        · reach_cache：按维度 (版本|城市|入口站|分钟|车种) 分组，只保留最新
+          reach_keep 个 created_at 代；格式异常/旧前缀的键不碰。
+        · 维护连接独立、busy_timeout 短、分批短事务；抢不到锁立即停，下次续跑。
+        """
+        batch = max(1, int(batch))
+        od_keep = max(0, int(od_keep))
+        reach_keep = max(0, int(reach_keep))
+        result = {
+            "od_deleted": 0,
+            "reach_deleted": 0,
+            "od_remaining": 0,
+            "reach_remaining": 0,
+            "dry_run": bool(dry_run),
+            "locked": False,
+        }
+        conn = self._maintenance_conn()
+        try:
+            conn.execute("PRAGMA busy_timeout=800")
+            try:
+                total_od = int(conn.execute("SELECT COUNT(*) FROM od_cache").fetchone()[0])
+            except sqlite3.OperationalError:
+                result["locked"] = True
+                return result
+
+            od_ids: list[int] = []
+            if od_keep > 0 and total_od:
+                try:
+                    rows = conn.execute(
+                        "SELECT rowid FROM ("
+                        "  SELECT rowid, DENSE_RANK() OVER ("
+                        "    PARTITION BY from_code, to_code ORDER BY fetched_at DESC"
+                        "  ) AS gen FROM od_cache"
+                        ") WHERE gen > ?",
+                        (od_keep,),
+                    ).fetchall()
+                    od_ids = [int(r[0]) for r in rows]
+                except sqlite3.OperationalError:
+                    result["locked"] = True
+
+            if dry_run:
+                result["od_deleted"] = len(od_ids)
+                result["od_remaining"] = max(0, total_od - len(od_ids))
+            else:
+                deleted = 0
+                for i in range(0, len(od_ids), batch):
+                    chunk = od_ids[i : i + batch]
+                    marks = ",".join("?" * len(chunk))
+                    try:
+                        conn.execute(f"DELETE FROM od_cache WHERE rowid IN ({marks})", chunk)
+                        deleted += len(chunk)
+                    except sqlite3.OperationalError:
+                        result["locked"] = True
+                        break
+                result["od_deleted"] = deleted
+                try:
+                    result["od_remaining"] = int(
+                        conn.execute("SELECT COUNT(*) FROM od_cache").fetchone()[0]
+                    )
+                except sqlite3.OperationalError:
+                    result["od_remaining"] = max(0, total_od - deleted)
+
+            try:
+                total_reach = int(conn.execute("SELECT COUNT(*) FROM reach_cache").fetchone()[0])
+            except sqlite3.OperationalError:
+                result["locked"] = True
+                total_reach = 0
+
+            reach_ids: list[int] = []
+            if reach_keep > 0 and total_reach:
+                try:
+                    rows = conn.execute(
+                        "SELECT rowid, cache_key, created_at FROM reach_cache"
+                    ).fetchall()
+                except sqlite3.OperationalError:
+                    rows = []
+                    result["locked"] = True
+                groups: dict[tuple, list[tuple[int, int]]] = {}
+                for row in rows:
+                    key = str(row[1] or "")
+                    parts = key.split("|")
+                    # 只处理 vNN|城市|入口站|分钟|日期|车种；旧格式/畸形键原样保留
+                    if len(parts) != 6 or not re.fullmatch(r"v\d+", parts[0]):
+                        continue
+                    dim = (parts[0], parts[1], parts[2], parts[3], parts[5])
+                    groups.setdefault(dim, []).append((int(row[0]), int(row[2])))
+                for items in groups.values():
+                    stamps = sorted({ts for _, ts in items}, reverse=True)
+                    if len(stamps) <= reach_keep:
+                        continue
+                    cutoff = stamps[reach_keep - 1]
+                    reach_ids.extend(rid for rid, ts in items if ts < cutoff)
+
+            if dry_run:
+                result["reach_deleted"] = len(reach_ids)
+                result["reach_remaining"] = max(0, total_reach - len(reach_ids))
+            else:
+                deleted = 0
+                if not result["locked"]:
+                    for i in range(0, len(reach_ids), batch):
+                        chunk = reach_ids[i : i + batch]
+                        marks = ",".join("?" * len(chunk))
+                        try:
+                            conn.execute(
+                                f"DELETE FROM reach_cache WHERE rowid IN ({marks})", chunk
+                            )
+                            deleted += len(chunk)
+                        except sqlite3.OperationalError:
+                            result["locked"] = True
+                            break
+                result["reach_deleted"] = deleted
+                try:
+                    result["reach_remaining"] = int(
+                        conn.execute("SELECT COUNT(*) FROM reach_cache").fetchone()[0]
+                    )
+                except sqlite3.OperationalError:
+                    result["reach_remaining"] = max(0, total_reach - deleted)
+
+            if not dry_run:
+                try:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO meta(key, value) VALUES('gc_last_at', ?)",
+                        (str(int(time.time())),),
+                    )
+                    conn.execute(
+                        "INSERT OR REPLACE INTO meta(key, value) VALUES('gc_last_result', ?)",
+                        (json.dumps(result, ensure_ascii=False),),
+                    )
+                except sqlite3.OperationalError:
+                    pass
+        finally:
+            conn.close()
+
+        if result["od_deleted"] or result["reach_deleted"]:
+            log.info(
+                "按代清理旧缓存：OD %d 条 / 结果 %d 条（剩余 %d / %d）",
+                result["od_deleted"],
+                result["reach_deleted"],
+                result["od_remaining"],
+                result["reach_remaining"],
+            )
+        return result
 
     def _truncate_wal(self) -> None:
         """把 WAL 合并回主库并截断，否则删除操作会先写进 WAL，反而撑大占用。"""

@@ -21,6 +21,10 @@ export interface DeepLink {
   origin?: string
   hours?: number
   date?: string
+  /** 盲盒分享：box=1 打开「周末去哪儿」 */
+  box?: boolean
+  /** 盲盒分享：主选目的地 `省|市|区县`（只带主选） */
+  to?: string
   auto: boolean
   /** 是否带任何查询参数（有就不恢复上次查询） */
   hasQuery: boolean
@@ -45,6 +49,15 @@ export function parseDeepLink(search: string, now: Date = new Date()): DeepLink 
   const d = params.get('d')
   if (d) {
     if (validDate(d, now)) out.date = d
+    out.hasQuery = true
+  }
+  if (params.get('box') === '1') {
+    out.box = true
+    out.hasQuery = true
+  }
+  const to = (params.get('to') || '').trim()
+  if (/^[^|]{1,20}\|[^|]{1,20}\|[^|]{1,20}$/.test(to)) {
+    out.to = to
     out.hasQuery = true
   }
   return out

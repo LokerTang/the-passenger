@@ -52,6 +52,7 @@ frontend/test/
   back-stack.ts      Android 返回键处理器栈（先关浮层再退页，栈空才退出）
   query-cards.ts     本地日期/深链解析、卡片与省摘要、目标日期天气与晴好排序（纯逻辑）
   weather-direct.ts  移动端直连天气：daily 预报解析、本地缓存、失败回落 stale（mock fetch）
+  blind-box.ts       「周末去哪儿」：候选池归并/排除、打分与中转降权、确定性抽样、放宽档位、日期、深链分享
   run.mjs            npm run test:data / npm run test:unit 的入口（--unit 只跑纯逻辑）
 tools/
   blackbox_check.mjs 发版前黑盒体检（自动构建 + 无头浏览器，见 docs/黑盒测试.md）
@@ -91,8 +92,9 @@ tools/
 | `test_low_yield.py` | 低产方向剪枝：4/7/14 天阶梯复用、复验配额按 `fetched_at` 最旧优先、复验绕过复用强制联网、超窗口重抓、非空历史不误用、可关闭 |
 | `test_ci_data_env.py` | CI 数据准备：清单主备源排序、sha256/大小必填校验、gzip 解压、回退镜像 |
 | `test_cache_purge.py` / `test_diagnostics.py` | 过期清理、LRU 封顶（体积不降时立即停）、清缓存与诊断导出 |
-| `test_startup_maintenance.py` | 桌面启动不等待缓存维护：后台线程执行，主流程立即返回 |
+| `test_startup_maintenance.py` | 桌面启动不等待缓存维护：后台按代清理（写入事件防抖触发），主流程立即返回；`cache_gc_enabled=false` 不执行 |
 | `test_release_tools.py` | `bump_version` 三处版本同步 / versionCode 公式 / 非法版本号拒绝；`static_sync.materialize_static_data` 用整包回填并清掉旧城市文件 |
+| `test_cache_gc.py` | 按代清理（更新才删旧代）：od 同组多代删旧留新、同代多行保留、只有一代不删；reach 同维度留最新、旧键不碰；dry-run/关闭/锁冲突/meta 记录 |
 | `test_launcher_unblock.py` | 桌面启动自动清除下载文件的 Zone.Identifier（Mark of the Web） |
 | `app-update.ts`（前端） | Android 应用内更新纯逻辑：版本比较、清单判定、多源取最新、下载源去重 |
 | `test_contracts.py` | schema / 版本号 / gradle / 清单 / 首页城市 / 深色主题令牌 的跨文件一致性 |

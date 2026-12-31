@@ -163,6 +163,20 @@ async def run(args) -> int:
                 )
             cache.export_snapshot(target)
             print(f"\n快照已导出：{target}（{target.stat().st_size / 1024 / 1024:.1f} MB）")
+            if getattr(settings, "cache_gc_enabled", True):
+                try:
+                    gc = cache.gc_old_generations(
+                        od_keep=settings.od_keep_generations,
+                        reach_keep=settings.reach_keep_generations,
+                        batch=settings.gc_batch_size,
+                    )
+                    if gc["od_deleted"] or gc["reach_deleted"]:
+                        print(
+                            f"按代清理旧缓存：OD {gc['od_deleted']} 条 / "
+                            f"结果 {gc['reach_deleted']} 条（剩余 {gc['od_remaining']} / {gc['reach_remaining']}）"
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    print(f"按代清理失败（不影响本轮，继续）：{exc}")
             print(f"本次共发出 {sent_total} 次请求；库里累计 {cache.od_count()} 条 OD 记录")
             # 冷却闸按「实际发出的 HTTP 请求量」算，不按「这一轮跑过」算：
             # 大量命中缓存、只漏了几条线路的微刷新（例如 188 组候选缓存 186、实发 2 次）

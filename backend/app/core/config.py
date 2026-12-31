@@ -78,11 +78,14 @@ class Settings(BaseSettings):
     # 而不是为了 20~200 对旧线路现场整城联网 —— 实测新装桌面查深圳「明天」会触发
     # 46 对现场抓取、约 2~4 分钟并容易撞 12306 风控；远期日期（元旦等）更会 200+ 全冷抓。
     stale_fallback_days: int = Field(default=45, ge=0, le=365)
-    # 本地库清理：超过 retain_days 的抓取记录会被清掉；库体积超过 max_cache_mb
-    # 时按"最久未用"继续裁剪，避免长期使用后无限膨胀（曾到 76MB 仍不清）。
+    # 本地库清理（v0.7.1 起改为「按代清理」）：不按系统日期删，只在同组出现更新
+    # 数据时删旧代；从未更新过的老数据永远保留。详见 docs/本地缓存清理-详细设计.md。
+    cache_gc_enabled: bool = True
+    od_keep_generations: int = Field(default=1, ge=0, le=5)
+    reach_keep_generations: int = Field(default=1, ge=0, le=5)
+    gc_batch_size: int = Field(default=500, ge=50, le=5000)
+    # 旧字段保留仅为兼容（已不参与自动清理；purge_expired / enforce_size_limit 也不再由启动流程调用）
     cache_retain_days: int = Field(default=21, ge=1, le=365)
-    # 8000 上限留给自定义；默认从 400 放宽到 1024：31 城正常库已约 400 MB，
-    # 旧上限一越线就会每次启动触发全库 VACUUM（并发抓取时曾把桌面端卡在启动）。
     cache_max_mb: int = Field(default=1024, ge=50, le=8000)
     # 支持的查询时长上限：界面只到 5 小时，后端不再接受更长的请求（也少跑数据）
     max_minutes_limit: int = Field(default=300, ge=60, le=720)

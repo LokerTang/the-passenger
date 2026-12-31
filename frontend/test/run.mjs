@@ -33,6 +33,7 @@ const cases = [
     unit: true,
   },
   { entry: 'test/query-cards.ts', out: '.tmp-cards.mjs', define: {}, unit: true },
+  { entry: 'test/blind-box.ts', out: '.tmp-blindbox.mjs', define: {}, unit: true },
   { entry: 'test/weather-direct.ts', out: '.tmp-wxdirect.mjs', define: {}, unit: true },
 ].filter((c) => !unitOnly || c.unit)
 
