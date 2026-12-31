@@ -8,11 +8,11 @@
 
 支持 Windows 桌面端、网页 PWA（手机加到主屏幕可离线打开）与 Android APK。
 
-![界面](docs/screenshot.png?v=0.4.3)
+![界面](docs/screenshot.png?v=0.7.0)
 
 <sub>深圳出发、3 小时以内：64 个站、45 个区县。默认按省份展示可达范围，视野自动聚焦并锁定；点「查看明细」（或按空格）看省内车站。</sub>
 
-![明细](docs/screenshot-detail.png?v=0.4.3)
+![明细](docs/screenshot-detail.png?v=0.7.0)
 
 <sub>明细态：可达省份淡色描边，红点是可直达车站，可在可达范围内自由拖动缩放。</sub>
 
@@ -148,14 +148,28 @@ python backend/scripts/build_queue.py --by sla --budget 280 --dry-run  # 只说�
 export GITEE_TOKEN=xxxx          # Gitee 令牌（勾 projects 权限）
 export GITHUB_TOKEN=xxxx         # GitHub 令牌；fine-grained 给 Contents 读写，或 classic 勾 repo
 
-python tools/make_release.py 0.6.3             # 只构建：出 zip + 更新 version.json
-python tools/make_release.py 0.6.3 --upload    # 构建 + 提交打 tag + 双平台建 Release 传附件（不推 main）
-python tools/make_release.py 0.6.3 --publish   # 一条命令发完：上面全做 + 双平台推 main
-python tools/make_release.py 0.6.3 --host gitee --publish   # 应急单发 Gitee
-python tools/make_release.py 0.6.3 --host github --publish  # 应急单发 GitHub
+# ① 发应用版本（桌面 zip + Android APK + 重建 PWA）—— 推荐一条命令
+python tools/release_all.py 0.7.1 --notes docs/release-notes-0.7.1.md
+# 内部顺序：bump 三处版本号 → check.py --full → gradlew 打 APK → make_release --publish
+#           → 用已发布的 release/mobile-data.json 回填 static-data 并重建移动包 frontend/dist
+# 跑完后仍需人工部署 PWA（workbuddy_sites_deploy）+ pwa_check 验收，脚本会打印命令
+
+# ② 只发数据版本（离线数据包 + 桌面快照 + 用新数据重建 PWA；不改 APP 版本号）
+python tools/publish_data.py --notes "v0.7.0 离线数据：35 城 / 9834 站"
+python tools/publish_data.py --from-next --notes "..."    # 定时任务产出在 release/mobile-data-next.json 时
+
+# ③ 只同步版本号（一般不用单独跑，release_all 已包含）
+python tools/bump_version.py 0.7.1
+
+# ④ 底层脚本（排查/应急，仍可单独用）
+python tools/make_release.py 0.7.1             # 只构建：出 zip + 更新 version.json
+python tools/make_release.py 0.7.1 --upload    # 构建 + 提交打 tag + 双平台建 Release 传附件（不推 main）
+python tools/make_release.py 0.7.1 --publish   # 一条命令发完：上面全做 + 双平台推 main（含 APK 用 --apk）
+python tools/make_release.py 0.7.1 --host gitee --publish   # 应急单发 Gitee
+python tools/make_release.py 0.7.1 --host github --publish  # 应急单发 GitHub
 ```
 
-产物是 `release/ThePassenger-v0.6.3-win64.zip`，Release 页主入口在
+产物是 `release/ThePassenger-v0.7.1-win64.zip`，Release 页主入口在
 `gitee.com/loker2077/the-passenger/releases`，镜像在 `github.com/LokerTang/the-passenger/releases`。
 `version.json` 的 `page` / `package.url` 永远写 **Gitee 主地址**（老客户端只读这两个字段，
 无需升级就走 Gitee），`page_mirrors` / `package.mirrors` 写 GitHub 备地址（新客户端下载失败时回退）。
@@ -191,28 +205,32 @@ python tools/make_release.py 0.6.3 --host github --publish  # 应急单发 GitHu
 > 上传到 Release，桌面端首次运行后台下载并导入（本地已有快照标记时每 12 小时比对一次清单，
 > 有新版本就后台增量导入，失败保留旧数据）。
 
-**完整发版还有三步**（顺序很关键）：
+**脚本内部做了什么**（`release_all.py` / `publish_data.py` 已按这个顺序串好，手工兜底时按此检查）：
 
 1. **发版前体检**：`python tools/check.py --full --blackbox`（单测 + 集成 + 前端数据层 +
-   静态包体检 + 真构建双包/无头浏览器 31 项黑盒，见 [`docs/黑盒测试.md`](docs/黑盒测试.md)）
-2. **Android APK**：`cd frontend && APP_VERSION=0.6.3 npm run sync:android`，再
+   静态包体检 + 黑盒体检 + **网页 PWA 跨域下载 E2E** + **桌面 exe 启动冒烟**，
+   见 [`docs/黑盒测试.md`](docs/黑盒测试.md)）
+2. **Android APK**：`cd frontend && APP_VERSION=0.7.1 npm run sync:android`，再
    `gradlew assembleDebug`（需 JDK 21 + Android SDK），复制为
-   `release/ThePassenger-v0.6.3-android.apk`，随 `make_release.py --apk ...` 一起上传
+   `release/ThePassenger-v0.7.1-android.apk`，随 `make_release.py --apk ...` 一起上传。
+   `release_all.py` 会自动做这些并透传 `--apk`
 3. **离线数据包 + PWA**：`python tools/publish_mobile_data.py --bundle release/mobile-data.json --notes "..."`
    双源上传到 Gitee 与 GitHub Release（数据包独立 tag `data-<版本>`，`bundle_url` 写 Gitee、
-   `bundle_mirrors` 写 GitHub）并更新 `mobile-data/manifest.json`；同时覆盖上传 Gitee 固定
-   `data-manifest` Release 里的 `manifest.json`（带 CORS，网页 PWA 读取最新清单用）；
-   `make_release.py` 会把 `frontend/dist` 换成桌面包，
-   所以之后必须再 `APP_VERSION=0.6.3 npm run build:mobile` 并重新部署 `frontend/dist`，
-   最后跑 `node tools/pwa_check.mjs --url "..."` 验收（否则线上会变成桌面版或旧版本）
+   `bundle_mirrors` 首位写 Gitee API 跨域下载地址、另含 GitHub 地址）并更新
+   `mobile-data/manifest.json`；同时覆盖上传 Gitee 固定 `data-manifest` Release 里的
+   `manifest.json`（带 CORS，网页 PWA 读取最新清单用）。`publish_data.py` 会把移动数据、
+   桌面快照、**用已发布整包回填 `frontend/public/static-data` 并重建 `frontend/dist`**
+   串起来；之后人工部署 PWA 并跑 `node tools/pwa_check.mjs --url "..."` 验收
+   （`make_release.py` 会把 `frontend/dist` 换成桌面包，所以 PWA 必须最后重打）
 4. **桌面首次运行快照**：发版前按需 `python tools/backup_full_snapshot.py` 把抓取库
-   冷备为未裁字段的全量母本（`backups/`，不入库不发布）；`python tools/publish_desktop_snapshot.py --notes "..."` 先把
-   `backend/data/snapshot.db` 导出 slim 副本（自动裁剪未用字段）再压成 `snapshot.db.gz`
-   （约 4.9 MB）双源上传（tag `snapshot-<版本>`，`url` 写 Gitee、`mirrors` 写 GitHub），
-   并把清单覆盖上传到两个平台的固定 `snapshot-manifest` Release；桌面客户端首次启动读取
-   该清单下载、校验 sha256 后解压导入本地缓存。安装包已不再内置 `snapshot.db`，不发这一步时
-   首次启动拿不到快照（在线查询仍可用，可稍后重试）。CI 的 `data-layer` job 会读取
-   `desktop-snapshot/manifest.json` 下载同一份快照现导出静态包并跑数据层测试
+   冷备为未裁字段的全量母本（`backups/`，不入库不发布）；`python tools/publish_desktop_snapshot.py --notes "..."`
+   先把 `backend/data/snapshot.db` 导出 slim 副本（自动裁剪未用字段）再压成
+   `snapshot.db.gz`（约 4.9 MB）双源上传（tag `snapshot-<版本>`，`url` 写 Gitee、
+   `mirrors` 写 GitHub），并把清单覆盖上传到两个平台的固定 `snapshot-manifest` Release；
+   桌面客户端首次启动读取该清单下载、校验 sha256 后解压导入本地缓存。安装包已不再内置
+   `snapshot.db`，不发这一步时首次启动拿不到快照（在线查询仍可用，可稍后重试）。
+   CI 的 `data-layer` job 会读取 `desktop-snapshot/manifest.json` 下载同一份快照现导出静态包
+   并跑数据层测试
 
 最近一版：**v0.7.0**（2026-12-25）—— Android **应用内更新**上线：启动静默检查
 `version.json` 的 `android` 清单，首页「应用版本」亮标，应用内下载校验后拉起系统安装器
@@ -301,7 +319,9 @@ frontend/             Vue 3 + Vite + ECharts（桌面 + 移动 PWA + Capacitor A
   src/composables/    查询状态机 / 天气 / 离线数据 / 在线更新 / 设置 / 收藏（从 App.vue 拆出）
   test/               前端 node 测试（覆盖层、更新流、天气键、返回栈、深链与卡片、天气直连）
 desktop/              pywebview 壳 + PyInstaller 配置
-tools/                发版 / 数据发布 / 黑盒与排版体检 / 覆盖统计
+tools/                发版（release_all / bump_version / make_release）、数据发布（publish_data /
+                      publish_mobile_data / publish_desktop_snapshot）、体检与 E2E（check /
+                      blackbox_check / e2e_pwa_download / desktop_smoke / pwa_check / layout_audit）
 docs/                 数据覆盖、限速策略、测试、黑盒体检、部署 runbook、发行说明
 ```
 
@@ -339,6 +359,7 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 - **Gitee 附件限制**：免费仓库附件总配额 1 GiB、单附件 100 MB。桌面安装包已拆掉 `snapshot.db`（zip 约 22 MB）；快照 slim 后 `snapshot.db.gz` 约 4.9 MB，余量充足。发布脚本在 >95 MB 时告警、>100 MB 时拒绝上传；历史附件按保留策略自动清理（每个平台各留最新 3 套安装包 / 3 份数据包 / 3 份桌面快照）
 - **桌面首次启动需要联网下载快照**：首次启动（或本地库里还没有快照标记）会在后台从 Gitee 主源 / GitHub 镜像下载约 4.9 MB 的 `snapshot.db.gz`，sha256 校验后解压导入；此时发起查询会先等快照导入完成（最多 25 秒，超时提示稍候再查），不会在空库状态下直接整城抓取；下载失败时界面显示卡片可重试，下次启动也会自动重试。已有快照的桌面端每 12 小时比对一次清单版本，发新版数据时后台增量导入（失败保留旧数据）。已有本地数据的老用户升级不受影响
 - 「离线模式」是**不抓新数据**，不是断网保证：它只读本地缓存，未命中的线路直接跳过。想验证完全离线的行为，用开发说明里的 `TP_OFFLINE=1`
+- **桌面端本地缓存会持续变大**：`reach_cache`（整次查询结果）保留 21 天且只在桌面启动时清理；`od_cache`（原始 OD 响应）**不按日期删除**，只在库超过 `cache_max_mb`（默认 1024 MB）时按最久未用裁剪。长期使用库体积会贴近 1 GB。可在「设置 → 数据管理」手动清缓存；按 `travel_date` 的过期清理与增量 VACUUM 尚未实现（方案见交接文档）
 
 ## Roadmap
 
@@ -380,6 +401,8 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 - [x] 数据层遗留：`station_hsr` 构建/导出时自动体检翻正；折扣率复核确认列表接口无原价、锁定不展示假折扣；坐标精度 `precision` 随包导出
 - [x] CI 增加 `data-layer` job：读已发布快照 sha256 校验 → 真实导出静态包 → `test:data` + `audit_static.py`
 - [x] 适配 2026 版《列车车次编排规定》：车种扩为 X/G/T/K/D/C（T/K 成为高速、S 市郊永久不纳入）；前端合并「G/T/K 高速」标签；缓存键 v19（默认 `XGTKDC`）
+- [x] 发版/数据发布脚本一体化（`release_all.py` / `publish_data.py` / `bump_version.py`）；两条真实 E2E（网页 PWA 跨域下载数据包、桌面 exe 启动冒烟）接入 `check.py --full --blackbox`
+- [x] 网页 PWA 离线数据下载改走 Gitee API 跨域地址（修复 iOS 主屏幕 PWA 报 `Load failed`）
 
 待办：
 
@@ -388,6 +411,7 @@ docs/                 数据覆盖、限速策略、测试、黑盒体检、部�
 - [ ] 双城串联行程（两天一夜串相邻小城，依赖往返与中转能力）
 - [ ] 周末盲盒随机推荐 + 分享链接直达同一次查询
 - [ ] 行程小抄 / 分享卡升级（去程推荐车次、返程、票价、天气）
+- [ ] 本地库过期清理：`od_cache` 按 `travel_date` 裁剪、`reach_cache` 按查询日期清理 + 增量 VACUUM（控制桌面库体积）
 - [ ] 数据扩城到 50–100 城（按实际热度定顺序）
 - [ ] iOS 壳（见 `docs/ios-开发计划.md`，按验证结果再定）
 

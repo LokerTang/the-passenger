@@ -602,7 +602,12 @@ def commit_and_push_tag(
 ) -> None:
     """提交 version.json 并把 tag 推到各目标 remote（main 不推，客户端还看不到）。"""
     hosts = [host] if isinstance(host, str) else list(host)
-    git("add", "version.json", "backend/app/__init__.py")
+    # gradle 的 versionName/versionCode 也随版本一起提交（release_all/bump_version 会改它）
+    gradle = ROOT / "frontend" / "android" / "app" / "build.gradle"
+    paths = ["version.json", "backend/app/__init__.py"]
+    if gradle.exists():
+        paths.append(str(gradle.relative_to(ROOT)))
+    git("add", *paths)
     # 幂等：--skip-build 重跑时可能没有任何变更，git commit 会以 1 退出。
     # diff --cached --quiet：返回 0 表示无差异，1 表示有差异。
     has_staged = git("diff", "--cached", "--quiet", check=False, capture=True).returncode != 0

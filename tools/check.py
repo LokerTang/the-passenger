@@ -4,8 +4,9 @@
   python tools/check.py                 # 默认：后端单元测试 + 前端数据层测试（约 15 秒）
   python tools/check.py --full          # 再加集成测试 + 静态包体检（提交前/发版前）
   python tools/check.py --full --blackbox
-                                        # 发版前：再加黑盒体检（真构建 + 无头浏览器，
-                                        # 约 40 秒；见 docs/黑盒测试.md）
+                                        # 发版前：再加黑盒体检（真构建 + 无头浏览器）、
+                                        # 网页 PWA 跨域下载 E2E 与桌面 exe 启动冒烟
+                                        # （约 1 分钟；见 docs/黑盒测试.md）
   python tools/check.py --backend       # 只跑后端
   python tools/check.py --frontend      # 只跑前端
   python tools/check.py --full --db "$LOCALAPPDATA/ThePassenger/passenger.db"
@@ -147,6 +148,30 @@ def main() -> int:
                 "黑盒体检",
                 [node or "node", "tools/blackbox_check.mjs"],
                 skip="没装 node（黑盒体检需要 node + Edge）" if node is None else None,
+            )
+        )
+        steps.append(
+            Step(
+                "网页 PWA 跨域下载 E2E",
+                [node or "node", "tools/e2e_pwa_download.mjs"],
+                skip=(
+                    "没装 node（需要 node + Edge + 联网访问 Gitee API）"
+                    if node is None
+                    else None
+                ),
+            )
+        )
+        has_release_zip = any((ROOT / "release").glob("ThePassenger-v*-win64.zip"))
+        smoke_skip = None
+        if not IS_WIN:
+            smoke_skip = "桌面 exe 启动冒烟只在 Windows 上运行"
+        elif not has_release_zip:
+            smoke_skip = "release/ 下没有 ThePassenger-v*-win64.zip（先构建或跑 make_release）"
+        steps.append(
+            Step(
+                "桌面 exe 启动冒烟",
+                [PY, "tools/desktop_smoke.py"],
+                skip=smoke_skip,
             )
         )
 

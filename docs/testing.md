@@ -6,7 +6,8 @@
 python tools/check.py            # 后端单元测试 + 前端数据层测试      ~13s
 python tools/check.py --full     # 再加集成测试 + 静态包体检            ~20s
 python tools/check.py --full --blackbox
-                                 # 发版前必跑：再真构建 + 无头浏览器黑盒实测 ~50s
+                                 # 发版前必跑：再真构建 + 无头浏览器黑盒实测 +
+                                 # 网页 PWA 跨域下载 E2E + 桌面 exe 启动冒烟 ~70s
 python tools/check.py --backend  # 只跑后端
 python tools/check.py --frontend # 只跑前端
 python tools/check.py --full --db "$LOCALAPPDATA/ThePassenger/passenger.db"
@@ -54,7 +55,10 @@ frontend/test/
   run.mjs            npm run test:data / npm run test:unit 的入口（--unit 只跑纯逻辑）
 tools/
   blackbox_check.mjs 发版前黑盒体检（自动构建 + 无头浏览器，见 docs/黑盒测试.md）
+  e2e_pwa_download.mjs 真实浏览器：PWA 页面跨域下载数据包并校验 sha256（需联网）
+  desktop_smoke.py   桌面 exe 启动冒烟（解压 release zip → --serve → 校验接口）
   layout_audit.mjs   移动端 8 尺寸排版体检
+  release_all.py / publish_data.py / bump_version.py / static_sync.py 发版与数据发布编排
 ```
 
 `unit/` 与 `integration/` 的用例由各自目录的 `conftest.py` **按路径**打标记，
@@ -88,6 +92,7 @@ tools/
 | `test_ci_data_env.py` | CI 数据准备：清单主备源排序、sha256/大小必填校验、gzip 解压、回退镜像 |
 | `test_cache_purge.py` / `test_diagnostics.py` | 过期清理、LRU 封顶（体积不降时立即停）、清缓存与诊断导出 |
 | `test_startup_maintenance.py` | 桌面启动不等待缓存维护：后台线程执行，主流程立即返回 |
+| `test_release_tools.py` | `bump_version` 三处版本同步 / versionCode 公式 / 非法版本号拒绝；`static_sync.materialize_static_data` 用整包回填并清掉旧城市文件 |
 | `test_launcher_unblock.py` | 桌面启动自动清除下载文件的 Zone.Identifier（Mark of the Web） |
 | `app-update.ts`（前端） | Android 应用内更新纯逻辑：版本比较、清单判定、多源取最新、下载源去重 |
 | `test_contracts.py` | schema / 版本号 / gradle / 清单 / 首页城市 / 深色主题令牌 的跨文件一致性 |
@@ -151,7 +156,7 @@ node tools/layout_audit.mjs --url "http://localhost:4173/?mobile=1" --shots "320
 python tools/check.py --full --blackbox
 ```
 
-它会构建移动静态包 + 桌面包、起两个本地服务和无头 Edge，自动断言 31 项
+它会构建移动静态包 + 桌面包、起两个本地服务和无头 Edge，自动断言三十余项
 （PWA 断网重开、图标/manifest、搜索→结果→返回→最近查询、桌面无 SW、API 直读、
 宽屏静态布局、构建类型标记等）。完整清单、排查方式与替代不了的真机手工项见
 `docs/黑盒测试.md`。改完体检脚本用 `node tools/blackbox_check.mjs --skip-build` 快速重跑。
