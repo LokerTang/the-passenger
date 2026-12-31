@@ -1,17 +1,17 @@
 {
   "schema": 1,
-  "data_version": "202612281647",
-  "generated_at": "2026-12-28 16:47",
-  "url": "https://gitee.com/loker2077/the-passenger/releases/download/snapshot-202612281647/snapshot.db.gz",
-  "sha256": "3bb26bb1d61d4cc804c83c7aa4d7697755152af2c64171ae0d7d12e8b9059df3",
-  "size": 3358069,
-  "raw_size": 19009536,
+  "data_version": "202612310952",
+  "generated_at": "2026-12-31 09:52",
+  "url": "https://gitee.com/loker2077/the-passenger/releases/download/snapshot-202612310952/snapshot.db.gz",
+  "sha256": "91b0e690ae9edd822fd6a911f93f88e7feae7f4909c561f84f2667187bb52ecf",
+  "size": 3451024,
+  "raw_size": 19451904,
   "slim": true,
   "slim_version": 1,
   "kept_fields": 18,
   "min_app_version": "0.7.0",
-  "notes": "v0.7.0 桌面离线快照：与离线数据 202612281642 同批（35 城 / 9644 站，新增佛山、无锡）",
+  "notes": "v0.7.0 桌面离线快照：与离线数据 202612310936 同批（35 城 / 9834 站，24 城刷新）",
   "mirrors": [
-    "https://github.com/LokerTang/the-passenger/releases/download/snapshot-202612281647/snapshot.db.gz"
+    "https://github.com/LokerTang/the-passenger/releases/download/snapshot-202612310952/snapshot.db.gz"
   ]
 }
