@@ -1,29 +1,29 @@
 {
-  "version": "0.7.0",
-  "released_at": "2026-12-25",
+  "version": "0.7.1",
+  "released_at": "2026-12-31",
   "notes": [],
-  "page": "https://gitee.com/loker2077/the-passenger/releases/tag/v0.7.0",
+  "page": "https://gitee.com/loker2077/the-passenger/releases/tag/v0.7.1",
   "package": {
-    "name": "ThePassenger-v0.7.0-win64.zip",
-    "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.7.0/ThePassenger-v0.7.0-win64.zip",
-    "size": 23017907,
-    "sha256": "04080b80757d7dff9e5d35149dcf69b4328352ee566343986e2ca3325094fb0f",
+    "name": "ThePassenger-v0.7.1-win64.zip",
+    "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.7.1/ThePassenger-v0.7.1-win64.zip",
+    "size": 23082664,
+    "sha256": "0085dff953dc250894ee898f057747dc6bc5ce1a03880f962616503b894bcb45",
     "mirrors": [
-      "https://github.com/LokerTang/the-passenger/releases/download/v0.7.0/ThePassenger-v0.7.0-win64.zip"
+      "https://github.com/LokerTang/the-passenger/releases/download/v0.7.1/ThePassenger-v0.7.1-win64.zip"
     ]
   },
   "page_mirrors": [
-    "https://github.com/LokerTang/the-passenger/releases/tag/v0.7.0"
+    "https://github.com/LokerTang/the-passenger/releases/tag/v0.7.1"
   ],
   "android": {
-    "version": "0.7.0",
-    "version_code": 700,
-    "name": "ThePassenger-v0.7.0-android.apk",
-    "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.7.0/ThePassenger-v0.7.0-android.apk",
-    "size": 5698771,
-    "sha256": "745a2eb1c945b7747e2f437e40d8a471327025e59410e1c24d20ddc6f0d6f90f",
+    "version": "0.7.1",
+    "version_code": 710,
+    "name": "ThePassenger-v0.7.1-android.apk",
+    "url": "https://gitee.com/loker2077/the-passenger/releases/download/v0.7.1/ThePassenger-v0.7.1-android.apk",
+    "size": 5784140,
+    "sha256": "0a1caa25438d71193ef53a590970a5e4b27e14cf4578ec3b304d921fa300879e",
     "mirrors": [
-      "https://github.com/LokerTang/the-passenger/releases/download/v0.7.0/ThePassenger-v0.7.0-android.apk"
+      "https://github.com/LokerTang/the-passenger/releases/download/v0.7.1/ThePassenger-v0.7.1-android.apk"
     ]
   }
 }
