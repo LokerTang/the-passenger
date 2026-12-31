@@ -14,10 +14,9 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const STASH = resolve(ROOT, 'frontend', 'node_modules', '.tp-trash')
-const targets = [resolve(ROOT, 'frontend', 'dist')]
-if (process.argv.includes('--android')) {
-  targets.push(resolve(ROOT, 'frontend', 'android', 'app', 'src', 'main', 'assets', 'public'))
-}
+const androidAssets = resolve(ROOT, 'frontend', 'android', 'app', 'src', 'main', 'assets', 'public')
+// --android 只清 Android 网页资产（在 build:mobile 之后调用，不能顺带清掉刚构建的 dist）
+const targets = process.argv.includes('--android') ? [androidAssets] : [resolve(ROOT, 'frontend', 'dist')]
 
 for (const dir of targets) {
   if (!existsSync(dir)) continue
