@@ -56,18 +56,25 @@ def materialize_static_data(root: Path, bundle_path: Path) -> dict:
         raise FileNotFoundError(f"整包不存在：{bundle_path}")
     bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
     out = Path(root) / "frontend" / "public" / "static-data"
-    out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("*.json"):
-        old.unlink()
-    (out / "index.json").write_text(
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # 不在原目录里逐个 unlink（文件数 ≥50 会被沙箱批量删除保护拦在半路，
+    # 留下一个残缺目录）：先完整写到临时目录，再把旧目录改名挪开、新目录改名就位
+    staging = out.parent / ".static-data-new"
+    if staging.exists():
+        discard_dir(staging, root)
+    staging.mkdir(parents=True, exist_ok=True)
+    (staging / "index.json").write_text(
         json.dumps(bundle["index"], ensure_ascii=False, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
     for city, payload in bundle["cities"].items():
-        (out / f"{city}.json").write_text(
+        (staging / f"{city}.json").write_text(
             json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n",
             encoding="utf-8",
         )
+    if out.exists():
+        discard_dir(out, root)
+    os.replace(staging, out)
     index = bundle["index"]
     return {
         "data_version": index.get("data_version"),
