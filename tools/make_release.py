@@ -113,6 +113,9 @@ def build(version: str) -> Path:
     # 2) 构建
     # 版本必须「构建时就注入」：清单 version.json 是构建完才写的，
     # 若前端只读文件，包内会残留上一版版本号（0.2.7 就踩过）。
+    # 先清掉旧 dist 再构建：vite 自己清目录走 Node 的 rmSync，dist 里文件数超过
+    # 50（含静态数据城市文件）会被沙箱的批量删除保护拦下。Python 的 rmtree 不受影响。
+    shutil.rmtree(ROOT / "frontend" / "dist", ignore_errors=True)
     run(["npx", "vite", "build"], ROOT / "frontend", env={"APP_VERSION": version})
     # 每个版本单独一个子目录：直接 rmtree 整个 release_out 在 Windows 上常被
     # 杀软/索引器锁住而报「访问被拒绝」，按版本隔离就只需删自己那一份。

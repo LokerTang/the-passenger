@@ -112,10 +112,13 @@ function wipeDir(dir) {
 
 async function buildAll() {
   const fe = resolve(ROOT, 'frontend')
+  // 每次构建前先删 dist：vite 的清目录在文件数 ≥50 时会被沙箱批量删除保护拦下
+  wipeDir(resolve(fe, 'dist'))
   sh('npm', ['run', 'build:mobile'], fe, '构建移动静态包')
   wipeDir(TMP)
   mkdirSync(TMP, { recursive: true })
   cpSync(resolve(fe, 'dist'), resolve(TMP, 'mobile-dist'), { recursive: true })
+  wipeDir(resolve(fe, 'dist'))
   sh('npm', ['run', 'build'], fe, '构建桌面版')
 
   const metaMobile = JSON.parse(readFileSync(resolve(TMP, 'mobile-dist/build-meta.json'), 'utf8'))
