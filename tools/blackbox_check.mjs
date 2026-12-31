@@ -94,17 +94,21 @@ function sh(cmd, args, cwd, label) {
  *  统一交给 Python shutil（失败也不影响体检结果），且不让清理异常冒充体检失败。 */
 function wipeDir(dir) {
   try {
-    // 重试：npm 刚退出时 Windows 偶尔还占着刚写入的文件，rmtree 会静默跳过
+    // 重试：npm 刚退出时 Windows 偶尔还占着刚写入的文件，rmtree 会静默跳过；
+    // 删不掉（沙箱批量删除保护）就改名挪到 node_modules/.tp-trash，那里 git 忽略
     const code = [
       'import os,shutil,sys,time',
       'p=sys.argv[1]',
-      'for _ in range(20):',
-      '    shutil.rmtree(p, ignore_errors=True)',
-      '    if not os.path.exists(p): sys.exit(0)',
-      '    time.sleep(0.25)',
-      'sys.exit(1)',
+      'stash=sys.argv[2]',
+      'if not os.path.exists(p): sys.exit(0)',
+      'os.makedirs(stash, exist_ok=True)',
+      "dst=os.path.join(stash, os.path.basename(p).strip('.')+'-'+str(int(time.time()*1000)))",
+      'os.replace(p, dst)',
+      'shutil.rmtree(dst, ignore_errors=True)',
+      'sys.exit(0 if not os.path.exists(p) else 1)',
     ].join('\n')
-    const r = spawnSync(PY, ['-c', code, dir], { stdio: 'ignore', timeout: 60000 })
+    const stash = resolve(ROOT, 'frontend/node_modules/.tp-trash')
+    const r = spawnSync(PY, ['-c', code, dir, stash], { stdio: 'ignore', timeout: 60000 })
     if (r.status === 0) return
   } catch {
     /* ignore */

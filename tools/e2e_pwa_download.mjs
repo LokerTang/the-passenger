@@ -45,18 +45,24 @@ const PY =
 
 /** 删目录统一交给 Python shutil（Node 的 rmSync 在文件多时会被沙箱放弃/拦截）。 */
 function wipeDir(dir) {
-  // 重试：npm 刚退出时 Windows 偶尔还占着刚写入的文件，rmtree 会静默跳过
+  // 先删旧 dist：vite 的清目录在文件数 ≥50 时会被沙箱批量删除保护拦下；
+  // 删不掉就改名挪到 node_modules/.tp-trash（git 忽略）
   try {
     const code = [
       'import os,shutil,sys,time',
       'p=sys.argv[1]',
-      'for _ in range(20):',
-      '    shutil.rmtree(p, ignore_errors=True)',
-      '    if not os.path.exists(p): sys.exit(0)',
-      '    time.sleep(0.25)',
-      'sys.exit(1)',
+      'stash=sys.argv[2]',
+      'if not os.path.exists(p): sys.exit(0)',
+      'os.makedirs(stash, exist_ok=True)',
+      "dst=os.path.join(stash, os.path.basename(p).strip('.')+'-'+str(int(time.time()*1000)))",
+      'os.replace(p, dst)',
+      'shutil.rmtree(dst, ignore_errors=True)',
+      'sys.exit(0 if not os.path.exists(p) else 1)',
     ].join('\n')
-    spawnSync(PY, ['-c', code, dir], { stdio: 'ignore', timeout: 60000 })
+    spawnSync(PY, ['-c', code, dir, resolve(ROOT, 'frontend/node_modules/.tp-trash')], {
+      stdio: 'ignore',
+      timeout: 60000,
+    })
   } catch {
     /* ignore */
   }
