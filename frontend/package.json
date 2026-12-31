@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "prebuild": "node ../tools/clean_dist.mjs",
     "build": "vite build",
     "preview": "vite preview",
+    "prebuild:mobile": "node ../tools/clean_dist.mjs",
     "build:mobile": "vite build --mode static",
     "sync:android": "npm run build:mobile && cap sync android",
     "test:data": "node test/run.mjs",
