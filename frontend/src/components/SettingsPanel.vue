@@ -17,6 +17,7 @@ const props = defineProps<{
   author: string
   email: string
   repo: string
+  github: string
   clearing: boolean
   exporting: boolean
   /** 周末去哪儿：避开去过的县（前端 localStorage 偏好，不经过后端） */
@@ -141,7 +142,8 @@ function askClearAll() {
           高铁旅人 · The Passenger v{{ version }}<br />
           作者：{{ author }}<br />
           邮箱：{{ email }}<br />
-          仓库：<a :href="repo" target="_blank" style="color: var(--teal)">{{ repo }}</a>
+          Gitee：<a :href="repo" target="_blank" rel="noopener" style="color: var(--teal)">{{ repo }}</a><br />
+          GitHub：<a :href="github" target="_blank" rel="noopener" style="color: var(--teal)">{{ github }}</a>
         </div>
         <div class="sp-desc" style="margin-top: 8px">
           时刻表数据来自 12306 公开查询页面，仅供个人出行参考。本应用不提供任何购票、代购、抢票、候补能力。

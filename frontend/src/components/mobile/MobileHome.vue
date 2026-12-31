@@ -28,8 +28,6 @@ defineProps<{
   hasAppUpdate: boolean
   /** 仅原生 APK 展示「应用版本」入口；网页 PWA 不展示 */
   canUpdateApp: boolean
-  /** 周末去哪儿：是否避开去过的县（偏好设置里开关，默认关） */
-  blindAvoid: boolean
 }>()
 
 const emit = defineEmits<{
@@ -42,7 +40,7 @@ const emit = defineEmits<{
   (e: 'resume'): void
   (e: 'open-appearance'): void
   (e: 'open-blindbox'): void
-  (e: 'open-prefs'): void
+  (e: 'open-settings'): void
 }>()
 
 // 两行 × 5 个：第一行保留原有六城里的前五，第二行收尾 + 四个新城市
@@ -125,9 +123,9 @@ const QUICK = ['深圳', '广州', '北京', '上海', '杭州', '成都', '邵�
         <span class="mr-val">{{ appearance }}</span>
         <span class="mr-chev">›</span>
       </button>
-      <button class="meta-row" @click="emit('open-prefs')">
-        <span class="mr-key">偏好</span>
-        <span class="mr-val">周末去哪儿：{{ blindAvoid ? '避开去过' : '不避开去过' }}</span>
+      <button class="meta-row" @click="emit('open-settings')">
+        <span class="mr-key">设置</span>
+        <span class="mr-val">偏好 · 关于 · v{{ appVersion }}</span>
         <span class="mr-chev">›</span>
       </button>
     </section>

@@ -501,9 +501,15 @@ input[type='range']:focus-visible {
   outline-offset: 2px;
 }
 
+/* 主按钮 + 次级按钮作为一簇：两者间距由 gap 控制，避免叠加 sidebar-body 的 26px 间距 */
+.cta-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 /* 次级按钮「周末去哪儿」：与主按钮反色（浅底深字 + 描边），不抢主按钮的注意力 */
 .primary-btn.blind-btn {
-  margin-top: 8px;
   border: 1px solid var(--control);
   background: var(--control-ink);
   color: var(--control);

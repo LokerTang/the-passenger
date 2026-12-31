@@ -21,6 +21,8 @@ const props = defineProps<{
   weatherState: 'ok' | 'loading' | 'offline' | 'none'
   /** 地图上点了某个省：展开它、滚到它、短暂高亮 */
   focusProvince?: string | null
+  /** 点击计数：同一个省连点也要重新滚动（只靠 focusProvince 值变化不会触发） */
+  focusNonce?: number
   /** 每个市默认露出几个站，多的折起来 */
   stationPreview?: number
   /** 晴好优先：把天气好的城市/省份排前面（不隐藏任何目的地） */
@@ -269,8 +271,8 @@ function bindProv(name: string, el: any): void {
 }
 
 watch(
-  () => props.focusProvince,
-  async (prov) => {
+  () => [props.focusProvince, props.focusNonce ?? 0] as const,
+  async ([prov]) => {
     if (!prov) return
     const row = props.groups.find((g) => normProv(g.province) === normProv(prov))
     if (!row) return

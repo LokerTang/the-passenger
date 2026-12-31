@@ -238,6 +238,28 @@ async function auditMobile(base) {
       `${first.quickCount} 个 / ${first.quickRows} 行（${first.quickText}）`,
     )
 
+    // 移动端设置页：偏好 + 关于（含 GitHub 链接）
+    const mSettings = await page.ev(`(async () => {
+      const row = [...document.querySelectorAll('.meta-row')].find((b) => b.innerText.includes('设置'));
+      if (!row) return { row: false };
+      row.click();
+      await new Promise((r) => setTimeout(r, 380));
+      const p = document.querySelector('.panel');
+      const links = [...document.querySelectorAll('.panel a')].map((a) => a.getAttribute('href') || '');
+      const out = { row: true, text: p ? p.innerText.replace(/\s+/g, ' ') : '', links };
+      p?.querySelector('.x')?.click();
+      await new Promise((r) => setTimeout(r, 260));
+      return out;
+    })()`)
+    check(
+      mSettings.row &&
+        mSettings.text.includes('关于') &&
+        mSettings.text.includes('避开去过的县') &&
+        mSettings.links.some((h) => h.includes('github.com/LokerTang')),
+      '移动端设置页含偏好与「关于」（GitHub 链接）',
+      JSON.stringify(mSettings).slice(0, 260),
+    )
+
     // PWA：SW、manifest、图标
     const pwa = await page.ev(`(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -390,16 +412,23 @@ async function auditDesktop(base) {
       const snapR = await fetch('/api/snapshot/status');
       const snap = await snapR.json();
       const gear = [...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('设置'));
-      let panelOpen = false, panelText = '';
+      let panelOpen = false, panelText = '', aboutGithub = false, aboutText = '';
       if (gear) {
         gear.click();
         await new Promise((r) => setTimeout(r, 500));
         const panel = document.querySelector('.settings-panel');
         panelOpen = !!panel;
         panelText = panel ? panel.innerText.slice(0, 120) : '';
+        aboutGithub = !!panel && !!panel.querySelector('a[href*="github.com/LokerTang"]');
+        aboutText = panel ? panel.innerText.replace(/\s+/g, ' ').slice(-320) : '';
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await new Promise((r) => setTimeout(r, 350));
       }
+      const sb = document.querySelector('.sidebar');
       return {
+        aboutGithub, aboutText,
+        sideClient: sb ? sb.clientHeight : 0,
+        sideScroll: sb ? sb.scrollHeight : 0,
         hasDesktop: !!document.querySelector('.app-shell'),
         hasHome: !!document.querySelector('.home'),
         dataEntry: !!document.querySelector('.data-entry'),
@@ -422,6 +451,8 @@ async function auditDesktop(base) {
     check(info.snapStatus === 200 && typeof info.snapState === 'string', '首次运行快照状态 API 可用', `${info.snapStatus} ${info.snapState}`)
     check(!info.snapCard, '快照已就绪/未启用时不显示下载卡片', `state=${info.snapState}`)
     check(info.gearFound && info.panelOpen && info.panelText.includes('数据存放位置'), '设置面板可打开', info.panelText.slice(0, 60))
+    check(info.aboutGithub && /GitHub/.test(info.aboutText || ''), '设置「关于」含 GitHub 链接', (info.aboutText || '').slice(-120))
+    check(info.sideScroll <= info.sideClient + 1, '桌面侧栏首屏无纵向滚动条', `scroll=${info.sideScroll} client=${info.sideClient}`)
 
     // 周末去哪儿：次级按钮在主按钮下方、配色反色；快捷键 B 可打开
     const blind = await page.ev(`(async () => {

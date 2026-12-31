@@ -6,7 +6,7 @@ import ResultList from './components/ResultList.vue'
 import MobileResultList from './components/MobileResultList.vue'
 import DataUpdateSheet from './components/DataUpdateSheet.vue'
 import MobileAppearanceSheet from './components/mobile/MobileAppearanceSheet.vue'
-import MobilePrefsSheet from './components/mobile/MobilePrefsSheet.vue'
+import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue'
 import AppUpdateSheet from './components/mobile/AppUpdateSheet.vue'
 import BlindBoxSheet from './components/BlindBoxSheet.vue'
 import MobilePager from './components/mobile/MobilePager.vue'
@@ -38,6 +38,7 @@ import { useOnlineUpdate } from './composables/useOnlineUpdate'
 import { useAppUpdate } from './composables/useAppUpdate'
 import { isNativeApp } from './platform'
 import { useSettingsPanel } from './composables/useSettingsPanel'
+import { APP_AUTHOR, APP_EMAIL, APP_GITEE, APP_GITHUB } from './about'
 import { usePlaceMarks } from './composables/usePlaceMarks'
 import { useBlindBox } from './composables/useBlindBox'
 import { useSnapshot } from './composables/useSnapshot'
@@ -221,7 +222,7 @@ const {
 const { hideVisited, visited, isFav, isVisited, toggleFav, toggleVisited } = usePlaceMarks()
 
 // 周末去哪儿（盲盒）+ 移动端偏好抽屉
-const prefsOpen = ref(false)
+const mobileSettingsOpen = ref(false)
 const {
   open: blindOpen,
   loading: blindLoading,
@@ -481,7 +482,7 @@ async function exportShareImage() {
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     if (blindOpen.value) closeBlindBox()
-    else if (prefsOpen.value) prefsOpen.value = false
+    else if (mobileSettingsOpen.value) mobileSettingsOpen.value = false
     else if (settingsOpen.value) closeSettings()
     else closeDrawer()
     return
@@ -523,9 +524,6 @@ function onKey(e: KeyboardEvent) {
 
 // 版本由 vite.config.ts 从根目录 version.json 注入，避免写死不同步
 const APP_VERSION = __APP_VERSION__
-const APP_AUTHOR = '呆呆呆呆带鱼（Loker2077）'
-const APP_CONTACT = 'https://gitee.com/loker2077/the-passenger'
-const APP_EMAIL = '512458803@qq.com'
 
 onMounted(() => {
   if (STATIC_MODE) {
@@ -587,8 +585,8 @@ onMounted(() => {
     return true
   })
   regBack(() => {
-    if (!prefsOpen.value) return false
-    prefsOpen.value = false
+    if (!mobileSettingsOpen.value) return false
+    mobileSettingsOpen.value = false
     return true
   })
 
@@ -656,7 +654,6 @@ onBeforeUnmount(() => {
           :app-version="appCurrentVersion"
           :has-app-update="appHasUpdate"
           :can-update-app="CAN_UPDATE_APP"
-          :blind-avoid="blindAvoidVisited"
           @search="onMobileSearch"
           @pick="onMobilePick"
           @set-hours="onMobileSetHours"
@@ -666,7 +663,7 @@ onBeforeUnmount(() => {
           @resume="onMobileResume"
           @open-appearance="appearanceOpen = true"
           @open-blindbox="openBlindFromUi"
-          @open-prefs="prefsOpen = true"
+          @open-settings="mobileSettingsOpen = true"
         />
       </template>
 
@@ -718,10 +715,11 @@ onBeforeUnmount(() => {
       @pick="onPickTheme"
     />
 
-    <MobilePrefsSheet
-      :open="prefsOpen"
+    <MobileSettingsSheet
+      :open="mobileSettingsOpen"
       :avoid-visited="blindAvoidVisited"
-      @close="prefsOpen = false"
+      :version="appCurrentVersion"
+      @close="mobileSettingsOpen = false"
       @toggle-avoid="setAvoidVisited(!blindAvoidVisited)"
     />
 
@@ -852,12 +850,15 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <button class="primary-btn" :disabled="busy" @click="runSearch(false)">
-          {{ busy ? '正在沿途打听…' : '看看能去哪儿' }}
-        </button>
-        <button class="primary-btn blind-btn" :disabled="busy" @click="openBlindFromUi">
-          周末去哪儿
-        </button>
+        <!-- 主按钮与次级按钮收成一簇：.sidebar-body 的 26px gap 只留在簇与上方区块之间 -->
+        <div class="cta-stack">
+          <button class="primary-btn" :disabled="busy" @click="runSearch(false)">
+            {{ busy ? '正在沿途打听…' : '看看能去哪儿' }}
+          </button>
+          <button class="primary-btn blind-btn" :disabled="busy" @click="openBlindFromUi">
+            周末去哪儿
+          </button>
+        </div>
 
         <div v-if="busy" class="progress-box">
           <div style="display: flex; justify-content: space-between">
@@ -1054,7 +1055,8 @@ onBeforeUnmount(() => {
       :version="APP_VERSION"
       :author="APP_AUTHOR"
       :email="APP_EMAIL"
-      :repo="APP_CONTACT"
+      :repo="APP_GITEE"
+      :github="APP_GITHUB"
       :clearing="clearing"
       :exporting="exporting"
       :blind-avoid="blindAvoidVisited"

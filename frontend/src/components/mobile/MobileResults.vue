@@ -7,7 +7,7 @@
  *
  * 地图是示意：不能拖动缩放，唯一交互是点省份 → 列表滚到该省并高亮。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import MapPanel from '../MapPanel.vue'
 import MobileResultList from '../MobileResultList.vue'
 import TransferList from '../TransferList.vue'
@@ -28,7 +28,16 @@ const emit = defineEmits<{
 }>()
 
 const focusProvince = ref<string | null>(null)
+const focusNonce = ref(0)
 const weatherFirst = ref(false)
+
+// 换一次查询就清掉上次地图点的省，避免残留聚焦影响新结果
+watch(
+  () => [props.result, props.origin, props.hours],
+  () => {
+    focusProvince.value = null
+  },
+)
 
 const groups = computed<any[]>(() => props.result?.groups || [])
 const points = computed<any[]>(() => props.result?.points || [])
@@ -47,9 +56,12 @@ const stationCount = computed(
   () => props.result?.stats?.station_count ?? points.value.length,
 )
 
-/** 地图点省份 → 交给列表定位；再点同一个省就取消高亮 */
+/** 地图点省份 → 交给列表定位。每次点击都算一次新请求（nonce 递增）：
+ *  点同一个省也要重新滚过去，不做「再点取消」的切换 —— 之前同一个省点第二下
+ *  是清空，列表不动，看起来就像「点两下才跳得过去」。 */
 function onProvince(p: string): void {
-  focusProvince.value = focusProvince.value === p ? null : p
+  focusProvince.value = p
+  focusNonce.value += 1
 }
 </script>
 
@@ -108,6 +120,7 @@ function onProvince(p: string): void {
         :weather="weather"
         :weather-state="weatherState"
         :focus-province="focusProvince"
+        :focus-nonce="focusNonce"
         :weather-first="weatherFirst"
       />
       <TransferList
