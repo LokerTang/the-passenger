@@ -232,11 +232,11 @@ python tools/make_release.py 0.7.1 --host github --publish  # 应急单发 GitHu
    CI 的 `data-layer` job 会读取 `desktop-snapshot/manifest.json` 下载同一份快照现导出静态包
    并跑数据层测试
 
-最近一版：**v0.7.0**（2026-12-25）—— Android **应用内更新**上线：启动静默检查
-`version.json` 的 `android` 清单，首页「应用版本」亮标，应用内下载校验后拉起系统安装器
-覆盖升级；首页快捷城市改为 **2 行 × 5 个**，新增**邵阳、常州、西安、青岛**。
-详见 [发行说明 v0.7.0](docs/release-notes-0.7.0.md)，上一版见
-[发行说明 v0.6.5](docs/release-notes-0.6.5.md)。
+最近一版：**v0.7.1**（2026-12-31）—— **周末去哪儿**盲盒推荐上线（一键抽一个目的地、
+一次中转估算）；地图站点改**黛蓝菱形**；网页 PWA 修复浏览器内下载离线数据失败；
+桌面端本地缓存改为**按代清理**（不再按日期删数据）；离线数据刷新为 **35 城 / 9834 站**。
+详见 [发行说明 v0.7.1](docs/release-notes-0.7.1.md)，上一版见
+[发行说明 v0.7.0](docs/release-notes-0.7.0.md)。
 
 ---
 
