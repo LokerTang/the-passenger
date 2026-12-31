@@ -1,17 +1,17 @@
 {
   "schema": 1,
-  "data_version": "202612310952",
-  "generated_at": "2026-12-31 09:52",
-  "url": "https://gitee.com/loker2077/the-passenger/releases/download/snapshot-202612310952/snapshot.db.gz",
-  "sha256": "91b0e690ae9edd822fd6a911f93f88e7feae7f4909c561f84f2667187bb52ecf",
-  "size": 3451024,
-  "raw_size": 19451904,
+  "data_version": "202612311748",
+  "generated_at": "2026-12-31 17:48",
+  "url": "https://gitee.com/loker2077/the-passenger/releases/download/snapshot-202612311748/snapshot.db.gz",
+  "sha256": "010d7f217c3f3e01f04efaade394cec818f4440ac0804a80feb4542ee7b9fb1b",
+  "size": 3476630,
+  "raw_size": 19558400,
   "slim": true,
   "slim_version": 1,
   "kept_fields": 18,
-  "min_app_version": "0.7.0",
-  "notes": "v0.7.0 桌面离线快照：与离线数据 202612310936 同批（35 城 / 9834 站，24 城刷新）",
+  "min_app_version": "0.7.3",
+  "notes": "离线数据 202612311737：35 城 / 9834 站；南宁/贵阳/呼和浩特 补刷（+9 点），西安/郑州/长沙/石家庄/太原 重导回落（-9 点）；新增 乌江寨/荔波/泸州东/朔州东/太原南 等站",
   "mirrors": [
-    "https://github.com/LokerTang/the-passenger/releases/download/snapshot-202612310952/snapshot.db.gz"
+    "https://github.com/LokerTang/the-passenger/releases/download/snapshot-202612311748/snapshot.db.gz"
   ]
 }
